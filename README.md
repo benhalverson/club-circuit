@@ -26,3 +26,11 @@ Wait for the editor to finish preparing assets and shaders. The startup and game
 | Toggle camera | Tab |
 | Reset vehicle | Backspace |
 | Headlights | L |
+
+## Windows smoke test
+
+**Passed on December 12, 2026** on Windows 11 Home with UE 5.9.0 (build 61469031). A fresh checkout opened `Lvl_VehicleBasic` with Chaos Vehicles and Windows GameInput loaded. The editor reported zero map-check errors or warnings.
+
+In Play, automated Windows key presses drove the template sports car. **W** accelerated it from rest, **A** and **D** turned it in opposite directions, and **S** slowed it from 8.7 m/s to 0.2 m/s on a straight run. The arrow keys, Space, Tab, Backspace, and L were confirmed in the input mapping. Their in-game behavior is unverified.
+
+After stopping Play and closing the editor, `git status --short` was empty. Reopening the checkout from its `.uproject` loaded the same map and left the working tree clean.
