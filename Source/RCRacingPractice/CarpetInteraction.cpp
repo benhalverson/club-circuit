@@ -5,7 +5,10 @@
 
 namespace
 {
-    constexpr double HandlePixels = 9;
+    double HandleRadius(const FGeometry& View, double Width)
+    {
+        return 9 * Width / View.GetLocalSize().X;
+    }
 
     int32 HandleAt(const FCarpetPathSamples& Curve, FVector2D Point, double Radius)
     {
@@ -61,7 +64,7 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
     else if (E.GetEffectingButton() == EKeys::LeftMouseButton)
     {
         const auto& Curve = Editor->Geometry.Path(Path);
-        const double Radius = HandlePixels * Editor->ViewWidth / G.GetLocalSize().X;
+        const double Radius = HandleRadius(G, Editor->ViewWidth);
         Selected = INDEX_NONE;
         if (bStart)
         {
@@ -100,8 +103,11 @@ FReply SCarpetOverlay::OnMouseButtonDoubleClick(const FGeometry& G, const FPoint
         E.GetEffectingButton() != EKeys::LeftMouseButton) return OnMouseButtonDown(G, E);
     const auto& Curve = Editor->Geometry.Path(Path);
     const auto P = World(G, E);
-    const double Radius = HandlePixels * Editor->ViewWidth / G.GetLocalSize().X;
+    const double Radius = HandleRadius(G, Editor->ViewWidth);
     if (HandleAt(Curve, P, Radius) != INDEX_NONE) return OnMouseButtonDown(G, E);
+    // A segment press clears selection. Keep a handle selected if the second
+    // press drifted outside its radius during the same double-click.
+    if (Curve.Handles.IsValidIndex(Selected)) return FReply::Handled().SetUserFocus(AsShared());
     double Distance;
     const double Key = Curve.NearestKey(P, Distance);
     if (Distance > Radius || FMath::IsNearlyEqual(Key, FMath::RoundToDouble(Key)))

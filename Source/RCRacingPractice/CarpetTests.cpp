@@ -8,6 +8,18 @@
 #include "Misc/AutomationTest.h"
 #include "Widgets/Input/SButton.h"
 
+namespace
+{
+    TSharedPtr<SWidget> FindTaggedWidget(SWidget& Root, FName Tag)
+    {
+        if (Root.GetTag() == Tag) return Root.AsShared();
+        auto* Children = Root.GetChildren();
+        for (int32 I = 0; I < Children->Num(); ++I)
+            if (auto Match = FindTaggedWidget(*Children->GetChildAt(I), Tag)) return Match;
+        return nullptr;
+    }
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCarpetGeometryTest, "ClubCircuit.Carpet.Geometry",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -23,7 +35,7 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
         // Run the same exact predicates without pruning. Include the position
         // and order of markers and both sides of each measured cross section.
         FCarpetGeometry Full = G;
-        for (auto& Index : Full.Bounds) Index.Reset();
+        for (auto& Path : Full.Paths) Path.Bounds.Reset();
         Full.Validate(L);
         TestTrue(TEXT("Indexed validation matches exhaustive scan"),
             G.Problem == Full.Problem && G.Conflicts == Full.Conflicts && G.bStartInside == Full.bStartInside);
@@ -150,6 +162,21 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
     }
     Build();
     TestTrue(TEXT("Missing partial coverage"), G.bStartInside && !G.CanDrive());
+    for (int32 End : {0, 1})
+    {
+        for (auto* Side : {&S.Left, &S.Right})
+        {
+            (*Side)[0].Local.X = End ? 0 : 5;
+            (*Side)[1].Local.X = End ? -5 : 0;
+        }
+        Build();
+        TestFalse(TEXT("Uncovered end shorter than one sampling step"), G.CanDrive());
+    }
+    S = FCarpetSketch();
+    for (double X : {0., 40.}) S.InsertCenter(S.Center.Num(), {X, 0}, L.Lane);
+    S.Left[0].Local.X = .0001;
+    Build();
+    TestTrue(TEXT("Width tolerance includes the boundary"), G.Measure(0).IsSet());
     for (int32 End : {0, 2})
     {
         S = FCarpetSketch();
@@ -233,23 +260,29 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     Drag({-350, 0}, {-350, 75});
     TestTrue(TEXT("Drag sets heading"), S.Start.Equals({-350, 0}) && FMath::IsNearlyEqual(S.Yaw, 90., .01));
     TestTrue(TEXT("Open section drivable"), Tool->Samples().CanDrive());
-    auto Panels = UI.GetChildren()->GetChildAt(0)->GetChildren();
-    auto Tools = Panels->GetChildAt(0)->GetChildren()->GetChildAt(0)->GetChildren();
-    auto HelpButton = StaticCastSharedRef<SButton>(Tools->GetChildAt(Tools->Num()-2));
-    HelpButton->SimulateClick();
+    auto HelpButton = FindTaggedWidget(UI, TEXT("CarpetHelp"));
+    if (TestTrue(TEXT("Help button present"), HelpButton && HelpButton->GetType() == TEXT("SButton")))
+        StaticCastSharedPtr<SButton>(HelpButton)->SimulateClick();
     TestTrue(TEXT("Child button still opens Help"), UI.Dialog == EDialog::Help);
     UI.Show(EDialog::None);
-    auto Redo = Tools->GetChildAt(5);
-    Redo->UpdateAllAttributes();
-    TestFalse(TEXT("Redo disabled after new edit"), Redo->IsEnabled());
-    for (int32 I : {0, 1})
+    auto Redo = FindTaggedWidget(UI, TEXT("CarpetRedo"));
+    if (TestTrue(TEXT("Redo button present"), Redo.IsValid()))
     {
-        auto Panel = Panels->GetChildAt(I);
+        Redo->UpdateAllAttributes();
+        TestFalse(TEXT("Redo disabled after new edit"), Redo->IsEnabled());
+    }
+    for (const TCHAR* Tag : {TEXT("CarpetToolbar"), TEXT("CarpetFooter")})
+    {
+        auto Panel = FindTaggedWidget(UI, Tag);
+        if (!TestTrue(Tag, Panel.IsValid())) continue;
         TestTrue(TEXT("Panel absorbs left click"), Panel->OnMouseButtonDown(View, Mouse({0,0})).IsEventHandled());
         TestTrue(TEXT("Panel absorbs double click"), Panel->OnMouseButtonDoubleClick(View, Mouse({0,0})).IsEventHandled());
         FPointerEvent Middle(0, FVector2D::ZeroVector, FVector2D::ZeroVector, {EKeys::MiddleMouseButton},
             EKeys::MiddleMouseButton, 0, FModifierKeysState());
         TestTrue(TEXT("Panel prevents pan"), Panel->OnMouseButtonDown(View, Middle).IsEventHandled());
+        FPointerEvent Wheel(0, FVector2D::ZeroVector, FVector2D::ZeroVector, {}, EKeys::MouseScrollUp,
+            1, FModifierKeysState());
+        TestTrue(TEXT("Panel prevents zoom"), Panel->OnMouseWheel(View, Wheel).IsEventHandled());
     }
     UI.ResetSelection(true);
     for (double Scale : {1., 2.})
@@ -262,6 +295,10 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Double click near handle selects it"), S.Center.Num() == 2 && UI.Selected == 0);
     }
     Tool->ViewWidth = 1600;
+    Click({-591, 0});
+    UI.OnMouseButtonDoubleClick(View, Mouse({-590, 0}));
+    UI.OnMouseButtonUp(View, Mouse({-590, 0}));
+    TestTrue(TEXT("Small motion between clicks retains handle"), UI.Selected == 0 && S.Center.Num() == 2);
     UI.OnMouseButtonDoubleClick(View, Mouse({-600, 0}));
     UI.OnMouseButtonUp(View, Mouse({-600, 0}));
     TestTrue(TEXT("Exact handle selects without inserting"), UI.Selected == 0 && S.Center.Num() == 2);
@@ -299,9 +336,11 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     UI.OnMouseButtonUp(View, Mouse(From));
     TestTrue(TEXT("Drag changes geometry"), S.Center[4].Equals(From * 2 + FVector2D(6,0), .01));
     Times.Sort();
-    AddInfo(FString::Printf(TEXT("Demo drag ms median %.3f p95 %.3f"), (Times[24]+Times[25])*.5, Times[47]));
+    const double Median = (Times[(Times.Num()-1)/2] + Times[Times.Num()/2]) * .5;
+    const double P95 = Times[FMath::CeilToInt(.95 * Times.Num()) - 1];
+    AddInfo(FString::Printf(TEXT("Demo drag ms median %.3f p95 %.3f"), Median, P95));
     if (FParse::Param(FCommandLine::Get(), TEXT("CarpetBenchmark")))
-        TestTrue(TEXT("Demo drag time budget"), (Times[24]+Times[25])*.5 <= 8 && Times[47] <= 16.67);
+        TestTrue(TEXT("Demo drag time budget"), Median <= 8 && P95 <= 16.67);
     Tool->Overlay.Reset();
     World->DestroyWorld(false);
     return true;

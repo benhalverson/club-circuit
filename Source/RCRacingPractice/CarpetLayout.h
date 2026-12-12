@@ -67,6 +67,14 @@ public:
     bool Write(const FString& Slot, const FCarpetLayout& Layout) const;
 };
 
+// A subtree covers consecutive segments in spline order. Skip is the
+// first node after that subtree, so a query needs no stack or allocation.
+struct FCarpetSegmentBounds
+{
+    FBox2D Box;
+    int32 First, End, Skip;
+};
+
 // Coordinates in cm relative to the floor center. Closed paths repeat the first
 // sample at the end. Keys are in the corresponding Unreal spline's input space.
 struct FCarpetPathSamples
@@ -74,6 +82,7 @@ struct FCarpetPathSamples
     TArray<FVector2D> Handles;
     TArray<FVector2D> Points;
     TArray<double> Keys;
+    TArray<FCarpetSegmentBounds> Bounds;
     double NearestKey(FVector2D Position, double& Distance) const;
 };
 
@@ -81,14 +90,6 @@ struct FCarpetSection
 {
     FVector2D Left, Right;
     double Width() const { return FVector2D::Distance(Left, Right); }
-};
-
-// A subtree covers consecutive segments in spline order. Skip is the
-// first node after that subtree, so a query needs no stack or allocation.
-struct FCarpetSegmentBounds
-{
-    FBox2D Box;
-    int32 First, End, Skip;
 };
 
 struct FCarpetGeometry
@@ -107,7 +108,6 @@ struct FCarpetGeometry
 
 private:
     friend class FCarpetGeometryTest;
-    TArray<FCarpetSegmentBounds> Bounds[3];
     TWeakObjectPtr<USplineComponent> Spine;
     FVector2D Frame(double Key, FVector2D& Forward) const;
     void Validate(const FCarpetLayout& Layout);

@@ -110,10 +110,11 @@ namespace
         return (A.Y > P.Y) != (B.Y > P.Y) && P.X < A.X + (B.X - A.X) * (P.Y - A.Y) / (B.Y - A.Y);
     }
 
-    bool OddCrossings(V P, const TArray<V>& Points, const FIndex& Index)
+    bool OddCrossings(V P, const FCarpetPathSamples& Path)
     {
         bool Odd = false;
-        Query(Index, Points.Num(), [&](const FBox2D& Box) {
+        const auto& Points = Path.Points;
+        Query(Path.Bounds, Points.Num(), [&](const FBox2D& Box) {
             return P.Y >= Box.Min.Y && P.Y < Box.Max.Y && P.X < Box.Max.X;
         }, [&](int32 I) { Odd ^= CrossesRight(P, Points[I], Points[I-1]); });
         return Odd;
@@ -198,11 +199,11 @@ void FCarpetGeometry::Build(const FCarpetLayout& Layout, USplineComponent* Cente
         }
         Sample(I == 1 ? Left : Right, PathData, S.TangentScale[I], S.bClosed);
     }
-    for (int32 I = 0; I < 3; ++I)
+    for (auto& PathData : Paths)
     {
-        const auto& Points = Paths[I].Points;
-        Bounds[I].Reset();
-        if (Points.Num() > 9) IndexSegments(Points, Bounds[I], 1, Points.Num());
+        const auto& Points = PathData.Points;
+        PathData.Bounds.Reset();
+        if (Points.Num() > 9) IndexSegments(Points, PathData.Bounds, 1, Points.Num());
     }
     Validate(Layout);
 }
@@ -218,17 +219,21 @@ TOptional<FCarpetSection> FCarpetGeometry::Measure(double CenterKey) const
         const auto& Points = Paths[Side].Points;
         const V Ray = RightOf(Forward) * (Side == 1 ? -1. : 1.);
         double Best = MAX_dbl;
-        const V AbsForward = Forward.GetAbs();
-        const V AbsRay = Ray.GetAbs();
-        Query(Bounds[Side], Points.Num(), [&](const FBox2D& Box) {
-            const V Offset = Box.GetCenter() - Origin, Extent = Box.GetExtent();
-            const double Along = Offset | Ray, Reach = Extent | AbsRay;
-            return FMath::Abs(Offset | Forward) <= (Extent | AbsForward) + .0001 &&
-                Along + Reach >= -1.e-8 && Along - Reach <= Best + 1.e-8;
+        constexpr double Tolerance = .0001;
+        Query(Paths[Side].Bounds, Points.Num(), [&](const FBox2D& Box) {
+            // Project the corners directly. Reconstructing them from center
+            // and extent can round a boundary hit outside the tolerance.
+            const V A = Box.Min - Origin, B = Box.Max - Origin;
+            const V X = A * Forward, Y = B * Forward;
+            if (FMath::Min(X.X, Y.X) + FMath::Min(X.Y, Y.Y) > Tolerance ||
+                FMath::Max(X.X, Y.X) + FMath::Max(X.Y, Y.Y) < -Tolerance) return false;
+            const V U = A * Ray, W = B * Ray;
+            return FMath::Max(U.X, W.X) + FMath::Max(U.Y, W.Y) >= -1.e-8 &&
+                FMath::Min(U.X, W.X) + FMath::Min(U.Y, W.Y) <= Best + 1.e-8;
         }, [&](int32 I) {
             const V A = Points[I - 1] - Origin, B = Points[I] - Origin;
             const double X = A | Forward, Y = B | Forward;
-            if ((X > .0001 && Y > .0001) || (X < -.0001 && Y < -.0001) || FMath::Abs(X - Y) < 1.e-9) return;
+            if ((X > Tolerance && Y > Tolerance) || (X < -Tolerance && Y < -Tolerance) || FMath::Abs(X - Y) < 1.e-9) return;
             const double D = FMath::Lerp(A, B, FMath::Clamp(X / (X - Y), 0., 1.)) | Ray;
             if (D >= 0) Best = FMath::Min(Best, D);
         });
@@ -263,7 +268,7 @@ void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
             for (int32 L = 0; L <= K; ++L)
             {
                 const auto& Q = Paths[L].Points;
-                Query(Bounds[L], K == L ? I - 1 : Q.Num(),
+                Query(Paths[L].Bounds, K == L ? I - 1 : Q.Num(),
                     [&](const FBox2D& Box) { return Segment.Intersect(Box); }, [&](int32 J) {
                     if (K == L && S.bClosed && I == P.Num() - 1 && J == 1) return;
                     V Hit;
@@ -297,7 +302,7 @@ void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
         }
     }
     auto InLane = [&](V P) {
-        bool Inside = OddCrossings(P, Left, Bounds[1]) != OddCrossings(P, Right, Bounds[2]);
+        bool Inside = OddCrossings(P, Paths[1]) != OddCrossings(P, Paths[2]);
         if (!S.bClosed)
         {
             Inside ^= CrossesRight(P, Left[0], Right[0]);
@@ -310,8 +315,12 @@ void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
         const V P = Paths[0].Points[I];
         const auto Width = Measure(Paths[0].Keys[I]);
         if (Width && Width->Width() < 1.) Flag(P, TEXT("Collapsed lane"));
-        const bool bCap = !S.bClosed && (I == 0 || I == Paths[0].Keys.Num() - 1);
-        if (!bCap && (!Width || !InLane(P))) Flag(P, TEXT("Disconnected lane"));
+        // Only exempt endpoints actually on their cap. A short gap can
+        // otherwise fit entirely before the first interior sample.
+        const bool bOnCap = !S.bClosed &&
+            ((I == 0 && P.Equals(FMath::ClosestPointOnSegment2D(P, Left[0], Right[0]), .0001)) ||
+             (I == Paths[0].Keys.Num() - 1 && P.Equals(FMath::ClosestPointOnSegment2D(P, Left.Last(), Right.Last()), .0001)));
+        if (!bOnCap && (!Width || !InLane(P))) Flag(P, TEXT("Disconnected lane"));
     }
     // Reversed edges may never intersect each other, even on a straight.
     for (const auto* Side : { &S.Left, &S.Right })

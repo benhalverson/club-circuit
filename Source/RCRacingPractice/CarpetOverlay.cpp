@@ -13,6 +13,14 @@
 
 namespace
 {
+    class SCarpetPanel : public SBorder
+    {
+    public:
+        virtual FReply OnMouseWheel(const FGeometry&, const FPointerEvent&) override { return FReply::Handled(); }
+        virtual FReply OnMouseButtonDown(const FGeometry&, const FPointerEvent&) override { return FReply::Handled(); }
+        virtual FReply OnMouseButtonDoubleClick(const FGeometry&, const FPointerEvent&) override { return FReply::Handled(); }
+    };
+
     const FLinearColor Panel(.013f, .022f, .034f, .96f);
     const FLinearColor Mint(.24f, .92f, .62f);
 
@@ -41,7 +49,10 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     Editor = Args._Editor;
     const auto* Brush = FCoreStyle::Get().GetBrush("WhiteBrush");
     auto Tools = SNew(SHorizontalBox);
-    auto Add = [&](TSharedRef<SWidget> W) { Tools->AddSlot().AutoWidth().Padding(2, 0)[ W ]; };
+    auto Add = [&](TSharedRef<SWidget> W, FName WidgetTag = NAME_None) {
+        W->SetTag(WidgetTag);
+        Tools->AddSlot().AutoWidth().Padding(2, 0)[ W ];
+    };
     Add(Button(TEXT("New"), [this] { Show(EDialog::New); }));
     Add(Button(TEXT("Open"), [this] { Show(EDialog::Open); }));
     Add(Button(TEXT("Save"), [this] { Editor->SaveLayout(TEXT("")); }));
@@ -49,14 +60,14 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     Add(Button(TEXT("Undo"), [this] { Editor->Undo(); },
         TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->Past.IsEmpty(); })));
     Add(Button(TEXT("Redo"), [this] { Editor->Redo(); },
-        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->Future.IsEmpty(); })));
+        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->Future.IsEmpty(); })), TEXT("CarpetRedo"));
     Tools->AddSlot().FillWidth(1).VAlign(VAlign_Center).HAlign(HAlign_Center)
     [
         SNew(STextBlock).Text_Lambda([this] {
             return Editor.IsValid() ? Text(Editor->Layout.Name + (Editor->bDirty ? TEXT(" *") : TEXT(""))) : FText();
         }).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
     ];
-    Add(Button(TEXT("Help  (?)"), [this] { Show(EDialog::Help); }));
+    Add(Button(TEXT("Help  (?)"), [this] { Show(EDialog::Help); }), TEXT("CarpetHelp"));
     Add(Button(TEXT("Drive"), [this] { Editor->Drive(); },
         TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && Editor->Geometry.CanDrive(); }), FSlateColor(Mint)));
 
@@ -90,15 +101,13 @@ void SCarpetOverlay::Construct(const FArguments& Args)
 
     // Child buttons receive clicks first. Stop unhandled panel clicks here
     // before they bubble up to the drawing surface.
-    auto EditorPanel = [this, Brush]() {
-        auto Consume = [](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); };
-        return SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(7)
-            .OnMouseButtonDown_Lambda(Consume).OnMouseDoubleClick_Lambda(Consume)
+    auto EditorPanel = [this, Brush](FName WidgetTag) {
+        return SNew(SCarpetPanel).Tag(WidgetTag).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(7)
             .Visibility_Lambda([this] { return Editor.IsValid() && !Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed; });
     };
-    auto Toolbar = EditorPanel();
+    auto Toolbar = EditorPanel(TEXT("CarpetToolbar"));
     Toolbar->SetContent(Tools);
-    auto Footer = EditorPanel();
+    auto Footer = EditorPanel(TEXT("CarpetFooter"));
     Footer->SetContent(
         SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ Modes ]
