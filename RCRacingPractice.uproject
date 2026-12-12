@@ -5,6 +5,10 @@
 	"Description": "",
 	"Plugins": [
 		{
+			"Name": "AndroidFileServer",
+			"Enabled": false
+		},
+		{
 			"Name": "GameInputWindows",
 			"Enabled": true,
 			"SupportedTargetPlatforms": [
