@@ -41,6 +41,9 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
+    // A runtime layout owns its framing. Authored maps retain the per-map slot.
+    TFunction<bool(const FStandSettings&)> StoreLayoutSettings;
+
     UPROPERTY(EditAnywhere, Category="Stand") FStandSettings Defaults;
     UPROPERTY(EditAnywhere, Category="Stand", meta=(ClampMin="0")) FVector2D TravelHalfExtent = FVector2D(300, 90);
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Stand") FStandSettings Settings;
@@ -51,6 +54,7 @@ private:
     void ChangePawn(APawn* Pawn);
     void Track(const FVector& Chassis, float DeltaSeconds);
     void ToggleView();
+    void ToggleReverse();
     void ToggleSettings();
     void ApplyPosition();
     void ResetSettings();
@@ -60,6 +64,7 @@ private:
 
     TWeakObjectPtr<APlayerController> Controller;
     TWeakObjectPtr<APawn> TrackedPawn;
+    TWeakObjectPtr<class UBuggyDrive> DriveControls;
     TWeakObjectPtr<class USkeletalMeshComponent> ChassisMesh;
     TWeakObjectPtr<class UTextRenderComponent> ChaseLabel;
     UPROPERTY(Transient) TObjectPtr<UStandSaveGame> Save;

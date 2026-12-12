@@ -1,0 +1,104 @@
+#pragma once
+
+#include "DriverStand.h"
+#include "CarpetLayout.generated.h"
+
+class USplineComponent;
+
+enum class ECarpetPath : uint8 { Center, Left, Right };
+constexpr double CmPerFoot = 30.48;
+
+USTRUCT()
+struct FEdgeHandle
+{
+    GENERATED_BODY()
+
+    // Integer part identifies the center segment, fraction is its spline parameter.
+    UPROPERTY() double Key = 0;
+    // Centimeters along the tangent and toward the driver's right.
+    UPROPERTY() FVector2D Local = FVector2D::ZeroVector;
+};
+
+USTRUCT()
+struct FCarpetSketch
+{
+    GENERATED_BODY()
+
+    UPROPERTY() TArray<FVector2D> Center;
+    UPROPERTY() TArray<FEdgeHandle> Left;
+    UPROPERTY() TArray<FEdgeHandle> Right;
+    UPROPERTY() FVector TangentScale = FVector(1.05, 1.05, 1.05);
+    UPROPERTY() bool bClosed = false;
+    UPROPERTY() bool bHasStart = false;
+    UPROPERTY() FVector2D Start = FVector2D::ZeroVector;
+    UPROPERTY() double Yaw = 0;
+
+    TArray<FEdgeHandle>& Edge(ECarpetPath Path) { return Path == ECarpetPath::Left ? Left : Right; }
+    void InsertCenter(int32 Index, FVector2D Position, double Width, double Split = .5);
+    void RemoveCenter(int32 Index);
+};
+
+USTRUCT()
+struct FCarpetLayout
+{
+    GENERATED_BODY()
+
+    UPROPERTY() int32 Version = 1;
+    UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
+    UPROPERTY() FString Name;
+    UPROPERTY() FVector2D Room = FVector2D(85, 40) * CmPerFoot;
+    UPROPERTY() double Lane = 8 * CmPerFoot;
+    UPROPERTY() FCarpetSketch Sketch;
+    UPROPERTY() FStandSettings Stand;
+
+    bool IsReadable() const;
+    static FCarpetLayout Demo();
+};
+
+UCLASS()
+class UCarpetLibrary : public USaveGame
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(VisibleAnywhere, Category="Layout") TArray<FCarpetLayout> Layouts;
+    UPROPERTY(VisibleAnywhere, Category="Layout") int64 Revision = 0;
+
+    static UCarpetLibrary* Read(const FString& Slot);
+    bool Write(const FString& Slot, const FCarpetLayout& Layout) const;
+};
+
+// Coordinates in cm relative to the floor center. Closed paths repeat the first
+// sample at the end. Keys are in the corresponding Unreal spline's input space.
+struct FCarpetPathSamples
+{
+    TArray<FVector2D> Handles;
+    TArray<FVector2D> Points;
+    TArray<double> Keys;
+    double NearestKey(FVector2D Position, double& Distance) const;
+};
+
+struct FCarpetSection
+{
+    FVector2D Left, Right;
+    double Width() const { return FVector2D::Distance(Left, Right); }
+};
+
+struct FCarpetGeometry
+{
+    FCarpetPathSamples Paths[3];
+    TArray<FVector2D> Conflicts;
+    FString Problem;
+    bool bStartInside = false;
+
+    const FCarpetPathSamples& Path(ECarpetPath Which) const { return Paths[int32(Which)]; }
+    bool CanDrive() const { return Problem.IsEmpty() && bStartInside; }
+    void Build(const FCarpetLayout& Layout, USplineComponent* Center, USplineComponent* Left, USplineComponent* Right);
+    TOptional<FCarpetSection> Measure(double CenterKey) const;
+    FVector2D ToLocal(double CenterKey, FVector2D Position) const;
+    void InsertEdge(FCarpetSketch& Sketch, ECarpetPath Which, double EdgeKey, FVector2D Position) const;
+
+private:
+    TWeakObjectPtr<USplineComponent> Spine;
+    FVector2D Frame(double Key, FVector2D& Forward) const;
+    void Validate(const FCarpetLayout& Layout);
+};

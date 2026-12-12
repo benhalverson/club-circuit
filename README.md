@@ -35,9 +35,40 @@ In Play, automated Windows key presses drove the template sports car. **W** acce
 
 After stopping Play and closing the editor, `git status --short` was empty. Reopening the checkout from its `.uproject` loaded the same map and left the working tree clean.
 
+## Sketch and drive a carpet layout
+
+Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions, or **Open → Demo** for a circuit with tight hairpins and two right-angle corners. The demo opens as a fresh editable copy.
+
+- Click **Help** or press **?** to open the drawing guide. Press **?** again to close it. The hint below the tools changes as you draw.
+- Click to add centerline points. Select **Left edge** or **Right edge** to shape that boundary independently. Drag a handle to move it, double-click a segment to insert a point, or select a handle and press **Delete**. **Close loop** connects the ends after three points.
+- Pan with the middle mouse button, zoom with the wheel and use **Fit** to see the room again. The status bar measures the lane across the centerline nearest the pointer. It shows the default width if a cross section is unavailable. Red crosses mark conflicts.
+- Choose **Start pose**, then click and drag in the direction the buggy should face. **Drive** works on an unfinished section too. Use the Nor-Cal controls below, including **F2** and **Tab**. Press **E** or click **Return to editor** to continue editing.
+- **Ctrl+Z** and **Ctrl+Y** undo and redo edits. **Ctrl+S** saves even an invalid draft. **Save As** gives a copy its own identity and stand settings. Save before stopping Play. Local layouts use two alternating generations in `Saved/SaveGames/CarpetLayouts_*.sav`.
+
+### Windows carpet checks
+
+Set `$editor` to the path to UnrealEditor.exe and run from the built project in PowerShell. The second offscreen launch verifies the first launch's save and runs the existing driver-stand regression. Both use the separate `CarpetTest` layout slots. The first run resets those test slots and captures both demo views in `Saved/Screenshots/WindowsEditor`.
+
+```powershell
+$project = (Resolve-Path .\RCRacingPractice.uproject).Path
+$test = (Resolve-Path .\Tests\carpet_editor.py).Path
+$common = @("`"$project`"", "-NoSound", "-Unattended", "-NoLiveCoding")
+Start-Process -Wait $editor -ArgumentList ($common + @("-NullRHI",
+  '"-ExecCmds=Automation RunTests ClubCircuit.Carpet;Quit"', '"-TestExit=Automation Test Queue Empty"'))
+Select-String .\Saved\Logs\RCRacingPractice.log -Pattern "Test Completed.*ClubCircuit.Carpet"
+$check = $common + @("-EnablePlugins=PythonScriptPlugin", "-CarpetTest", "-RenderOffscreen",
+  "-ResX=1856", "-ResY=1000", "-ExecutePythonScript=`"$test`"")
+Start-Process -Wait $editor -ArgumentList $check
+Select-String .\Saved\Logs\RCRacingPractice.log -Pattern "CARPET .*PASSED|CHECK FAILED"
+Start-Process -Wait $editor -ArgumentList ($check + "-CarpetReopen")
+Select-String .\Saved\Logs\RCRacingPractice.log -Pattern "CARPET RESTART|DRIVER STAND CHECK|CHECK FAILED"
+```
+
 ## Drive the Nor-Cal B74.2
 
 Open **Content → ClubCircuit → Lvl_B74_NorCal_Test**, press **Play**, and focus the viewport. Use **W** for throttle, **S** for brake and **A/D** for steering. Stop and press Play again to repeat from the starting line. The carpet fixture has a 10 m straight with meter marks, an orange brake marker at 7 m, and a 90° right turn with a 2 m centerline radius. The lane is 8 ft (2.4384 m) wide.
+
+The B74.2 starts each drive in **Forward** on both carpet levels. Holding **S** brakes through the stop. Press **R** to select **Reverse**, then use **S** to back up and **W** to brake. Press **R** again for **Forward**. The setup panel shows the selected direction in both camera views.
 
 ### Driver’s stand
 
@@ -71,17 +102,32 @@ The level spawns `BP_B74_NorCal`, the local setup for the Team Powers 17.5T at a
 | Front / rear spacing | Fusion bounding-box centers of the two 91862 front hexes are 234.31 mm apart. The two 91609 rear hexes are 208.60 mm apart. The mounted tire centerlines are estimated from these spacings. |
 | Nominal contacts | Relative to the midpoint between axles on the carpet, with X forward and Y right, front contacts are at (+141.5, ±117.15, 0) mm and rear contacts at (−141.5, ±104.30, 0) mm. Tire radius is provisionally 32.5 mm. |
 | Running mass / center of mass | Provisional 1.62 kg with the center of mass 5 mm behind the wheelbase midpoint and 30 mm above nominal ground. The Fusion chassis is labeled as a photo reconstruction. |
+| Roll inertia | The B74 movement component scales roll inertia by 2, keeping pitch and yaw at 1. This simulation setting stabilizes the suspension after a turn and can slow body roll during cornering. The real buggy’s roll inertia has yet to be measured. |
 | Drivetrain / grip | Provisional electric torque curve and four-wheel drive split. The decoupled slipper is approximated with limited drive torque and rear-biased braking. Exact ESC model, brake strength, slipper adjustment and carpet grip need driver confirmation. |
 
 ### Windows driving check
 
 A fresh local checkout passed in UE 5.9.0 on Windows 11 on December 12, 2026. The test sent W/A/S/D through Enhanced Input. All four wheel traces contacted the carpet at rest. The measured contact patches gave a 283.0 mm wheelbase and 234.3 / 208.6 mm front / rear spacing.
 
-- From similar entry speeds (1.93 m/s coasting and 1.83 m/s braking), the buggy advanced 72 cm coasting and 29 cm under brake over 0.32 s. Holding S took it through zero into reverse during the sample.
+- Before the manual reverse selector was added, the buggy advanced 72 cm coasting and 29 cm under brake over 0.32 s from similar entry speeds (1.93 m/s coasting and 1.83 m/s braking).
 - A and D changed heading by −46° and +46° in separate passes. An automated drive completed the 10 m straight and the right turn, with a maximum centerline error of 24 cm.
 - The project uses physics substeps and Chaos force-based suspension. The default constraint solver launched the 1.62 kg buggy at rest. The original template map also opened, spawned its sports car, accelerated and braked with the new solver settings. The checkout was clean after the editor closed.
 
 The driver tried the adjustable stand and reported no issues during the initial check. Flysky input and the real car's brake and off-throttle feel still need a driver check. To compare handling, identify the setup in the screen-space readout, run the straight twice to compare coasting and braking, then drive the marked corner.
+
+### Repeat the braking check on Windows
+
+With `$editor` set to the full path to UnrealEditor.exe, run these checks from a built checkout. The first measures wheel and chassis movement after braking at 24, 30, 60 and 120 fps. It also checks both camera views, holding S at rest, and switching directions with R. The second checks for body roll and wheel bounce after braking through a turn, including movement on screen once the chase camera settles.
+
+```powershell
+$project = (Resolve-Path .\RCRacingPractice.uproject).Path
+foreach ($name in "buggy_rest", "chase_rest") {
+  $test = (Resolve-Path ".\Tests\$name.py").Path
+  Start-Process -Wait $editor -ArgumentList @("`"$project`"", "-EnablePlugins=PythonScriptPlugin",
+    "-ExecutePythonScript=`"$test`"", "-CarpetTest", "-RenderOffscreen", "-NoSound", "-Unattended")
+  Select-String -Path .\Saved\Logs\RCRacingPractice.log -Pattern "B74 REST|CHASE REST"
+}
+```
 
 ### Repeat the stand check on Windows
 
