@@ -39,8 +39,6 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 
 Open **Content → ClubCircuit → Lvl_B74_NorCal_Test**, press **Play**, and focus the viewport. Use **W** for throttle, **S** for brake and **A/D** for steering. Stop and press Play again to repeat from the starting line. The carpet fixture has a 10 m straight with meter marks, an orange brake marker at 7 m, and a 90° right turn with a 2 m centerline radius. The lane is 8 ft (2.4384 m) wide.
 
-While stopped, press **I** to inspect the B74.2. Drag with the left mouse button to orbit and scroll to zoom. **B** removes the shell, **V** swaps the body and wing, and **I** resumes driving. See the [B74.2 asset guide](Docs/B74/README.md) for the Blender source, in-game views and performance tests.
-
 ### Driver’s stand
 
 Play starts on the stand. The loaded buggy setup appears in the upper left. The camera holds its orientation while the chassis stays inside the central rectangle. Outside it, the camera pans or tilts toward the crossed edge. **Tab** switches between the stand and the buggy’s chase camera.
@@ -54,6 +52,10 @@ Play starts on the stand. The loaded buggy setup appears in the upper left. The 
 | Reset to level defaults | Restore this level’s authored stand position, height, FOV and region |
 
 WASD and existing controller bindings remain active during adjustment. Press **F2** again to hide the outline and restore arrow-key driving. The game saves changes on key release or slider release in the local `DriverStand` SaveGame. Each map has its own entry. To author another stand, place one `/Game/ClubCircuit/Stand/BP_DriverStand` at floor height, point it toward the course, and set its defaults and travel limits in Details.
+
+### Inspect the buggy
+
+While stopped in either view, press **I** to inspect the B74.2. Drag with the left mouse button to orbit and scroll to zoom. **B** removes the shell, **V** swaps the body and wing, and **I** resumes driving. See the [B74.2 asset guide](Docs/B74/README.md) for the Blender source, in-game views and performance tests.
 
 ### Stand framing at the brake marker
 
