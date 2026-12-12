@@ -48,3 +48,13 @@ The level spawns `BP_B74_NorCal`, the local setup for the Team Powers 17.5T at a
 | Nominal contacts | Relative to the midpoint between axles on the carpet, with X forward and Y right, front contacts are at (+141.5, ±117.15, 0) mm and rear contacts at (−141.5, ±104.30, 0) mm. Tire radius is provisionally 32.5 mm. |
 | Running mass / center of mass | Provisional 1.62 kg with the center of mass 5 mm behind the wheelbase midpoint and 30 mm above nominal ground. The Fusion chassis is labeled as a photo reconstruction. |
 | Drivetrain / grip | Provisional electric torque curve and four-wheel drive split. The decoupled slipper is approximated with limited drive torque and rear-biased braking. Exact ESC model, brake strength, slipper adjustment and carpet grip need driver confirmation. |
+
+### Windows driving check
+
+A fresh local checkout passed in UE 5.9.0 on Windows 11 on December 12, 2026. The test sent W/A/S/D through Enhanced Input. All four wheel traces contacted the carpet at rest. The measured contact patches gave a 283.0 mm wheelbase and 234.3 / 208.6 mm front / rear spacing.
+
+- From similar entry speeds (1.93 m/s coasting and 1.83 m/s braking), the buggy advanced 72 cm coasting and 29 cm under brake over 0.32 s. Holding S took it through zero into reverse during the sample.
+- A and D changed heading by −46° and +46° in separate passes. An automated drive completed the 10 m straight and the right turn, with a maximum centerline error of 24 cm.
+- The project uses physics substeps and Chaos force-based suspension. The default constraint solver launched the 1.62 kg buggy at rest. The original template map also opened, spawned its sports car, accelerated and braked with the new solver settings. The checkout was clean after the editor closed.
+
+**Driver acceptance is pending.** Identify the setup in the chase-camera readout, run the straight twice to compare coasting and braking, then drive the marked corner. Flysky input and the real car's brake and off-throttle feel still need a driver check.
