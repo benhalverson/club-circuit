@@ -39,6 +39,8 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 
 Open **Content → ClubCircuit → Lvl_B74_NorCal_Test**, press **Play**, and focus the viewport. Use **W** for throttle, **S** for brake and **A/D** for steering. Stop and press Play again to repeat from the starting line. The carpet fixture has a 10 m straight with meter marks, an orange brake marker at 7 m, and a 90° right turn with a 2 m centerline radius. The lane is 8 ft (2.4384 m) wide.
 
+While stopped, press **I** to inspect the B74.2. Drag with the left mouse button to orbit and scroll to zoom. **B** removes the shell, **V** swaps the body and wing, and **I** resumes driving. See the [B74.2 asset guide](Docs/B74/README.md) for the Blender source, in-game views and performance tests.
+
 ### Driver’s stand
 
 Play starts on the stand. The loaded buggy setup appears in the upper left. The camera holds its orientation while the chassis stays inside the central rectangle. Outside it, the camera pans or tilts toward the crossed edge. **Tab** switches between the stand and the buggy’s chase camera.
