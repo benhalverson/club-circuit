@@ -1,0 +1,385 @@
+#include "CarpetEditor.h"
+#include "CarpetOverlay.h"
+#include "Camera/CameraComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SplineComponent.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "GameFramework/PlayerController.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "Materials/MaterialInterface.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include "UObject/ConstructorHelpers.h"
+
+ACarpetGameMode::ACarpetGameMode()
+{
+    DefaultPawnClass = nullptr;
+    SpectatorClass = nullptr;
+}
+
+void ACarpetGameMode::BeginPlay()
+{
+    Super::BeginPlay();
+    GetWorld()->SpawnActor<ACarpetEditor>();
+}
+
+ACarpetEditor::ACarpetEditor()
+{
+    PrimaryActorTick.bCanEverTick = true;
+    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Room")));
+    Center = CreateDefaultSubobject<USplineComponent>(TEXT("Center"));
+    Left = CreateDefaultSubobject<USplineComponent>(TEXT("Left"));
+    Right = CreateDefaultSubobject<USplineComponent>(TEXT("Right"));
+    for (auto* Path : {Center.Get(), Left.Get(), Right.Get()}) Path->SetupAttachment(RootComponent);
+
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> CarpetMaterial(TEXT("/Game/ClubCircuit/M_OfficeCarpet"));
+    static ConstructorHelpers::FObjectFinder<UPhysicalMaterial> Grip(TEXT("/Game/ClubCircuit/PM_OfficeCarpet"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> White(TEXT("/Game/ClubCircuit/M_LaneMark"));
+    Carpet = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Office carpet"));
+    Carpet->SetupAttachment(RootComponent);
+    Carpet->SetStaticMesh(Cube.Object);
+    CarpetSurface = CarpetMaterial.Object;
+    CarpetGrip = Grip.Object;
+    Carpet->SetCollisionProfileName(TEXT("BlockAll"));
+    Carpet->SetRelativeLocation(FVector(0, 0, -5));
+
+    Paint = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Lane markings"));
+    Paint->SetupAttachment(RootComponent);
+    Paint->SetStaticMesh(Cube.Object);
+    StripeSurface = White.Object;
+    Paint->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Paint->SetCastShadow(false);
+    static ConstructorHelpers::FClassFinder<APawn> B74(TEXT("/Game/ClubCircuit/B74/BP_B74_NorCal"));
+    static ConstructorHelpers::FObjectFinder<UInputMappingContext> Controls(TEXT("/Game/VehicleTemplate/Input/IMC_Vehicle_Default"));
+    BuggyClass = B74.Class;
+    VehicleInput = Controls.Object;
+}
+
+void ACarpetEditor::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    if (!Player)
+    {
+        auto* PC = GetWorld()->GetFirstPlayerController();
+        if (!PC || !PC->PlayerInput || !PC->GetLocalPlayer() || !GetWorld()->GetGameViewport()) return;
+        Player = PC;
+        Carpet->SetMaterial(0, CarpetSurface);
+        Carpet->SetPhysMaterialOverride(CarpetGrip);
+        Paint->SetMaterial(0, StripeSurface);
+        Player->bAutoManageActiveCameraTarget = false;
+        Overhead = GetWorld()->SpawnActor<ACameraActor>();
+        auto* Camera = Overhead->GetCameraComponent();
+        Camera->SetProjectionMode(ECameraProjectionMode::Orthographic);
+        Camera->SetConstraintAspectRatio(false);
+        Camera->bOverrideAspectRatioAxisConstraint = true;
+        Camera->AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
+        Camera->SetAutoCalculateOrthoPlanes(false);
+        Camera->SetOrthoNearClipPlane(1);
+        Camera->SetOrthoFarClipPlane(10000);
+        EnableInput(Player);
+        Shortcuts = NewObject<UInputMappingContext>(this);
+        auto* Exit = NewObject<UInputAction>(Shortcuts);
+        Shortcuts->MapKey(Exit, EKeys::E);
+        CastChecked<UEnhancedInputComponent>(InputComponent)->BindAction(
+            Exit, ETriggerEvent::Started, this, &ACarpetEditor::ReturnToEditor);
+        SAssignNew(Overlay, SCarpetOverlay).Editor(this);
+        GetWorld()->GetGameViewport()->AddViewportWidgetContent(Overlay.ToSharedRef(), 20);
+        NewLayout(TEXT("Untitled"), {85, 40}, 8);
+        bDirty = false;
+        SetEditView();
+    }
+    if (!Stand) UpdateCamera();
+    else if (!IsValid(Buggy)) ReturnToEditor();
+}
+
+void ACarpetEditor::UpdateCamera()
+{
+    int32 W, H;
+    Player->GetViewportSize(W, H);
+    if (W < 1 || H < 1) return;
+    ViewWidth = FMath::Max(Layout.Room.X * 1.12, Layout.Room.Y * 1.38 * W / H) / Zoom;
+    Overhead->GetCameraComponent()->SetOrthoWidth(ViewWidth);
+    Overhead->SetActorLocationAndRotation(FVector(Pan, 3000), FRotator(-90, -90, 0));
+}
+
+void ACarpetEditor::SetEditView()
+{
+    Player->SetViewTarget(Overhead);
+    Player->bShowMouseCursor = true;
+    Player->SetInputMode(FInputModeGameAndUI().SetWidgetToFocus(Overlay)
+        .SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock).SetHideCursorDuringCapture(false));
+}
+
+void ACarpetEditor::Rebuild()
+{
+    Geometry.Build(Layout, Center, Left, Right);
+    Carpet->SetRelativeScale3D(FVector(Layout.Room / 100., .1));
+    TArray<FTransform> Stripes;
+    for (int32 K : {1, 2})
+    {
+        const auto& P = Geometry.Paths[K].Points;
+        for (int32 I = 1; I < P.Num(); ++I)
+        {
+            const FVector Delta(P[I] - P[I - 1], 0);
+            Stripes.Emplace(Delta.Rotation(), FVector((P[I] + P[I-1]) * .5, .1),
+                FVector((Delta.Size() + 1.) / 100., .04, .002));
+        }
+    }
+    Paint->ClearInstances();
+    Paint->AddInstances(Stripes, false, false, false);
+}
+
+void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
+{
+    Layout = MoveTemp(NewLayout);
+    Past.Reset();
+    Future.Reset();
+    bDirty = bUnsaved;
+    Pan = FVector2D::ZeroVector;
+    Zoom = 1;
+    Notice.Reset();
+    Overlay->ResetSelection(true);
+    Rebuild();
+    UpdateCamera();
+}
+
+bool ACarpetEditor::NewLayout(const FString& Name, FVector2D RoomFeet, double LaneFeet)
+{
+    FCarpetLayout Candidate;
+    Candidate.Name = Name.TrimStartAndEnd();
+    Candidate.Id = FGuid::NewGuid();
+    Candidate.Room = RoomFeet * CmPerFoot;
+    Candidate.Lane = LaneFeet * CmPerFoot;
+    if (Stand || !Candidate.IsReadable()) return false;
+    Install(MoveTemp(Candidate), true);
+    return true;
+}
+
+void ACarpetEditor::LoadDemo()
+{
+    if (!Stand) Install(FCarpetLayout::Demo(), true);
+}
+
+FString ACarpetEditor::LibrarySlot() const
+{
+    return FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")) ? TEXT("CarpetTest") : TEXT("CarpetLayouts");
+}
+
+bool ACarpetEditor::OpenLayout(FGuid Id)
+{
+    if (Stand) return false;
+    const auto* Library = UCarpetLibrary::Read(LibrarySlot());
+    if (Library)
+        for (const auto& Item : Library->Layouts)
+            if (Item.Id == Id)
+            {
+                Install(Item, false);
+                return true;
+            }
+    Notice = TEXT("Could not open layout");
+    return false;
+}
+
+bool ACarpetEditor::SaveLayout(const FString& CopyName)
+{
+    if (Stand) return false;
+    FCarpetLayout Candidate = Layout;
+    if (!CopyName.IsEmpty())
+    {
+        Candidate.Name = CopyName.TrimStartAndEnd();
+        Candidate.Id = FGuid::NewGuid();
+    }
+    const auto* Library = UCarpetLibrary::Read(LibrarySlot());
+    if (!Library || !Library->Write(LibrarySlot(), Candidate))
+    {
+        Notice = TEXT("Save failed");
+        return false;
+    }
+    Layout = MoveTemp(Candidate);
+    bDirty = false;
+    Notice = TEXT("Saved");
+    return true;
+}
+
+bool ACarpetEditor::StoreStand(const FStandSettings& Settings)
+{
+    Layout.Stand = Settings;
+    const auto* Library = UCarpetLibrary::Read(LibrarySlot());
+    if (Library)
+    {
+        for (auto Entry : Library->Layouts)
+            if (Entry.Id == Layout.Id)
+            {
+                // Stand changes must not commit unsaved track edits.
+                Entry.Stand = Settings;
+                if (Library->Write(LibrarySlot(), Entry)) return true;
+                Notice = TEXT("Stand save failed");
+                bDirty = true;
+                return false;
+            }
+        return true; // New layout, saved together on first Save.
+    }
+    Notice = TEXT("Stand save failed");
+    bDirty = true;
+    return false;
+}
+
+void ACarpetEditor::BeginEdit()
+{
+    if (Past.Num() >= 128) Past.RemoveAt(0);
+    Past.Add(Layout.Sketch);
+    Future.Reset();
+    Notice.Reset();
+    bDirty = true;
+}
+
+void ACarpetEditor::Undo()
+{
+    if (Stand || Past.IsEmpty()) return;
+    Future.Add(MoveTemp(Layout.Sketch));
+    Layout.Sketch = Past.Pop();
+    bDirty = true;
+    Notice.Reset();
+    Overlay->ResetSelection();
+    Rebuild();
+}
+
+void ACarpetEditor::Redo()
+{
+    if (Stand || Future.IsEmpty()) return;
+    Past.Add(MoveTemp(Layout.Sketch));
+    Layout.Sketch = Future.Pop();
+    bDirty = true;
+    Notice.Reset();
+    Overlay->ResetSelection();
+    Rebuild();
+}
+
+void ACarpetEditor::AddCenter(FVector2D Position)
+{
+    if (Stand) return;
+    BeginEdit();
+    Layout.Sketch.InsertCenter(Layout.Sketch.Center.Num(), Position, Layout.Lane);
+    Rebuild();
+}
+
+void ACarpetEditor::PlaceStart(FVector2D Position, double Yaw)
+{
+    if (Stand) return;
+    BeginEdit();
+    auto& S = Layout.Sketch;
+    S.bHasStart = true;
+    S.Start = Position;
+    S.Yaw = Yaw;
+    Rebuild();
+}
+
+void ACarpetEditor::ToggleLoop()
+{
+    auto& S = Layout.Sketch;
+    if (Stand || S.Center.Num() < 3) return;
+    BeginEdit();
+    S.bClosed = !S.bClosed;
+    Overlay->ResetSelection();
+    Rebuild();
+}
+
+void ACarpetEditor::MoveHandle(ECarpetPath Path, int32 Index, FVector2D Position)
+{
+    auto& S = Layout.Sketch;
+    if (Path == ECarpetPath::Center) S.Center[Index] = Position;
+    else
+    {
+        auto& H = S.Edge(Path)[Index];
+        H.Local = Geometry.ToLocal(H.Key, Position);
+    }
+    Rebuild();
+}
+
+void ACarpetEditor::InsertHandle(ECarpetPath Path, double Key, FVector2D Position)
+{
+    BeginEdit();
+    if (Path == ECarpetPath::Center)
+        Layout.Sketch.InsertCenter(FMath::FloorToInt(Key) + 1, Position, Layout.Lane, FMath::Frac(Key));
+    else Geometry.InsertEdge(Layout.Sketch, Path, Key, Position);
+    Rebuild();
+}
+
+void ACarpetEditor::DeleteHandle(ECarpetPath Path, int32 Index)
+{
+    BeginEdit();
+    if (Path == ECarpetPath::Center) Layout.Sketch.RemoveCenter(Index);
+    else Layout.Sketch.Edge(Path).RemoveAt(Index);
+    Rebuild();
+}
+
+bool ACarpetEditor::Drive()
+{
+    if (Stand || !Geometry.CanDrive() || !BuggyClass || !VehicleInput) return false;
+    const auto& S = Layout.Sketch;
+    FActorSpawnParameters Spawn;
+    Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    Buggy = GetWorld()->SpawnActor<APawn>(BuggyClass, FVector(S.Start, 1.1), FRotator(0, S.Yaw, 0), Spawn);
+    if (!Buggy) return false;
+    const double HalfLong = Layout.Room.GetMax() / 2, HalfShort = Layout.Room.GetMin() / 2;
+    const double Travel = HalfShort * .15;
+    const double Setback = HalfShort + Travel + 45;
+    const FVector Foot = Layout.Room.X >= Layout.Room.Y ? FVector(0, Setback, 0) : FVector(-Setback, 0, 0);
+    Stand = GetWorld()->SpawnActor<ADriverStand>(Foot, (-Foot - FVector(0, 0, 170)).Rotation());
+    if (!Stand)
+    {
+        Buggy->Destroy();
+        Buggy = nullptr;
+        return false;
+    }
+    Stand->TravelHalfExtent = FVector2D(HalfLong, Travel);
+    Stand->Settings = Layout.Stand;
+    Stand->StoreLayoutSettings = [this](const FStandSettings& Settings) { return StoreStand(Settings); };
+    auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
+    System->AddMappingContext(VehicleInput, 0);
+    System->AddMappingContext(Shortcuts, 110);
+    Player->Possess(Buggy);
+    Player->SetViewTarget(Stand);
+    Player->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+    Player->bShowMouseCursor = true;
+    Overlay->SetDriving(true);
+    return true;
+}
+
+void ACarpetEditor::ReturnToEditor()
+{
+    if (!Stand) return;
+    auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
+    System->RemoveMappingContext(VehicleInput);
+    System->RemoveMappingContext(Shortcuts);
+    Stand->Destroy();
+    Stand = nullptr;
+    Player->UnPossess();
+    if (IsValid(Buggy)) Buggy->Destroy();
+    Buggy = nullptr;
+    Overlay->SetDriving(false);
+    SetEditView();
+}
+
+void ACarpetEditor::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (Stand)
+    {
+        if (auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer()))
+        {
+            System->RemoveMappingContext(VehicleInput);
+            System->RemoveMappingContext(Shortcuts);
+        }
+        Stand->Destroy();
+    }
+    if (Overlay && GetWorld()->GetGameViewport())
+        GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Overlay.ToSharedRef());
+    Overlay.Reset();
+    Super::EndPlay(Reason);
+}

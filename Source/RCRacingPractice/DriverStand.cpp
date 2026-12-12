@@ -1,4 +1,5 @@
 #include "DriverStand.h"
+#include "BuggyDrive.h"
 #include "StandOverlay.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -54,11 +55,14 @@ void ADriverStand::AttachPlayer(APlayerController* Player)
     Controller = Player;
     Floor = GetActorTransform();
     LevelKey = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
-    if (UGameplayStatics::DoesSaveGameExist(SlotName, 0))
-        Save = Cast<UStandSaveGame>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
-    if (!Save) Save = NewObject<UStandSaveGame>();
-    const FStandSettings* Saved = Save->Levels.Find(LevelKey);
-    Settings = Saved ? *Saved : Defaults;
+    if (!StoreLayoutSettings)
+    {
+        if (UGameplayStatics::DoesSaveGameExist(SlotName, 0))
+            Save = Cast<UStandSaveGame>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
+        if (!Save) Save = NewObject<UStandSaveGame>();
+        const FStandSettings* Saved = Save->Levels.Find(LevelKey);
+        Settings = Saved ? *Saved : Defaults;
+    }
     ApplyPosition();
     bPreviousAutoCamera = Player->bAutoManageActiveCameraTarget;
     Player->bAutoManageActiveCameraTarget = false;
@@ -69,6 +73,9 @@ void ADriverStand::AttachPlayer(APlayerController* Player)
     Shortcuts = NewObject<UInputMappingContext>(this);
     UInputAction* View = NewObject<UInputAction>(Shortcuts);
     UInputAction* Edit = NewObject<UInputAction>(Shortcuts);
+    UInputAction* Reverse = NewObject<UInputAction>(Shortcuts);
+    Shortcuts->MapKey(Reverse, EKeys::R);
+    Input->BindAction(Reverse, ETriggerEvent::Started, this, &ADriverStand::ToggleReverse);
     Shortcuts->MapKey(View, EKeys::Tab);
     Shortcuts->MapKey(Edit, EKeys::F2);
     Input->BindAction(View, ETriggerEvent::Started, this, &ADriverStand::ToggleView);
@@ -96,6 +103,7 @@ void ADriverStand::ChangePawn(APawn* Pawn)
     ChaseLabel.Reset();
     ChassisMesh.Reset();
     TrackedPawn = Pawn;
+    DriveControls = Pawn ? Pawn->FindComponentByClass<UBuggyDrive>() : nullptr;
     if (Pawn)
     {
         ChassisMesh = Pawn->FindComponentByClass<USkeletalMeshComponent>();
@@ -168,6 +176,11 @@ void ADriverStand::Track(const FVector& Chassis, float DeltaSeconds)
         Current.Yaw + Alpha * FMath::FindDeltaAngleDegrees(Current.Yaw, Desired.Yaw), 0));
 }
 
+void ADriverStand::ToggleReverse()
+{
+    if (DriveControls.IsValid()) DriveControls->ToggleReverse(InputSystem());
+}
+
 void ADriverStand::ToggleView()
 {
     bStandView = !bStandView;
@@ -190,7 +203,7 @@ void ADriverStand::ToggleSettings()
     else
     {
         if (auto* System = InputSystem()) System->RemoveMappingContext(AdjustmentKeys);
-        Controller->SetInputMode(FInputModeGameOnly());
+        if (!StoreLayoutSettings) Controller->SetInputMode(FInputModeGameOnly());
         Controller->bShowMouseCursor = bPreviousCursor;
         bMoving = false;
         SaveSettings();
@@ -230,7 +243,13 @@ void ADriverStand::AdjustPosition(float DeltaSeconds)
 
 void ADriverStand::SaveSettings()
 {
-    if (!bDirty || !Save) return;
+    if (!bDirty) return;
+    if (StoreLayoutSettings)
+    {
+        bDirty = !StoreLayoutSettings(Settings);
+        return;
+    }
+    if (!Save) return;
     if (FStandSettings::StaticStruct()->CompareScriptStruct(&Settings, &Defaults, 0))
         Save->Levels.Remove(LevelKey);
     else

@@ -1,4 +1,5 @@
 #include "StandOverlay.h"
+#include "BuggyDrive.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
@@ -23,9 +24,19 @@ void SStandOverlay::Construct(const FArguments& Args)
             SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Background).Padding(FMargin(11, 7))
             .Visibility(EVisibility::HitTestInvisible)
             [
-                SNew(STextBlock).Text_Lambda([this] {
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight()
+                [ SNew(STextBlock).Text_Lambda([this] {
                     return Stand.IsValid() ? Stand->SetupLabel : FText();
-                })
+                }) ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
+                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+                    .Text_Lambda([this] {
+                        if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return FText();
+                        return FText::FromString(Stand->DriveControls->IsReversing()
+                            ? TEXT("REVERSE    S back up    W brake    R forward")
+                            : TEXT("FORWARD    W drive    S brake    R reverse"));
+                    }) ]
             ]
         ]
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(12)
