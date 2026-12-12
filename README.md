@@ -81,7 +81,7 @@ A fresh local checkout passed in UE 5.9.0 on Windows 11 on December 12, 2026. Th
 - A and D changed heading by −46° and +46° in separate passes. An automated drive completed the 10 m straight and the right turn, with a maximum centerline error of 24 cm.
 - The project uses physics substeps and Chaos force-based suspension. The default constraint solver launched the 1.62 kg buggy at rest. The original template map also opened, spawned its sports car, accelerated and braked with the new solver settings. The checkout was clean after the editor closed.
 
-**Driver acceptance is pending.** Identify the setup in the screen-space readout, run the straight twice to compare coasting and braking, then drive the marked corner. Flysky input and the real car's brake and off-throttle feel still need a driver check.
+The driver tried the adjustable stand and reported no issues during the initial check. Flysky input and the real car's brake and off-throttle feel still need a driver check. To compare handling, identify the setup in the screen-space readout, run the straight twice to compare coasting and braking, then drive the marked corner.
 
 ### Repeat the stand check on Windows
 
