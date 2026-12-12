@@ -6,6 +6,7 @@
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
+#include "Widgets/Input/SButton.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCarpetGeometryTest, "ClubCircuit.Carpet.Geometry",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -17,7 +18,25 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
     auto* Center = NewObject<USplineComponent>();
     auto* Left = NewObject<USplineComponent>();
     auto* Right = NewObject<USplineComponent>();
-    auto Build = [&]() { G.Build(L, Center, Left, Right); };
+    auto Build = [&]() {
+        G.Build(L, Center, Left, Right);
+        // Run the same exact predicates without pruning. Include the position
+        // and order of markers and both sides of each measured cross section.
+        FCarpetGeometry Full = G;
+        for (auto& Index : Full.Bounds) Index.Reset();
+        Full.Validate(L);
+        TestTrue(TEXT("Indexed validation matches exhaustive scan"),
+            G.Problem == Full.Problem && G.Conflicts == Full.Conflicts && G.bStartInside == Full.bStartInside);
+        for (double Key : G.Paths[0].Keys)
+        {
+            const auto A = G.Measure(Key), B = Full.Measure(Key);
+            if (A.IsSet() != B.IsSet() || (A && (A->Left != B->Left || A->Right != B->Right)))
+            {
+                AddError(FString::Printf(TEXT("Indexed width mismatch at key %f"), Key));
+                break;
+            }
+        }
+    };
     auto& S = L.Sketch;
     TestTrue(TEXT("Room in cm"), L.Room.Equals({2590.8, 1219.2}, .00001));
     Build();
@@ -92,6 +111,59 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
     S.bClosed = true;
     Build();
     TestTrue(TEXT("Closing restores the inserted handle"), G.Paths[1].Handles.Last().Equals(Seam, .01));
+    S.bClosed = false;
+    S.RemoveCenter(2);
+    Build();
+    TestTrue(TEXT("Editing an open loop keeps its seam dormant"),
+        S.Left.Last().Key == S.Center.Num() - .5 && G.Paths[1].Handles.Num() == S.Center.Num());
+    S.bClosed = true;
+    Build();
+    TestTrue(TEXT("Reclosing after deletion restores the seam"), G.Paths[1].Handles.Last().Equals(Seam, .01));
+
+    // Longer than the demo, with a deliberately overlapping return leg.
+    S = FCarpetSketch();
+    S.bHasStart = true;
+    for (int32 I = 0; I < 100; ++I)
+        S.InsertCenter(I, {-990. + 20 * I, 100 * FMath::Sin(I * .06)}, L.Lane);
+    Build();
+    TestTrue(TEXT("Long winding lane"), G.CanDrive());
+    S.Center[75] = S.Center[25];
+    Build();
+    TestFalse(TEXT("Long crossing lane"), G.CanDrive());
+
+    S = FCarpetSketch();
+    S.bHasStart = true;
+    S.Start = {300, 0};
+    for (double X : {-800., 0.}) S.InsertCenter(S.Center.Num(), {X, 0}, L.Lane);
+    for (auto* Side : {&S.Left, &S.Right})
+    {
+        (*Side)[0].Local.X = 900;
+        (*Side)[1].Local.X = 800;
+    }
+    Build();
+    TestTrue(TEXT("Detached open strip"), G.bStartInside && !G.CanDrive() && !G.Conflicts.IsEmpty());
+    S.Start = {-300, 0};
+    for (auto* Side : {&S.Left, &S.Right})
+    {
+        (*Side)[0].Local.X = 100;
+        (*Side)[1].Local.X = 0;
+    }
+    Build();
+    TestTrue(TEXT("Missing partial coverage"), G.bStartInside && !G.CanDrive());
+    for (int32 End : {0, 2})
+    {
+        S = FCarpetSketch();
+        S.bHasStart = true;
+        S.Start = {End ? -300. : 300., 0};
+        for (double X : {-600., 0., 600.}) S.InsertCenter(S.Center.Num(), {X, 0}, L.Lane);
+        Build();
+        G.InsertEdge(S, ECarpetPath::Left, End ? 1.5 : .5, {-S.Start.X, -121.92});
+        G.InsertEdge(S, ECarpetPath::Right, End ? .5 : 1.5, {S.Start.X, 140});
+        S.RemoveCenter(End);
+        Build();
+        TestTrue(TEXT("End deletion removes only the discarded segment's controls"),
+            S.Left.Num() == 2 && S.Right.Num() == 3 && S.Right[1].Key == .5 && G.CanDrive());
+    }
     return true;
 }
 
@@ -161,6 +233,75 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     Drag({-350, 0}, {-350, 75});
     TestTrue(TEXT("Drag sets heading"), S.Start.Equals({-350, 0}) && FMath::IsNearlyEqual(S.Yaw, 90., .01));
     TestTrue(TEXT("Open section drivable"), Tool->Samples().CanDrive());
+    auto Panels = UI.GetChildren()->GetChildAt(0)->GetChildren();
+    auto Tools = Panels->GetChildAt(0)->GetChildren()->GetChildAt(0)->GetChildren();
+    auto HelpButton = StaticCastSharedRef<SButton>(Tools->GetChildAt(Tools->Num()-2));
+    HelpButton->SimulateClick();
+    TestTrue(TEXT("Child button still opens Help"), UI.Dialog == EDialog::Help);
+    UI.Show(EDialog::None);
+    auto Redo = Tools->GetChildAt(5);
+    Redo->UpdateAllAttributes();
+    TestFalse(TEXT("Redo disabled after new edit"), Redo->IsEnabled());
+    for (int32 I : {0, 1})
+    {
+        auto Panel = Panels->GetChildAt(I);
+        TestTrue(TEXT("Panel absorbs left click"), Panel->OnMouseButtonDown(View, Mouse({0,0})).IsEventHandled());
+        TestTrue(TEXT("Panel absorbs double click"), Panel->OnMouseButtonDoubleClick(View, Mouse({0,0})).IsEventHandled());
+        FPointerEvent Middle(0, FVector2D::ZeroVector, FVector2D::ZeroVector, {EKeys::MiddleMouseButton},
+            EKeys::MiddleMouseButton, 0, FModifierKeysState());
+        TestTrue(TEXT("Panel prevents pan"), Panel->OnMouseButtonDown(View, Middle).IsEventHandled());
+    }
+    UI.ResetSelection(true);
+    for (double Scale : {1., 2.})
+    {
+        Tool->ViewWidth = 1600 * Scale;
+        const FVector2D Near(-600 / Scale + 5, 0);
+        Click(Near);
+        UI.OnMouseButtonDoubleClick(View, Mouse(Near));
+        UI.OnMouseButtonUp(View, Mouse(Near));
+        TestTrue(TEXT("Double click near handle selects it"), S.Center.Num() == 2 && UI.Selected == 0);
+    }
+    Tool->ViewWidth = 1600;
+    UI.OnMouseButtonDoubleClick(View, Mouse({-600, 0}));
+    UI.OnMouseButtonUp(View, Mouse({-600, 0}));
+    TestTrue(TEXT("Exact handle selects without inserting"), UI.Selected == 0 && S.Center.Num() == 2);
+    Click({0, 350});
+    Tool->ToggleLoop();
+    Click({700, -380});
+    TestTrue(TEXT("Empty click deselects on loop"), S.Center.Num() == 3 && UI.Selected == INDEX_NONE);
+    const auto& Path = Tool->Samples().Paths[0];
+    const auto SegmentPoint = Path.Points[20];
+    UI.OnMouseButtonDoubleClick(View, Mouse(SegmentPoint));
+    TestEqual(TEXT("Closed segment accepts deliberate insertion"), S.Center.Num(), 4);
+    Tool->Undo();
+    Tool->ToggleLoop();
+    Tool->DeleteHandle(ECarpetPath::Center, 0);
+    TestEqual(TEXT("Removed endpoint with inserted edge point"), S.Left.Num(), 2);
+    Tool->Undo();
+    TestEqual(TEXT("Undo endpoint restores edge"), S.Left.Num(), 4);
+    Tool->Redo();
+    TestEqual(TEXT("Redo endpoint deletion"), S.Left.Num(), 2);
+
+    Tool->Layout = FCarpetLayout::Demo();
+    Tool->Rebuild();
+    Tool->ViewWidth = 3200;
+    const auto From = S.Center[4] / 2.;
+    UI.OnMouseButtonDown(View, Mouse(From));
+    TestEqual(TEXT("Demo drag selects center handle"), UI.Selected, 4);
+    TArray<double> Times;
+    for (int32 I = 0; I < 55; ++I)
+    {
+        const auto Event = Mouse(From + FVector2D(1 + I % 4, 0));
+        const double Before = FPlatformTime::Seconds();
+        UI.OnMouseMove(View, Event);
+        if (I >= 5) Times.Add((FPlatformTime::Seconds() - Before) * 1000);
+    }
+    UI.OnMouseButtonUp(View, Mouse(From));
+    TestTrue(TEXT("Drag changes geometry"), S.Center[4].Equals(From * 2 + FVector2D(6,0), .01));
+    Times.Sort();
+    AddInfo(FString::Printf(TEXT("Demo drag ms median %.3f p95 %.3f"), (Times[24]+Times[25])*.5, Times[47]));
+    if (FParse::Param(FCommandLine::Get(), TEXT("CarpetBenchmark")))
+        TestTrue(TEXT("Demo drag time budget"), (Times[24]+Times[25])*.5 <= 8 && Times[47] <= 16.67);
     Tool->Overlay.Reset();
     World->DestroyWorld(false);
     return true;

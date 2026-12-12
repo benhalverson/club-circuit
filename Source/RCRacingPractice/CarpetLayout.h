@@ -83,6 +83,14 @@ struct FCarpetSection
     double Width() const { return FVector2D::Distance(Left, Right); }
 };
 
+// A subtree covers consecutive segments in spline order. Skip is the
+// first node after that subtree, so a query needs no stack or allocation.
+struct FCarpetSegmentBounds
+{
+    FBox2D Box;
+    int32 First, End, Skip;
+};
+
 struct FCarpetGeometry
 {
     FCarpetPathSamples Paths[3];
@@ -98,6 +106,8 @@ struct FCarpetGeometry
     void InsertEdge(FCarpetSketch& Sketch, ECarpetPath Which, double EdgeKey, FVector2D Position) const;
 
 private:
+    friend class FCarpetGeometryTest;
+    TArray<FCarpetSegmentBounds> Bounds[3];
     TWeakObjectPtr<USplineComponent> Spine;
     FVector2D Frame(double Key, FVector2D& Forward) const;
     void Validate(const FCarpetLayout& Layout);

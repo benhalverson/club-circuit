@@ -66,16 +66,57 @@ namespace
         return T >= 0 && T <= 1 && U >= 0 && U <= 1;
     }
 
-    bool Inside(V P, const TArray<V>& Polygon)
+    using FIndex = TArray<FCarpetSegmentBounds>;
+
+    FBox2D IndexSegments(const TArray<V>& Points, FIndex& Index, int32 First, int32 End)
     {
-        bool bInside = false;
-        for (int32 I = 0, J = Polygon.Num() - 1; I < Polygon.Num(); J = I++)
+        const int32 Node = Index.AddDefaulted();
+        FBox2D Box(ForceInit);
+        if (End - First <= 8)
         {
-            const V A = Polygon[I], B = Polygon[J];
-            if ((A.Y > P.Y) != (B.Y > P.Y) && P.X < A.X + (B.X - A.X) * (P.Y - A.Y) / (B.Y - A.Y))
-                bInside = !bInside;
+            for (int32 I = First - 1; I < End; ++I) Box += Points[I];
         }
-        return bInside;
+        else
+        {
+            const int32 Mid = First + (End - First) / 2;
+            Box = IndexSegments(Points, Index, First, Mid);
+            Box += IndexSegments(Points, Index, Mid, End);
+        }
+        Index[Node] = {Box, First, End, Index.Num()};
+        return Box;
+    }
+
+    template<typename FTest, typename FVisit>
+    void Query(const FIndex& Index, int32 End, FTest Overlaps, FVisit Visit)
+    {
+        if (Index.IsEmpty())
+        {
+            for (int32 I = 1; I < End; ++I) Visit(I);
+            return;
+        }
+        for (int32 N = 0; N < Index.Num();)
+        {
+            const auto& Node = Index[N];
+            if (Node.First >= End) break;
+            if (!Overlaps(Node.Box)) { N = Node.Skip; continue; }
+            ++N;
+            if (N == Node.Skip)
+                for (int32 I = Node.First; I < FMath::Min(End, Node.End); ++I) Visit(I);
+        }
+    }
+
+    bool CrossesRight(V P, V A, V B)
+    {
+        return (A.Y > P.Y) != (B.Y > P.Y) && P.X < A.X + (B.X - A.X) * (P.Y - A.Y) / (B.Y - A.Y);
+    }
+
+    bool OddCrossings(V P, const TArray<V>& Points, const FIndex& Index)
+    {
+        bool Odd = false;
+        Query(Index, Points.Num(), [&](const FBox2D& Box) {
+            return P.Y >= Box.Min.Y && P.Y < Box.Max.Y && P.X < Box.Max.X;
+        }, [&](int32 I) { Odd ^= CrossesRight(P, Points[I], Points[I-1]); });
+        return Odd;
     }
 }
 
@@ -157,6 +198,12 @@ void FCarpetGeometry::Build(const FCarpetLayout& Layout, USplineComponent* Cente
         }
         Sample(I == 1 ? Left : Right, PathData, S.TangentScale[I], S.bClosed);
     }
+    for (int32 I = 0; I < 3; ++I)
+    {
+        const auto& Points = Paths[I].Points;
+        Bounds[I].Reset();
+        if (Points.Num() > 9) IndexSegments(Points, Bounds[I], 1, Points.Num());
+    }
     Validate(Layout);
 }
 
@@ -171,14 +218,20 @@ TOptional<FCarpetSection> FCarpetGeometry::Measure(double CenterKey) const
         const auto& Points = Paths[Side].Points;
         const V Ray = RightOf(Forward) * (Side == 1 ? -1. : 1.);
         double Best = MAX_dbl;
-        for (int32 I = 1; I < Points.Num(); ++I)
-        {
+        const V AbsForward = Forward.GetAbs();
+        const V AbsRay = Ray.GetAbs();
+        Query(Bounds[Side], Points.Num(), [&](const FBox2D& Box) {
+            const V Offset = Box.GetCenter() - Origin, Extent = Box.GetExtent();
+            const double Along = Offset | Ray, Reach = Extent | AbsRay;
+            return FMath::Abs(Offset | Forward) <= (Extent | AbsForward) + .0001 &&
+                Along + Reach >= -1.e-8 && Along - Reach <= Best + 1.e-8;
+        }, [&](int32 I) {
             const V A = Points[I - 1] - Origin, B = Points[I] - Origin;
             const double X = A | Forward, Y = B | Forward;
-            if ((X > .0001 && Y > .0001) || (X < -.0001 && Y < -.0001) || FMath::Abs(X - Y) < 1.e-9) continue;
+            if ((X > .0001 && Y > .0001) || (X < -.0001 && Y < -.0001) || FMath::Abs(X - Y) < 1.e-9) return;
             const double D = FMath::Lerp(A, B, FMath::Clamp(X / (X - Y), 0., 1.)) | Ray;
             if (D >= 0) Best = FMath::Min(Best, D);
-        }
+        });
         if (Best == MAX_dbl) return {};
         (Side == 1 ? Section.Left : Section.Right) = Origin + Ray * Best;
     }
@@ -206,16 +259,17 @@ void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
                 Flag(P[I], TEXT("Outside room"));
             if (I == 0) continue;
             if (P[I].Equals(P[I-1], .0001)) Flag(P[I], TEXT("Collapsed segment"));
+            const FBox2D Segment(P[I].ComponentMin(P[I-1]), P[I].ComponentMax(P[I-1]));
             for (int32 L = 0; L <= K; ++L)
             {
                 const auto& Q = Paths[L].Points;
-                for (int32 J = 1; J < (K == L ? I - 1 : Q.Num()); ++J)
-                {
-                    if (K == L && S.bClosed && I == P.Num() - 1 && J == 1) continue;
+                Query(Bounds[L], K == L ? I - 1 : Q.Num(),
+                    [&](const FBox2D& Box) { return Segment.Intersect(Box); }, [&](int32 J) {
+                    if (K == L && S.bClosed && I == P.Num() - 1 && J == 1) return;
                     V Hit;
                     if (Intersect(P[I-1], P[I], Q[J-1], Q[J], Hit))
                         Flag(Hit, K == L ? TEXT("Self-intersection") : TEXT("Crossed lane"));
-                }
+                });
             }
         }
     }
@@ -227,11 +281,8 @@ void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
         Problem = TEXT("Incomplete edges");
         return;
     }
-    TArray<V> Strip;
     if (!S.bClosed)
     {
-        Strip = Left;
-        for (int32 I = Right.Num() - 1; I >= 0; --I) Strip.Add(Right[I]);
         // The open ends are virtual caps for containment only.
         for (int32 End : {0, 1})
         {
@@ -246,14 +297,21 @@ void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
         }
     }
     auto InLane = [&](V P) {
-        return S.bClosed ? Inside(P, Left) != Inside(P, Right) : Inside(P, Strip);
+        bool Inside = OddCrossings(P, Left, Bounds[1]) != OddCrossings(P, Right, Bounds[2]);
+        if (!S.bClosed)
+        {
+            Inside ^= CrossesRight(P, Left[0], Right[0]);
+            Inside ^= CrossesRight(P, Right.Last(), Left.Last());
+        }
+        return Inside;
     };
     for (int32 I = 0; I < Paths[0].Keys.Num(); ++I)
     {
         const V P = Paths[0].Points[I];
         const auto Width = Measure(Paths[0].Keys[I]);
         if (Width && Width->Width() < 1.) Flag(P, TEXT("Collapsed lane"));
-        if (S.bClosed && (!Width || !InLane(P))) Flag(P, TEXT("Disconnected lane"));
+        const bool bCap = !S.bClosed && (I == 0 || I == Paths[0].Keys.Num() - 1);
+        if (!bCap && (!Width || !InLane(P))) Flag(P, TEXT("Disconnected lane"));
     }
     // Reversed edges may never intersect each other, even on a straight.
     for (const auto* Side : { &S.Left, &S.Right })

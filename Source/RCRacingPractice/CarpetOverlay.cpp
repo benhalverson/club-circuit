@@ -88,29 +88,31 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     ];
     Modes->AddSlot().AutoWidth()[ Button(TEXT("Fit"), [this] { Editor->Pan = FVector2D::ZeroVector; Editor->Zoom = 1; }) ];
 
+    // Child buttons receive clicks first. Stop unhandled panel clicks here
+    // before they bubble up to the drawing surface.
+    auto EditorPanel = [this, Brush]() {
+        auto Consume = [](const FGeometry&, const FPointerEvent&) { return FReply::Handled(); };
+        return SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(7)
+            .OnMouseButtonDown_Lambda(Consume).OnMouseDoubleClick_Lambda(Consume)
+            .Visibility_Lambda([this] { return Editor.IsValid() && !Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed; });
+    };
+    auto Toolbar = EditorPanel();
+    Toolbar->SetContent(Tools);
+    auto Footer = EditorPanel();
+    Footer->SetContent(
+        SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ Modes ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
+        [ SNew(STextBlock).Text(this, &SCarpetOverlay::ToolHint).ColorAndOpacity(Mint)
+            .Justification(ETextJustify::Center).AutoWrapText(true) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
+        [ SNew(STextBlock).Text(this, &SCarpetOverlay::Status).Justification(ETextJustify::Center).AutoWrapText(true) ]);
+
     ChildSlot
     [
         SNew(SOverlay)
-        + SOverlay::Slot().VAlign(VAlign_Top)
-        [
-            SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(7)
-            .Visibility_Lambda([this] { return Editor.IsValid() && !Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed; })
-            [ Tools ]
-        ]
-        + SOverlay::Slot().VAlign(VAlign_Bottom)
-        [
-            SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(7)
-            .Visibility_Lambda([this] { return Editor.IsValid() && !Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed; })
-            [
-                SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ Modes ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
-                [ SNew(STextBlock).Text(this, &SCarpetOverlay::ToolHint).ColorAndOpacity(Mint)
-                    .Justification(ETextJustify::Center).AutoWrapText(true) ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
-                [ SNew(STextBlock).Text(this, &SCarpetOverlay::Status).Justification(ETextJustify::Center).AutoWrapText(true) ]
-            ]
-        ]
+        + SOverlay::Slot().VAlign(VAlign_Top)[ Toolbar ]
+        + SOverlay::Slot().VAlign(VAlign_Bottom)[ Footer ]
         + SOverlay::Slot().VAlign(VAlign_Bottom).HAlign(HAlign_Right).Padding(16)
         [
             SNew(SBox).Visibility_Lambda([this] {

@@ -40,12 +40,15 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions, or **Open → Demo** for a circuit with tight hairpins and two right-angle corners. The demo opens as a fresh editable copy.
 
 - Click **Help** or press **?** to open the drawing guide. Press **?** again to close it. The hint below the tools changes as you draw.
-- Click to add centerline points. Select **Left edge** or **Right edge** to shape that boundary independently. Drag a handle to move it, double-click a segment to insert a point, or select a handle and press **Delete**. **Close loop** connects the ends after three points.
+- Click to extend an open centerline. **Close loop** connects the ends after three points. On a closed centerline, clicking empty space clears the selection. Double-click a segment away from existing handles to insert a point.
+- Select **Left edge** or **Right edge** to shape that boundary independently. Drag a handle to move it, or select it and press **Delete**. Deleting an open centerline endpoint also removes the edge handles on the discarded segment.
 - Pan with the middle mouse button, zoom with the wheel and use **Fit** to see the room again. The status bar measures the lane across the centerline nearest the pointer. It shows the default width if a cross section is unavailable. Red crosses mark conflicts.
 - Choose **Start pose**, then click and drag in the direction the buggy should face. **Drive** works on an unfinished section too. Use the Nor-Cal controls below, including **F2** and **Tab**. Press **E** or click **Return to editor** to continue editing.
 - **Ctrl+Z** and **Ctrl+Y** undo and redo edits. **Ctrl+S** saves even an invalid draft. **Save As** gives a copy its own identity and stand settings. Save before stopping Play. Local layouts use two alternating generations in `Saved/SaveGames/CarpetLayouts_*.sav`.
 
 ### Windows carpet checks
+
+The interaction test times 50 demo handle moves after five warmups. Add `"-CarpetBenchmark"` alongside `"-NullRHI"` below to enforce the local targets of 8 ms median and 16.67 ms at the 95th percentile. Search the log for `Demo drag ms` to see both timings.
 
 Set `$editor` to the path to UnrealEditor.exe and run from the built project in PowerShell. The second offscreen launch verifies the first launch's save and runs the existing driver-stand regression. Both use the separate `CarpetTest` layout slots. The first run resets those test slots and captures both demo views in `Saved/Screenshots/WindowsEditor`.
 

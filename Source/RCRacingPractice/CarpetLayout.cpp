@@ -33,6 +33,8 @@ void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, 
 
 void FCarpetSketch::RemoveCenter(int32 Index)
 {
+    const bool bWasClosed = bClosed;
+    const int32 OldLast = Center.Num() - 1;
     Center.RemoveAt(Index);
     if (Center.Num() < 3) bClosed = false;
     for (auto* Side : { &Left, &Right })
@@ -42,15 +44,21 @@ void FCarpetSketch::RemoveCenter(int32 Index)
             Side->Reset();
             continue;
         }
-        Side->RemoveAll([Index](const FEdgeHandle& H) { return H.Key == Index; });
+        Side->RemoveAll([=](const FEdgeHandle& H) {
+            if (H.Key == Index) return true;
+            // An open endpoint loses a whole segment. Keys past OldLast
+            // belong to the dormant closing segment, not the deleted one.
+            if (bWasClosed || H.Key > OldLast) return false;
+            return (Index == 0 && H.Key < 1) || (Index == OldLast && H.Key > OldLast - 1);
+        });
         for (FEdgeHandle& H : *Side)
         {
             // Merge the two neighboring segments, preserving point order.
-            if (Index == 0 && bClosed && H.Key < 1) H.Key = Center.Num() - .5 + H.Key * .5;
-            else if (Index == 0 && bClosed && H.Key > Center.Num()) H.Key = Center.Num() - 1 + (H.Key - Center.Num()) * .5;
+            if (!bWasClosed && H.Key > OldLast) H.Key--;
+            else if (Index == 0 && bWasClosed && H.Key < 1) H.Key = OldLast - .5 + H.Key * .5;
+            else if (Index == 0 && bWasClosed && H.Key > OldLast) H.Key = OldLast - 1 + (H.Key - OldLast) * .5;
             else if (H.Key >= Index + 1) H.Key--;
             else if (H.Key > Index - 1) H.Key = Index - 1 + (H.Key - Index + 1) * .5;
-            H.Key = FMath::Clamp(H.Key, 0., double(Center.Num() - !bClosed));
         }
         Side->StableSort([](const FEdgeHandle& A, const FEdgeHandle& B) { return A.Key < B.Key; });
     }

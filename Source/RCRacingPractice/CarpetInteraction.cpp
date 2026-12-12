@@ -3,6 +3,22 @@
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 
+namespace
+{
+    constexpr double HandlePixels = 9;
+
+    int32 HandleAt(const FCarpetPathSamples& Curve, FVector2D Point, double Radius)
+    {
+        int32 Hit = INDEX_NONE;
+        for (int32 I = 0; I < Curve.Handles.Num(); ++I)
+        {
+            const double D = FVector2D::Distance(Point, Curve.Handles[I]);
+            if (D <= Radius) { Radius = D; Hit = I; }
+        }
+        return Hit;
+    }
+}
+
 FVector2D SCarpetOverlay::World(const FGeometry& G, const FPointerEvent& E) const
 {
     const FVector2D Size = G.GetLocalSize();
@@ -45,7 +61,7 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
     else if (E.GetEffectingButton() == EKeys::LeftMouseButton)
     {
         const auto& Curve = Editor->Geometry.Path(Path);
-        const double Radius = 9 * Editor->ViewWidth / G.GetLocalSize().X;
+        const double Radius = HandlePixels * Editor->ViewWidth / G.GetLocalSize().X;
         Selected = INDEX_NONE;
         if (bStart)
         {
@@ -54,14 +70,11 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
         }
         else
         {
-            double Best = Radius;
-            for (int32 I = 0; I < Curve.Handles.Num(); ++I)
-            {
-                const double D = FVector2D::Distance(Cursor, Curve.Handles[I]);
-                if (D < Best) { Best = D; Selected = I; }
-            }
+            Selected = HandleAt(Curve, Cursor, Radius);
             if (Selected == INDEX_NONE)
             {
+                if (Path == ECarpetPath::Center && Editor->Layout.Sketch.bClosed)
+                    return FReply::Handled().SetUserFocus(AsShared());
                 double Distance;
                 Curve.NearestKey(Cursor, Distance);
                 // Wait for the second click when pointing at an existing segment.
@@ -87,9 +100,11 @@ FReply SCarpetOverlay::OnMouseButtonDoubleClick(const FGeometry& G, const FPoint
         E.GetEffectingButton() != EKeys::LeftMouseButton) return OnMouseButtonDown(G, E);
     const auto& Curve = Editor->Geometry.Path(Path);
     const auto P = World(G, E);
+    const double Radius = HandlePixels * Editor->ViewWidth / G.GetLocalSize().X;
+    if (HandleAt(Curve, P, Radius) != INDEX_NONE) return OnMouseButtonDown(G, E);
     double Distance;
     const double Key = Curve.NearestKey(P, Distance);
-    if (Distance > 9 * Editor->ViewWidth / G.GetLocalSize().X || FMath::IsNearlyEqual(Key, FMath::RoundToDouble(Key)))
+    if (Distance > Radius || FMath::IsNearlyEqual(Key, FMath::RoundToDouble(Key)))
         return OnMouseButtonDown(G, E);
     Editor->InsertHandle(Path, Key, P);
     Selected = FMath::FloorToInt(Key) + 1;
