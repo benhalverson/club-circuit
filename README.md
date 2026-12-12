@@ -73,6 +73,8 @@ Open **Content → ClubCircuit → Lvl_B74_NorCal_Test**, press **Play**, and fo
 
 The B74.2 starts each drive in **Forward** on both carpet levels. Holding **S** brakes through the stop. Press **R** to select **Reverse**, then use **S** to back up and **W** to brake. Press **R** again for **Forward**. The setup panel shows the selected direction in both camera views.
 
+Tap **A/D** for small corrections or hold for a tighter turn. Steering builds more gradually at speed than in slow corners. The arrow keys and analog controls keep the original response.
+
 ### Driver’s stand
 
 Play starts on the stand. The loaded buggy setup appears in the upper left. The camera holds its orientation while the chassis stays inside the central rectangle. Outside it, the camera pans or tilts toward the crossed edge. **Tab** switches between the stand and the buggy’s chase camera.
@@ -118,17 +120,21 @@ A fresh local checkout passed in UE 5.9.0 on Windows 11 on December 12, 2026. Th
 
 The driver tried the adjustable stand and reported no issues during the initial check. Flysky input and the real car's brake and off-throttle feel still need a driver check. To compare handling, identify the setup in the screen-space readout, run the straight twice to compare coasting and braking, then drive the marked corner.
 
-### Repeat the braking check on Windows
+### Repeat the braking and steering checks on Windows
 
-With `$editor` set to the full path to UnrealEditor.exe, run these checks from a built checkout. The first measures wheel and chassis movement after braking at 24, 30, 60 and 120 fps. It also checks both camera views, holding S at rest, and switching directions with R. The second checks for body roll and wheel bounce after braking through a turn, including movement on screen once the chase camera settles.
+With `$editor` set to the full path to UnrealEditor.exe, run these checks from a built checkout.
+
+- `buggy_rest` checks braking at 24, 30, 60 and 120 fps, both camera views, holding S at rest and changing direction with R.
+- `chase_rest` checks for body roll and wheel bounce after braking through a turn, including movement on screen once the chase camera settles.
+- `keyboard_steering` replays short A/D taps, compares a held D turn with the original right-arrow response and checks the handoff to analog steering.
 
 ```powershell
 $project = (Resolve-Path .\RCRacingPractice.uproject).Path
-foreach ($name in "buggy_rest", "chase_rest") {
+foreach ($name in "buggy_rest", "chase_rest", "keyboard_steering") {
   $test = (Resolve-Path ".\Tests\$name.py").Path
   Start-Process -Wait $editor -ArgumentList @("`"$project`"", "-EnablePlugins=PythonScriptPlugin",
     "-ExecutePythonScript=`"$test`"", "-CarpetTest", "-RenderOffscreen", "-NoSound", "-Unattended")
-  Select-String -Path .\Saved\Logs\RCRacingPractice.log -Pattern "B74 REST|CHASE REST"
+  Select-String -Path .\Saved\Logs\RCRacingPractice.log -Pattern "B74 REST|CHASE REST|B74 STEERING"
 }
 ```
 

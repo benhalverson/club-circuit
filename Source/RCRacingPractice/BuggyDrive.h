@@ -1,9 +1,9 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "ChaosVehicleMovementComponent.h"
 #include "BuggyDrive.generated.h"
 
-class UChaosVehicleMovementComponent;
 class UEnhancedInputLocalPlayerSubsystem;
 class UInputMappingContext;
 
@@ -15,6 +15,7 @@ class UBuggyDrive : public UActorComponent
 public:
     UBuggyDrive();
     virtual void BeginPlay() override;
+    virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     void ToggleReverse(UEnhancedInputLocalPlayerSubsystem* Input);
     bool IsReversing() const { return bReverse; }
@@ -25,5 +26,7 @@ private:
     UPROPERTY() TObjectPtr<class UInputAction> Throttle;
     UPROPERTY() TObjectPtr<class UInputAction> Brake;
     TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> ActiveInput;
+    FVehicleInputRateConfig DefaultSteering;
+    float KeyboardReturnTime = 0.f;
     bool bReverse = false;
 };
