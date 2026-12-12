@@ -58,9 +58,36 @@ def angle_change(current, previous):
     return (current - previous + 180) % 360 - 180
 
 
+def tap(key):
+    command(f"Input.+key {key}")
+    yield from frames(2)
+    command(f"Input.-key {key}")
+    yield from frames(2)
+
+
+def check_controls(controller, pawn, stand):
+    yield from tap("F2")
+    assert controller.show_mouse_cursor
+    command("Input.+key Gamepad_RightTriggerAxis 0.8")
+    command("Input.+key Gamepad_LeftX -0.8")
+    yield from frames(24)
+    movement = pawn.vehicle_movement_component
+    assert movement.get_throttle_input() > .3 and movement.get_steering_input() < -.3
+    command("Input.-key Gamepad_RightTriggerAxis")
+    command("Input.-key Gamepad_LeftX")
+    yield from tap("Tab")
+    assert controller.get_view_target() == pawn
+    yield from tap("Tab")
+    assert controller.get_view_target() == stand
+    yield from tap("F2")
+    assert not controller.show_mouse_cursor
+
+
 def drive_course(pawn, stand, lane, writer, screenshot=False):
     """Drive both sides of the straight, then follow the 2 m bend away from the stand."""
     movement = pawn.vehicle_movement_component
+    start = pawn.get_actor_location()
+    pawn.set_actor_location(ue.Vector(start.x, lane, start.z), False, True)
     origin = stand.get_actor_location()
     held = ""
     lane_samples = []
@@ -80,7 +107,7 @@ def drive_course(pawn, stand, lane, writer, screenshot=False):
             screenshot = False
         if location.x < 1000:
             target_x = location.x + 52
-            target_y = lane * min(location.x / 240, 1) * min((1000-location.x) / 250, 1)
+            target_y = lane * min((1000-location.x) / 250, 1)
         elif location.y < 200:
             angle = min(math.atan2(location.x - 1000, 200 - location.y) + .24, math.pi/2)
             target_x, target_y = 1000 + 200*math.sin(angle), 200 - 200*math.cos(angle)
@@ -168,6 +195,8 @@ def check():
             stand = ue.GameplayStatics.get_actor_of_class(editor.get_game_world(), ue.DriverStand)
             assert controller.get_view_target() == stand and "B74_NorCal" in pawn.get_name()
             yield from drive_course(pawn, stand, lane, writer, screenshot=(lane < 0))
+            if lane < 0:
+                yield from check_controls(controller, pawn, stand)
             yield from check_edges(controller, pawn, stand, fps)
             yield from stop()
     ue.log("DRIVER STAND CHECK PASSED")
