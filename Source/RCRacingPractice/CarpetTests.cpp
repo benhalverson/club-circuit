@@ -65,6 +65,10 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
     S.Start.Y = 0;
     Build();
     TestTrue(TEXT("Drive open section"), G.CanDrive());
+    S.Start = G.Paths[1].Points[20];
+    Build(); // Ray begins on a sampled vertex, including in the full scan.
+    S.Start = FVector2D::ZeroVector;
+    Build();
     const auto Opposite = G.Paths[2].Points;
     S.Left[1].Local = G.ToLocal(1, {-245, -180});
     G.InsertEdge(S, ECarpetPath::Left, 1.5, {0, -160});
@@ -147,30 +151,26 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
     S.bHasStart = true;
     S.Start = {300, 0};
     for (double X : {-800., 0.}) S.InsertCenter(S.Center.Num(), {X, 0}, L.Lane);
-    for (auto* Side : {&S.Left, &S.Right})
-    {
-        (*Side)[0].Local.X = 900;
-        (*Side)[1].Local.X = 800;
-    }
-    Build();
+    auto SetEdgeOffsets = [&](double Start, double End) {
+        for (auto* Side : {&S.Left, &S.Right})
+        {
+            (*Side)[0].Local.X = Start;
+            (*Side)[1].Local.X = End;
+        }
+        Build();
+    };
+    SetEdgeOffsets(900, 800);
     TestTrue(TEXT("Detached open strip"), G.bStartInside && !G.CanDrive() && !G.Conflicts.IsEmpty());
     S.Start = {-300, 0};
-    for (auto* Side : {&S.Left, &S.Right})
-    {
-        (*Side)[0].Local.X = 100;
-        (*Side)[1].Local.X = 0;
-    }
-    Build();
+    SetEdgeOffsets(100, 0);
     TestTrue(TEXT("Missing partial coverage"), G.bStartInside && !G.CanDrive());
     for (int32 End : {0, 1})
     {
-        for (auto* Side : {&S.Left, &S.Right})
-        {
-            (*Side)[0].Local.X = End ? 0 : 5;
-            (*Side)[1].Local.X = End ? -5 : 0;
-        }
-        Build();
+        SetEdgeOffsets(End ? 0 : 5, End ? -5 : 0);
         TestFalse(TEXT("Uncovered end shorter than one sampling step"), G.CanDrive());
+        S.Right[End].Local.X *= -1;
+        Build();
+        TestFalse(TEXT("Staggered cap leaves one edge short"), G.CanDrive());
     }
     S = FCarpetSketch();
     for (double X : {0., 40.}) S.InsertCenter(S.Center.Num(), {X, 0}, L.Lane);
@@ -283,24 +283,26 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
         FPointerEvent Wheel(0, FVector2D::ZeroVector, FVector2D::ZeroVector, {}, EKeys::MouseScrollUp,
             1, FModifierKeysState());
         TestTrue(TEXT("Panel prevents zoom"), Panel->OnMouseWheel(View, Wheel).IsEventHandled());
+        TestTrue(TEXT("Panel hover preserves measurement"), Panel->OnMouseMove(View, Mouse({0,0})).IsEventHandled());
     }
     UI.ResetSelection(true);
+    auto DoubleClickAndRelease = [&](FVector2D P) {
+        UI.OnMouseButtonDoubleClick(View, Mouse(P));
+        UI.OnMouseButtonUp(View, Mouse(P));
+    };
     for (double Scale : {1., 2.})
     {
         Tool->ViewWidth = 1600 * Scale;
         const FVector2D Near(-600 / Scale + 5, 0);
         Click(Near);
-        UI.OnMouseButtonDoubleClick(View, Mouse(Near));
-        UI.OnMouseButtonUp(View, Mouse(Near));
+        DoubleClickAndRelease(Near);
         TestTrue(TEXT("Double click near handle selects it"), S.Center.Num() == 2 && UI.Selected == 0);
     }
     Tool->ViewWidth = 1600;
     Click({-591, 0});
-    UI.OnMouseButtonDoubleClick(View, Mouse({-590, 0}));
-    UI.OnMouseButtonUp(View, Mouse({-590, 0}));
+    DoubleClickAndRelease({-590, 0});
     TestTrue(TEXT("Small motion between clicks retains handle"), UI.Selected == 0 && S.Center.Num() == 2);
-    UI.OnMouseButtonDoubleClick(View, Mouse({-600, 0}));
-    UI.OnMouseButtonUp(View, Mouse({-600, 0}));
+    DoubleClickAndRelease({-600, 0});
     TestTrue(TEXT("Exact handle selects without inserting"), UI.Selected == 0 && S.Center.Num() == 2);
     Click({0, 350});
     Tool->ToggleLoop();
