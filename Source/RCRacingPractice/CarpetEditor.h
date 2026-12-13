@@ -103,6 +103,7 @@ private:
     FJumpValidation JumpCheck;
     TArray<FCarpetJump> BuiltJumps;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Ramps;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> WallRides;
     void Install(FCarpetLayout NewLayout, bool bUnsaved);
     void BeginEdit();
     void Rebuild();

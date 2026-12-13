@@ -139,6 +139,8 @@ struct FCarpetLayout
     UPROPERTY(VisibleAnywhere, Category="Layout") TArray<FCarpetBarrier> Barriers;
     UPROPERTY() FString FittedEdges;
     UPROPERTY(VisibleAnywhere, Category="Layout") TArray<FCarpetJump> Jumps;
+    // Fixed room features belong to the layout, including renamed copies.
+    UPROPERTY() bool bNorCalWallRides = false;
 
     bool IsReadable() const;
     static FCarpetLayout Demo();

@@ -156,6 +156,9 @@ bool FCarpetJumpTest::RunTest(const FString& Parameters)
     for (int32 Version : {1,2})
     {
         auto Old = FCarpetLayout::NorCalCCW();
+        Old.Jumps.Reset();
+        Old.Barriers.Reset();
+        Old.bNorCalWallRides = false;
         Old.Version = Version;
         TestTrue(TEXT("Legacy layouts readable"), Old.IsReadable());
         Tool->Install(Old, false);

@@ -1,5 +1,6 @@
 #include "CarpetEditor.h"
 #include "CarpetOverlay.h"
+#include "CarpetWallRide.h"
 #include "ProceduralMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -71,10 +72,14 @@ ACarpetEditor::ACarpetEditor()
     Walls->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
     Ramps = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Carpet doubles"));
-    Ramps->SetupAttachment(RootComponent);
-    Ramps->SetCollisionProfileName(TEXT("BlockAll"));
-    Ramps->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
-    Ramps->bUseComplexAsSimpleCollision = true;
+    WallRides = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Carpet wall rides"));
+    for (auto* Surface : {Ramps.Get(), WallRides.Get()})
+    {
+        Surface->SetupAttachment(RootComponent);
+        Surface->SetCollisionProfileName(TEXT("BlockAll"));
+        Surface->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+        Surface->bUseComplexAsSimpleCollision = true;
+    }
 
     Paint = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Lane markings"));
     Paint->SetupAttachment(RootComponent);
@@ -152,19 +157,25 @@ void ACarpetEditor::Rebuild()
     Geometry.Build(Layout, Center, Left, Right);
     UpdateEdgeSignature();
     Carpet->SetRelativeScale3D(FVector(Layout.Room / 100., .1));
-    TArray<FTransform> Stripes;
-    for (int32 K : {1, 2})
-    {
-        const auto& P = Geometry.Paths[K].Points;
-        for (int32 I = 1; I < P.Num(); ++I)
-        {
-            const FVector Delta(P[I] - P[I - 1], 0);
-            Stripes.Emplace(Delta.Rotation(), FVector((P[I] + P[I-1]) * .5, .1),
-                FVector((Delta.Size() + 1.) / 100., .04, .002));
-        }
-    }
+    // Shared dividers replace paint on the Nor-Cal floor. Spline guides
+    // remain available in the editor.
     Paint->ClearInstances();
-    Paint->AddInstances(Stripes, false, false, false);
+    Paint->SetVisibility(!Layout.bNorCalWallRides);
+    if (!Layout.bNorCalWallRides)
+    {
+        TArray<FTransform> Stripes;
+        for (int32 K : {1, 2})
+        {
+            const auto& P = Geometry.Paths[K].Points;
+            for (int32 I = 1; I < P.Num(); ++I)
+            {
+                const FVector Delta(P[I] - P[I - 1], 0);
+                Stripes.Emplace(Delta.Rotation(), FVector((P[I] + P[I-1]) * .5, .1),
+                    FVector((Delta.Size() + 1.) / 100., .04, .002));
+            }
+        }
+        Paint->AddInstances(Stripes, false, false, false);
+    }
     RebuildJumps();
     RebuildBarriers();
 }
@@ -173,6 +184,14 @@ void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
 {
     Layout = MoveTemp(NewLayout);
     Layout.Version = FCarpetLayout::CurrentVersion;
+    WallRides->ClearAllMeshSections();
+    if (Layout.bNorCalWallRides)
+    {
+        WallRides->SetPhysMaterialOverride(CarpetGrip);
+        CarpetWallRide::Build(*WallRides, Layout.Room);
+        WallRides->SetMaterial(0, CarpetSurface);
+        WallRides->SetMaterial(1, StripeSurface);
+    }
     LayoutHistory = FCarpetHistory();
     bDirty = bUnsaved;
     Pan = FVector2D::ZeroVector;

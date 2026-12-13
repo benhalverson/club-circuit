@@ -393,6 +393,7 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/InstancedStaticMeshComponent.h"
+#include "ProceduralMeshComponent.h"
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCarpetBarrierTest, "ClubCircuit.Carpet.Barriers",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FCarpetBarrierTest::RunTest(const FString& Parameters)
@@ -612,8 +613,38 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     Joints.Validate(TwoRuns, 2, L, Tool->Geometry);
     TestTrue(TEXT("Both intentional joints of two bends are valid"), Joints.IsValid());
 
-    L = FCarpetLayout::NorCalCCW();
-    Tool->Rebuild();
+    Tool->LoadNorCalCCW();
+    TestTrue(TEXT("Photo preset ready to drive"), Tool->CanDrive());
+    TestEqual(TEXT("Three doubles"), L.Jumps.Num(), 3);
+    TestEqual(TEXT("Green corner markers"), Tool->Dots->GetInstanceCount(), 22);
+    TestTrue(TEXT("Shared rails replace lane paint"), Tool->Rails->GetInstanceCount() > 0 && !Tool->Paint->IsVisible());
+    const auto* Bank = Tool->WallRides->GetProcMeshSection(0);
+    TestTrue(TEXT("Raised bank has collision"), Bank && Bank->bEnableCollision && Bank->SectionLocalBox.Max.Z > 90);
+    for (int32 I = 0; I < L.Jumps.Num(); ++I)
+    {
+        const auto& Jump = L.Jumps[I];
+        double Distance;
+        const double Key = Tool->Geometry.Paths[0].NearestKey(Jump.Position, Distance);
+        FVector2D Forward;
+        Tool->Geometry.Frame(Key, Forward);
+        TestTrue(TEXT("Lip aligned with CCW traffic"), Distance < 15 && (Forward | FVector2D(1,0).GetRotated(Jump.Yaw)) > .98);
+        TestTrue(TEXT("Practice approach is clear"), FJumpValidation::ApproachError(L,I).IsEmpty());
+    }
+    for (const auto& Piece : L.Barriers)
+    {
+        const CarpetRail::FShape Shape(Piece);
+        double Clearance = DBL_MAX;
+        for (const auto& P : Tool->Geometry.Paths[0].Points)
+            Clearance = FMath::Min(Clearance, Shape.Distance(P));
+        const auto Feet = (Piece.Position + L.Room * .5) / CmPerFoot;
+        TestTrue(*FString::Printf(TEXT("Centerline clearance at %.2f, %.2f ft is %.2f cm (need 23 cm)"),
+            Feet.X, Feet.Y, Clearance), Clearance >= 23);
+    }
+    const FVector2D OnBank = FVector2D(11, 2) * CmPerFoot - L.Room * .5;
+    Tool->PlaceStart(OnBank, 180);
+    TestTrue(TEXT("Start cannot be buried under bank"), Tool->DriveCheck.bStartBlocked && !Tool->CanDrive());
+    Tool->Undo();
+    TestTrue(TEXT("Undo restores clear start"), Tool->CanDrive());
     Tool->PreviewRails();
     Tool->ConnectRails();
     const auto& V = Tool->Preview->Validation;
@@ -631,6 +662,10 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Closed seam cannot be left open"), Tool->CanApplyRails());
     Tool->Undo();
     TestTrue(TEXT("Restored loop valid"), Tool->CanApplyRails());
+    Tool->CancelPreview();
+    Tool->LoadDemo();
+    TestTrue(TEXT("Switching layouts clears banks and restores lane paint"),
+        Tool->WallRides->GetNumSections() == 0 && Tool->Paint->IsVisible());
     Tool->Overlay.Reset();
     World->DestroyWorld(false);
     return true;

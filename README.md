@@ -43,7 +43,8 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 
 Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions. The **Open** menu includes three built-in tracks. Each opens as a fresh editable copy. Use **Save As** to give your version a distinct name.
 
-- **Preset · Nor-Cal Hobbies CCW** starts leftward on the back straight. This flat, counterclockwise [102.5 m layout](Docs/NorCalCCW.png) uses 7.25 ft lanes. The near straight is estimated from the photo. There are no jumps.
+- **Preset · Nor-Cal Hobbies CCW** starts leftward on the back straight. The [102.5 m route sketch](Docs/NorCalCCW.png) uses 7.25 ft lanes. Look for the carpet wall rides at both ends of the back straight, shared white rails and green corner dots. The left infield has a double followed by a smaller return double. The third double leads into the far right turn. Select any of the three in **Jumps** and choose **Test jump** to drive its saved approach.
+  The wall rides are fixed to the room. Each rises about 3.25 ft across 4.35 ft of carpet, with 8 ft transitions. Dimensions and placements are estimated from the photo. Open the preset again to get these features in a fresh copy. Existing saves keep their original geometry.
 - **Demo · Carpet club** has tight hairpins and two right-angle corners.
 - **Demo · Double practice** has a straight lane, one double and a saved approach 5 m behind the takeoff lip.
 

@@ -1,4 +1,5 @@
 #include "CarpetRailGeometry.h"
+#include "CarpetWallRide.h"
 
 double FCarpetBarrier::Turn() const
 {
@@ -144,6 +145,11 @@ namespace CarpetRail
     {
         *this = FDriveCheck();
         const auto Body = Buggy(Layout.Sketch);
+        if (Layout.Sketch.bHasStart && CarpetWallRide::Blocks(Layout, Body))
+        {
+            bStartBlocked = true;
+            Problem = TEXT("Move the start pose off the wall ride.");
+        }
         if (Layout.Sketch.bHasStart && !OnFloor(Body.Bounds(), Layout.Room))
         {
             bStartBlocked = true;

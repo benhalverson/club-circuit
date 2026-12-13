@@ -249,6 +249,97 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     S.bClosed = S.bHasStart = true;
     S.Start = S.Center[0];
     S.Yaw = 180;
+    Layout.bNorCalWallRides = true;
+
+    // Adjacent lanes share a divider. Measurements are estimates in the
+    // same back-left floor coordinates as the sketch.
+    auto Floor = [&](FVector2D Feet) { return Feet * CmPerFoot - Layout.Room * .5; };
+    auto Run = [&](FVector2D Start, double Yaw, int32 Feet) {
+        check(Feet % 4 == 0);
+        const auto Forward = FVector2D(1, 0).GetRotated(Yaw);
+        while (Feet > 0)
+        {
+            const int32 Length = Feet >= 8 ? 8 : 4;
+            auto& Rail = Layout.Barriers.AddDefaulted_GetRef();
+            Rail.SetType(Length == 8 ? EBarrierKind::EightFeet : EBarrierKind::FourFeet);
+            Rail.Position = Floor(Start + Forward * (Length * .5));
+            Rail.Yaw = Yaw;
+            Start += Forward * Length;
+            Feet -= Length;
+        }
+        return Start;
+    };
+    auto Bend = [&](FVector2D Start, double Yaw, bool Mirror, EBarrierKind Kind = EBarrierKind::Bend90) {
+        auto& Rail = Layout.Barriers.AddDefaulted_GetRef();
+        Rail.SetType(Kind);
+        Rail.Position = Floor(Start);
+        Rail.Yaw = Yaw;
+        Rail.bMirror = Mirror;
+        return Start + Rail.LocalPoint(1).GetRotated(Yaw) / CmPerFoot;
+    };
+    auto Dot = [&](FVector2D Feet) {
+        auto& Marker = Layout.Barriers.AddDefaulted_GetRef();
+        Marker.SetType(EBarrierKind::Dot);
+        Marker.Position = Floor(Feet);
+    };
+
+    // Back straight, left switchback and the divider between the two jumps.
+    const auto Back = Bend({8.15, 9}, -90, false);
+    Dot(Run(Back, 0, 68));
+    Dot(Run({8.15, 9}, 90, 12));
+    Dot({9.35, 8.73});
+    Dot({44, 8.65});
+    const auto Middle = Bend({16, 16.9}, -90, false);
+    Dot(Run(Middle, 3, 20));
+    Dot(Run({16, 16.9}, 90, 12));
+    Dot({16.95, 16.65});
+    Run({22.1, 23.95}, 3, 24);
+    Dot({23.1, 24.7});
+    Dot({45.25, 24.4});
+    Dot({45.25, 25.95});
+
+    // The triangular island below the left sweeper is partly hidden by the stand.
+    Run({30, 32.6}, 150, 8);
+    Run({30, 32.6}, 45, 8);
+    Dot({29.85, 33.5});
+    Dot({24.3, 36.65});
+    Dot({34.4, 38.1});
+
+    // Spine, near straight and alternating fingers of the right infield.
+    const auto Near = Bend(Run({46, 7.5}, 90, 24), 90, true);
+    const auto Exit = Bend(Run(Near, 0, 28), 0, true, EBarrierKind::Bend45);
+    Dot({47.2, 31.7});
+    const auto Top = Bend({53.65, 17.15}, -90, false);
+    const auto End = Run(Top, 0, 28);
+    Bend(Bend(End, 0, false), 90, true);
+    Dot(Run({53.65, 17.15}, 90, 8));
+    Dot({54.9, 16.9});
+    Dot(Run({61.46, Near.Y}, -90, 8));
+    Dot(Run({69.35, Top.Y}, 90, 8));
+    Dot(Run(Run(Exit, -68.5, 4), -90, 4));
+    Dot({68.65, 16.9});
+    Dot({70.05, 16.9});
+    Dot({60.8, 31.8});
+
+    // Lip, direction and lip-to-crest gap follow the CCW racing line.
+    auto Double = [&](FVector2D Lip, double Yaw, double Gap, double RunUp) -> FJumpProfile& {
+        auto& Jump = Layout.Jumps.AddDefaulted_GetRef();
+        Jump.Position = Floor(Lip);
+        Jump.Yaw = Yaw;
+        Jump.Width = 6 * CmPerFoot;
+        Jump.Profile.Gap = Gap * CmPerFoot;
+        Jump.Approach.bSet = true;
+        Jump.Approach.Local = {-RunUp * CmPerFoot, 0};
+        return Jump.Profile;
+    };
+    Double({23.5, 12.32}, 3, 7, 8);
+    auto& Return = Double({33, 20.85}, -176, 4.5, 7);
+    Return.TakeoffLength = 3 * CmPerFoot;
+    Return.TakeoffHeight = .65 * CmPerFoot;
+    Return.LipDegrees = 21;
+    Return.LandingHeight = .55 * CmPerFoot;
+    Return.LandingLength = 3 * CmPerFoot;
+    Double({62.5, 12.1}, 0, 7, 10);
     return Layout;
 }
 

@@ -131,6 +131,57 @@ def hairpin(world, tool):
 
 def nor_cal(world, tool):
     tool.load_nor_cal_ccw()
+    assert tool.can_drive()
+    assert tool.save_layout("Nor-Cal practice copy") and tool.open_layout(tool.layout_id())
+    components = {c.get_name(): c for c in tool.get_components_by_class(ue.InstancedStaticMeshComponent)}
+    assert components["Track dots"].get_instance_count() == 22
+    assert components["Track rails"].get_instance_count() > 70
+    yield from frames(20)
+    command("Shot ShowUI")
+    yield from frames(12)
+    assert tool.drive()
+    yield from frames(60)
+    command("Shot ShowUI")
+    yield from frames(12)
+    tool.return_to_editor()
+    for index in range(3):
+        assert tool.test_jump(index), index
+        yield from frames(60)
+        drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
+        drive.consume_jump_steps()
+        command("Input.+key W")
+        airborne = False
+        for _ in range(100):
+            yield
+            if any(s.position.z > 15 and not s.contacts for s in drive.consume_jump_steps()):
+                airborne = True
+                break
+        command("Input.-key W")
+        assert airborne, index
+        tool.return_to_editor()
+    # Start on the flat, approach each bank at a shallow angle, and require
+    # actual tire contact above floor height. An airborne pass cannot qualify.
+    for x, yaw in [(22, -167), (65, -13)]:
+        tool.place_start(ue.Vector2D((x-42.5)*30.48, (5.8-20)*30.48), yaw)
+        assert tool.drive()
+        yield from frames(60)
+        drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
+        drive.consume_jump_steps()
+        command("Input.+key W")
+        height = 0
+        for _ in range(100):
+            yield
+            for step in drive.consume_jump_steps():
+                if step.contacts == 15:
+                    height = max(height, step.position.z)
+            if height > 15:
+                break
+        command("Input.-key W")
+        ue.log(f"NORCAL wall ride yaw={yaw} height={height:.2f} cm")
+        assert height > 15
+        tool.return_to_editor()
+    ue.log("NORCAL jumps and wall rides PASSED")
+    tool.load_nor_cal_ccw()
     tool.preview_rails()
     assert not tool.can_drive() and not tool.save_layout("")
     if not tool.can_apply_rails():
