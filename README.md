@@ -12,9 +12,13 @@ cd club-circuit
 Start-Process .\RCRacingPractice.uproject
 ```
 
-Allow Unreal to build the project module on first launch. Wait for the editor to finish preparing assets and shaders. The startup and game default map is `/Game/VehicleTemplate/Maps/Lvl_VehicleBasic`. Click **Play** in the editor toolbar and click inside the viewport to drive. Press **Esc** to stop Play.
+Allow Unreal to build the project module on first launch. The editor and game start on `/Game/ClubCircuit/Lvl_Carpet_Editor`. Press **Play** in Unreal to open the track tools. Draw a centerline or choose **Open → Demo**, then select **Drive**. Press **E** to return to editing. Save your changes with **Ctrl+S** before stopping Play.
 
-## Keyboard controls
+From a built checkout, run `.\Play-B74.ps1` in PowerShell to go straight to the track editor in a window that fits the primary display. Use `.\Play-B74.ps1 -NorCal` for the measured test straight.
+
+## Vehicle template keyboard controls
+
+For the original sports car demo, open **Content → VehicleTemplate → Maps → Lvl_VehicleBasic** and press **Play**.
 
 | Action | Keys in `IMC_Vehicle_Default` |
 | --- | --- |
@@ -29,7 +33,7 @@ Allow Unreal to build the project module on first launch. Wait for the editor to
 
 ## Windows smoke test
 
-**Passed on December 12, 2026** on Windows 11 Home with UE 5.9.0 (build 61469031). A fresh checkout opened `Lvl_VehicleBasic` with Chaos Vehicles and Windows GameInput loaded. The editor reported zero map-check errors or warnings.
+**Vehicle template check, December 12, 2026.** Before the switch to the carpet editor as the startup level, a fresh checkout opened `Lvl_VehicleBasic` on Windows 11 Home with UE 5.9.0 (build 61469031), Chaos Vehicles and Windows GameInput. The editor reported zero map-check errors or warnings.
 
 In Play, automated Windows key presses drove the template sports car. **W** accelerated it from rest, **A** and **D** turned it in opposite directions, and **S** slowed it from 8.7 m/s to 0.2 m/s on a straight run. The arrow keys, Space, Tab, Backspace, and L were confirmed in the input mapping. Their in-game behavior is unverified.
 

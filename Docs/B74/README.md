@@ -6,7 +6,7 @@
 
 ## Drive and inspect
 
-Build the [project](../../README.md) and open **Content → ClubCircuit → Lvl_B74_NorCal_Test**. Press **Play** and click in the viewport. The vehicle template remains the startup map. The detailed car appears when the player takes control of the B74.
+Build the [project](../../README.md) and press **Play** on the default **Lvl_Carpet_Editor** level. Draw a lane or choose **Open → Demo**, then select **Drive** to spawn the B74. Press **E** to return to editing. For the measured straight, open **Content → ClubCircuit → Lvl_B74_NorCal_Test** and press **Play**.
 
 | Control | Action |
 | --- | --- |
@@ -52,11 +52,14 @@ Run [Play-B74.ps1](../../Play-B74.ps1) in PowerShell from a built checkout. The 
 
 ```powershell
 .\Play-B74.ps1
+.\Play-B74.ps1 -NorCal
 .\Play-B74.ps1 -Benchmark
 .\Play-B74.ps1 -Benchmark -ProjectQuality
 ```
 
-Only the first command opens an interactive game. The launcher uses temporal AA and screen-space reflections, disables hardware ray tracing and motion blur, and retains global illumination. `-ProjectQuality` leaves those four rendering choices at the project defaults. Both modes use a 2560 × 1440 viewport at 100% render scale with dynamic resolution, VSync and the frame cap disabled. These settings apply to that process alone.
+The first command opens the carpet editor. `-NorCal` skips to the measured test straight. Both use a window up to 1600 × 900, sized to fit the primary display’s work area. Only `-Benchmark` forces 2560 × 1440 for a repeatable offscreen run on the test straight.
+
+The launcher uses temporal AA and screen-space reflections, disables hardware ray tracing and motion blur, and retains global illumination. `-ProjectQuality` leaves those four rendering choices at the project defaults. Launches use 100% render scale with dynamic resolution, VSync and the frame cap disabled. These settings apply to that process alone.
 
 UE 5.9 on Windows 11, RTX 3090 and Ryzen 9 3900XT, December 12, 2026. Each cell shows **average FPS / 95th percentile frame time** over 300 frames after warm-up. The standalone test runs offscreen with `-game`, toggles inspection, then drives along the straight in each camera. It checks the viewport, camera changes, pause state and movement and writes to `Saved/B74Profile.log`.
 

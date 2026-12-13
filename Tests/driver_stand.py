@@ -182,6 +182,7 @@ def check_edges(controller, pawn, stand, fps):
 
 
 def check():
+    assert levels.load_level("/Game/VehicleTemplate/Maps/Lvl_VehicleBasic")
     assert "Lvl_VehicleBasic" in editor.get_editor_world().get_path_name()
     _, template = yield from play()
     assert "SportsCar" in template.get_name()
