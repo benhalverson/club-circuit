@@ -40,15 +40,34 @@ public:
     UFUNCTION(BlueprintCallable, Category="Layout") void ToggleLoop();
     UFUNCTION(BlueprintCallable, Category="Layout") void Undo();
     UFUNCTION(BlueprintCallable, Category="Layout") void Redo();
+    UFUNCTION(BlueprintCallable, Category="Layout") int32 PlaceBarrier(int32 Kind, FVector2D Position, double Yaw, bool bMirror);
+    UFUNCTION(BlueprintCallable, Category="Layout") void PreviewRails();
+    UFUNCTION(BlueprintCallable, Category="Layout") void ApplyRails();
     UFUNCTION(BlueprintCallable, Category="Layout") bool Drive();
     UFUNCTION(BlueprintCallable, Category="Layout") void ReturnToEditor();
 
 private:
     friend class SCarpetOverlay;
     friend class FCarpetInteractionTest;
+    friend class FCarpetBarrierTest;
     void Install(FCarpetLayout NewLayout, bool bUnsaved);
     void BeginEdit();
     void Rebuild();
+    void RebuildBarriers();
+    FString EdgeSignature() const;
+    void UpdateEdgeSignature();
+    FString EdgeFingerprint;
+    TSet<int32> PreviewConflicts;
+    FString BarrierProblem() const;
+    TOptional<double> RailClearance(FVector2D Position) const;
+    TArray<FCarpetBarrier> RailPreview;
+    bool bRailPreview = false;
+    FVector2D BuiltRoom = FVector2D::ZeroVector;
+    FString BuiltBarriers;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Walls;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Containment;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Rails;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Dots;
     void MoveHandle(ECarpetPath Path, int32 Index, FVector2D Position);
     void InsertHandle(ECarpetPath Path, double Key, FVector2D Position);
     void DeleteHandle(ECarpetPath Path, int32 Index);
@@ -76,7 +95,7 @@ private:
 
     FCarpetLayout Layout;
     FCarpetGeometry Geometry;
-    TArray<FCarpetSketch> Past, Future;
+    TArray<FCarpetLayout> Past, Future;
     FVector2D Pan = FVector2D::ZeroVector;
     double Zoom = 1;
     double ViewWidth = 1;

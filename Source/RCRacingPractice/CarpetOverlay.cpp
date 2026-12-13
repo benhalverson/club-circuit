@@ -80,10 +80,11 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         [
             Button(Labels[I], [this, I] {
                 ResetSelection();
+                BarrierMode = 0;
                 bStart = I == 3;
                 if (!bStart) Path = ECarpetPath(I);
             }, true, TAttribute<FSlateColor>::CreateLambda([this, I] {
-                return FSlateColor((bStart ? 3 : int32(Path)) == I ? Mint : FLinearColor::White);
+                return FSlateColor(!BarrierMode && (bStart ? 3 : int32(Path)) == I ? Mint : FLinearColor::White);
             }))
         ];
     }
@@ -100,6 +101,34 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     ];
     Modes->AddSlot().AutoWidth()[ Button(TEXT("Fit"), [this] { Editor->Pan = FVector2D::ZeroVector; Editor->Zoom = 1; }) ];
 
+    auto BarrierTools = SNew(SHorizontalBox);
+    auto AddBarrierTool = [&](TSharedRef<SWidget> W) { BarrierTools->AddSlot().AutoWidth().Padding(2,0)[W]; };
+    AddBarrierTool(Button(TEXT("Rails"), [this] { ResetSelection(); BarrierMode=1; bStart=false; }));
+    AddBarrierTool(Button(TEXT("Dots"), [this] { ResetSelection(); BarrierMode=2; bStart=false; }));
+    const TCHAR* Pieces[] = {TEXT("4 ft"),TEXT("8 ft"),TEXT("45°"),TEXT("90°"),TEXT("135°")};
+    for (int32 K=0;K<5;++K) AddBarrierTool(Button(Pieces[K],[this,K] {
+        PieceKind=K;
+        if (BarrierMode==1 && Editor->Layout.Barriers.IsValidIndex(Selected)) {
+            Editor->BeginEdit(); Editor->Layout.Barriers[Selected].Kind=K; Editor->RebuildBarriers();
+        }
+    }));
+    AddBarrierTool(SNew(SEditableTextBox).MinDesiredWidth(65).HintText(Text(TEXT("Yaw °")))
+        .OnTextCommitted_Lambda([this](const FText& Value,ETextCommit::Type) {
+            const auto V=Value.ToString(); const double Angle=FCString::Atod(*V);
+            if (BarrierMode && Editor->Layout.Barriers.IsValidIndex(Selected) && V.IsNumeric() && FMath::IsFinite(Angle)) {
+                Editor->BeginEdit(); Editor->Layout.Barriers[Selected].Yaw=Angle; Editor->RebuildBarriers();
+            }
+        }));
+    AddBarrierTool(Button(TEXT("Mirror bend"),[this] {
+        if (BarrierMode==1 && Editor->Layout.Barriers.IsValidIndex(Selected)) {
+            Editor->BeginEdit(); auto& B=Editor->Layout.Barriers[Selected]; B.bMirror=!B.bMirror; Editor->RebuildBarriers();
+        }
+    }));
+    AddBarrierTool(Button(TEXT("Fit from edges"),[this] { Editor->PreviewRails(); }));
+    AddBarrierTool(Button(TEXT("Apply / replace rails"),[this] { Editor->ApplyRails(); ResetSelection(); },
+        TAttribute<bool>::CreateLambda([this]{return Editor->bRailPreview;})));
+    AddBarrierTool(Button(TEXT("Cancel preview"),[this] { Editor->bRailPreview=false; Editor->Notice.Reset(); }));
+
     // Child buttons receive clicks first. Stop unhandled panel clicks here
     // before they bubble up to the drawing surface.
     auto EditorPanel = [this, Brush](FName WidgetTag) {
@@ -112,6 +141,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     Footer->SetContent(
         SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ Modes ]
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ BarrierTools ]
         + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
         [ SNew(STextBlock).Text(this, &SCarpetOverlay::ToolHint).ColorAndOpacity(Mint)
             .Justification(ETextJustify::Center).AutoWrapText(true) ]
@@ -148,6 +178,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
 FText SCarpetOverlay::ToolHint() const
 {
     if (!Editor.IsValid() || Editor->Stand) return FText();
+    if (BarrierMode) return Text(TEXT("Click empty floor to place; drag a piece to move. Delete removes it. Choose a type to swap; enter yaw to rotate."));
     const auto& Sketch = Editor->Layout.Sketch;
     if (Sketch.Center.Num() < 2)
     {
@@ -205,8 +236,12 @@ FText SCarpetOverlay::Status() const
     const double Width = Section ? Section->Width() : L.Lane;
     const FString Hint = !Geometry.Problem.IsEmpty() ? Geometry.Problem :
         !L.Sketch.bHasStart ? TEXT("Place a start pose") : TEXT("Ready to drive");
-    return Text(FString::Printf(TEXT("%s     %s %.2f ft / %.4f m     %s    %s"), *Dimensions(L),
-        Section ? TEXT("Lane") : TEXT("Default"), Width / CmPerFoot, Width / 100, *Hint, *Editor->Notice));
+    const auto Clearance=Editor->RailClearance(Cursor);
+    const FString RailWidth=Clearance ? FString::Printf(TEXT("Rail clearance %.2f ft"),Clearance.GetValue()/CmPerFoot) : TEXT("Rail clearance unavailable");
+    const FString Stale=!L.FittedEdges.IsEmpty() && L.FittedEdges!=Editor->EdgeSignature() ? TEXT(" — edges changed; refit available") : TEXT("");
+    const FString BarrierNotice=Editor->BarrierProblem();
+    return Text(RailWidth+Stale+TEXT("    ")+BarrierNotice+TEXT("    ")+FString::Printf(TEXT("%s     %s %.2f ft / %.4f m     %s    %s"), *Dimensions(L),
+        Section ? TEXT("Drawn width") : TEXT("Default"), Width / CmPerFoot, Width / 100, *Hint, *Editor->Notice));
 }
 
 void SCarpetOverlay::Field(int32 Index, const TCHAR* Label, FString Value)
@@ -334,6 +369,7 @@ void SCarpetOverlay::ResetSelection(bool bResetTool)
     Drag = EDrag::None;
     if (bResetTool)
     {
+        BarrierMode = 0;
         Path = ECarpetPath::Center;
         bStart = false;
         Cursor = FVector2D::ZeroVector;

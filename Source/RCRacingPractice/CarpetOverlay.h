@@ -49,6 +49,8 @@ private:
     EDialog Dialog = EDialog::None;
     ECarpetPath Path = ECarpetPath::Center;
     bool bStart = false;
+    int32 BarrierMode = 0; // 1 rails, 2 dots
+    int32 PieceKind = 0;
     int32 Selected = INDEX_NONE;
     EDrag Drag = EDrag::None;
     bool bChanged = false;

@@ -38,18 +38,33 @@ struct FCarpetSketch
     void RemoveCenter(int32 Index);
 };
 
+USTRUCT(BlueprintType)
+struct FCarpetBarrier
+{
+    GENERATED_BODY()
+    UPROPERTY(meta=(IgnoreForMemberInitializationTest)) FGuid Id = FGuid::NewGuid();
+    // 0: 4 ft, 1: 8 ft, 2/3/4: 45/90/135 degree bend, 5: dot.
+    UPROPERTY() int32 Kind = 0;
+    UPROPERTY() FVector2D Position = FVector2D::ZeroVector;
+    UPROPERTY() double Yaw = 0;
+    UPROPERTY() bool bMirror = false;
+    TArray<FVector2D> Points() const;
+};
+
 USTRUCT()
 struct FCarpetLayout
 {
     GENERATED_BODY()
 
-    UPROPERTY() int32 Version = 1;
+    UPROPERTY() int32 Version = 2;
     UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
-    UPROPERTY() FString Name;
+    UPROPERTY(VisibleAnywhere, Category="Layout") FString Name;
     UPROPERTY() FVector2D Room = FVector2D(85, 40) * CmPerFoot;
     UPROPERTY() double Lane = 8 * CmPerFoot;
     UPROPERTY() FCarpetSketch Sketch;
     UPROPERTY() FStandSettings Stand;
+    UPROPERTY() TArray<FCarpetBarrier> Barriers;
+    UPROPERTY() FString FittedEdges;
 
     bool IsReadable() const;
     static FCarpetLayout Demo();

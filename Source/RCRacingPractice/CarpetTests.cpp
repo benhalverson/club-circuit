@@ -357,7 +357,68 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     AddInfo(FString::Printf(TEXT("Demo drag ms median %.3f p95 %.3f"), Median, P95));
     if (FParse::Param(FCommandLine::Get(), TEXT("CarpetBenchmark")))
         TestTrue(TEXT("Demo drag time budget"), Median <= 8 && P95 <= 16.67);
+    UI.ResetSelection(); UI.BarrierMode=1;
+    Click({0,0});
+    TestTrue(TEXT("Rail placed through editor"),!Tool->Layout.Barriers.IsEmpty());
+    const auto RailId=Tool->Layout.Barriers.Last().Id;
+    Tool->Undo();
+    TestFalse(TEXT("Undo removes placed rail"),Tool->Layout.Barriers.ContainsByPredicate([&](const FCarpetBarrier& B){return B.Id==RailId;}));
+    Tool->Redo();
+    TestTrue(TEXT("Redo restores stable rail identity"),Tool->Layout.Barriers.ContainsByPredicate([&](const FCarpetBarrier& B){return B.Id==RailId;}));
+    UI.ResetSelection(); UI.BarrierMode=2;
+    Click({100,100});
+    TestEqual(TEXT("Independent dot placed"),Tool->Layout.Barriers.Last().Kind,5);
     Tool->Overlay.Reset();
+    World->DestroyWorld(false);
+    return true;
+}
+#endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Components/InstancedStaticMeshComponent.h"
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCarpetBarrierTest, "ClubCircuit.Carpet.Barriers",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCarpetBarrierTest::RunTest(const FString& Parameters)
+{
+    FCarpetBarrier B;
+    TestTrue(TEXT("4 ft is fixed length"), FMath::IsNearlyEqual((B.Points()[1]-B.Points()[0]).Size(),121.92,.001));
+    B.Kind=1;
+    TestTrue(TEXT("8 ft is fixed length"), FMath::IsNearlyEqual((B.Points()[1]-B.Points()[0]).Size(),243.84,.001));
+    for (int32 K=2;K<=4;++K) {
+        B.Kind=K; B.bMirror=false; const auto A=B.Points(); B.bMirror=true; const auto M=B.Points();
+        TestTrue(TEXT("Bend mirrors without stretching"), FMath::IsNearlyEqual(A.Last().X,M.Last().X,.001) &&
+            FMath::IsNearlyEqual(A.Last().Y,-M.Last().Y,.001));
+    }
+    auto* World=UWorld::CreateWorld(EWorldType::Game,false);
+    auto* Tool=World->SpawnActor<ACarpetEditor>();
+    Tool->Layout=FCarpetLayout::Demo();
+    Tool->Rebuild();
+    TestEqual(TEXT("Four visible perimeter walls"),Tool->Walls->GetInstanceCount(),4);
+    TestEqual(TEXT("Four containment walls"),Tool->Containment->GetInstanceCount(),4);
+    FTransform Wall;
+    Tool->Containment->GetInstanceTransform(0,Wall);
+    TestTrue(TEXT("Containment five meters tall"),FMath::IsNearlyEqual(Wall.GetScale3D().Z,5.,.001));
+    TestEqual(TEXT("Camera passes through containment"),Tool->Containment->GetCollisionResponseToChannel(ECC_Camera),ECR_Ignore);
+    Tool->PreviewRails();
+    TestTrue(TEXT("Fit generates catalog pieces"),!Tool->RailPreview.IsEmpty());
+    FCarpetBarrier Dot; Dot.Kind=5; Dot.Position={0,0};
+    Tool->Layout.Barriers.Add(Dot);
+    Tool->ApplyRails();
+    TestTrue(TEXT("Fit retains independent dot"),Tool->Layout.Barriers.ContainsByPredicate([&](const FCarpetBarrier& V){return V.Id==Dot.Id;}));
+    const auto Before=Tool->Layout.Barriers;
+    Tool->Layout.Sketch.Center[0].X+=10;
+    Tool->Rebuild();
+    TestTrue(TEXT("Edge edits require explicit refit"),Tool->Layout.FittedEdges!=Tool->EdgeSignature());
+    TestEqual(TEXT("Edge edits preserve placed pieces"),Tool->Layout.Barriers.Num(),Before.Num());
+    Tool->Layout.Version=1;
+    TestTrue(TEXT("Version one readable"),Tool->Layout.IsReadable());
+    Tool->Layout.Version=2;
+    const FString Slot=TEXT("CarpetBarrierAutomation");
+    const auto* Library=UCarpetLibrary::Read(Slot);
+    TestTrue(TEXT("Barrier layout saves"),Library && Library->Write(Slot,Tool->Layout));
+    const auto* Loaded=UCarpetLibrary::Read(Slot);
+    const auto* Saved=Loaded?Loaded->Layouts.FindByPredicate([&](const FCarpetLayout& L){return L.Id==Tool->Layout.Id;}):nullptr;
+    TestTrue(TEXT("Barrier identities survive save"),Saved && Saved->Barriers.Num()==Before.Num() && Saved->Barriers[0].Id==Dot.Id);
     World->DestroyWorld(false);
     return true;
 }

@@ -66,12 +66,19 @@ void FCarpetSketch::RemoveCenter(int32 Index)
 
 bool FCarpetLayout::IsReadable() const
 {
-    if (Version != 1 || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
+    if ((Version != 1 && Version != 2) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
         Room.ContainsNaN() || Room.X <= 0 || Room.Y <= 0 || !FMath::IsFinite(Lane) || Lane <= 0 ||
         Sketch.Start.ContainsNaN() || !FMath::IsFinite(Sketch.Yaw) || Sketch.TangentScale.ContainsNaN() ||
         (Sketch.bClosed && Sketch.Center.Num() < 3) || Stand.Offset.ContainsNaN() ||
         !FMath::IsFinite(Stand.EyeHeight) || !FMath::IsFinite(Stand.HorizontalFOV) ||
         !FMath::IsFinite(Stand.RegionWidth) || !FMath::IsFinite(Stand.RegionHeight)) return false;
+    TSet<FGuid> BarrierIds;
+    for (const auto& B : Barriers)
+    {
+        if (!B.Id.IsValid() || BarrierIds.Contains(B.Id) || B.Kind < 0 || B.Kind > 5 ||
+            B.Position.ContainsNaN() || !FMath::IsFinite(B.Yaw)) return false;
+        BarrierIds.Add(B.Id);
+    }
     for (const auto& P : Sketch.Center) if (P.ContainsNaN()) return false;
     for (const auto* Side : { &Sketch.Left, &Sketch.Right })
     {
@@ -208,4 +215,26 @@ bool UCarpetLibrary::Write(const FString& Slot, const FCarpetLayout& Layout) con
     if (Existing) *Existing = Layout;
     else Next->Layouts.Add(Layout);
     return UGameplayStatics::SaveGameToSlot(Next, Slot + (Next->Revision % 2 ? TEXT("_1") : TEXT("_0")), 0);
+}
+
+TArray<FVector2D> FCarpetBarrier::Points() const
+{
+    TArray<FVector2D> Result;
+    if (Kind < 2)
+    {
+        const double Half = (Kind == 0 ? 4 : 8) * CmPerFoot / 2;
+        Result = {{-Half, 0}, {Half, 0}};
+    }
+    else if (Kind == 5) Result = {{0, 0}};
+    else
+    {
+        const int32 Steps = (Kind - 1) * 9;
+        for (int32 I = 0; I <= Steps; ++I)
+        {
+            const double A = FMath::DegreesToRadians(double(I) * 5);
+            Result.Add({30 * FMath::Sin(A), (bMirror ? -1 : 1) * 30 * (1 - FMath::Cos(A))});
+        }
+    }
+    for (auto& P : Result) P = Position + P.GetRotated(Yaw);
+    return Result;
 }

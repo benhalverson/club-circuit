@@ -164,3 +164,40 @@ Select-String -Path .\Saved\Logs\RCRacingPractice.log -Pattern "DRIVER STAND CHE
 ```
 
 The test opens the original template, then drives the B74.2 on both sides of the straight, steers around the far turn and brakes. It checks the four region edges at 30 and 60 simulated fps, including motion inside the region and after re-entry. Each run writes the sampled transforms to `Saved/StandCheck/transforms.csv` and a stand capture to `Saved/Screenshots/WindowsEditor`.
+
+## Floor walls and track barriers
+
+Every carpet layout has low outer walls with taller invisible vehicle collision to
+keep the buggy on the floor. The driver’s stand and chase camera ignore these walls.
+
+Choose **Rails** or **Dots**, then click empty floor to place a piece or drag an
+existing piece. Select a rail and choose **4 ft**, **8 ft**, **45°**, **90°**, or
+**135°** to replace it. Enter an angle in **Yaw °** to rotate; **Mirror bend** changes
+its turning direction. **Delete** removes the selected piece. Undo/redo and local
+saves include barrier edits.
+
+**Fit from edges** previews fixed-size catalog pieces. Inspect red endpoints for
+unjoined pieces, then use **Apply / replace rails** to confirm replacement of existing
+rails. Dots remain independent. Edge edits retain placed rails and display a refit
+notice. Fitting is approximate: manually correct gaps, overlaps, and out-of-floor
+pieces before driving. The status distinguishes drawn width from rail clearance.
+
+Rail cross sections (10 cm), bend radius (30 cm), and dots (30 cm diameter, 3 cm
+height) are provisional simulation dimensions, not verified CRC measurements.
+Existing version-1 layouts open with perimeter walls and no placed track barriers.
+The `ClubCircuit.Carpet.Barriers` automation test covers catalog dimensions,
+containment construction, explicit refitting, and saved barrier identities.
+
+### Barrier validation
+
+The Windows Unreal 5.9 Development Editor build and all three
+`ClubCircuit.Carpet` automation tests passed. The interaction test measured
+5.25 ms median and 6.41 ms p95 for demo dragging. A PIE containment check drove
+at full throttle toward all four sides, four corners, and two oblique approaches;
+all ten remained inside the floor at peak speeds of about 9 m/s.
+
+`Tests/barriers.py` adds saved-fixture reopening, a clear-lane pass, and contact
+checks for a straight rail, bend, and dot. Run it in a dedicated test session with `-CarpetTest`, then use
+`-CarpetBarrierReopen` on a subsequent run to check persistence. The script exits
+the test editor. The perimeter was visually checked on the Nor-Cal preset.
+The rail and dot driving checks and cross-session fixture remain unverified.

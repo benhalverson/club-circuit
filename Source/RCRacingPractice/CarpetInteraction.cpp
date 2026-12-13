@@ -46,7 +46,9 @@ FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
     else if (E.IsControlDown() && E.GetKey() == EKeys::S) Editor->SaveLayout(TEXT(""));
     else if (E.GetKey() == EKeys::Delete && Selected != INDEX_NONE)
     {
-        Editor->DeleteHandle(Path, Selected);
+        if (BarrierMode && Editor->Layout.Barriers.IsValidIndex(Selected)) {
+            Editor->BeginEdit(); Editor->Layout.Barriers.RemoveAt(Selected); Editor->RebuildBarriers();
+        } else if (!BarrierMode) Editor->DeleteHandle(Path, Selected);
         ResetSelection();
     }
     else return FReply::Unhandled();
@@ -63,6 +65,28 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
     if (E.GetEffectingButton() == EKeys::MiddleMouseButton) Drag = EDrag::Pan;
     else if (E.GetEffectingButton() == EKeys::LeftMouseButton)
     {
+        if (Editor->bRailPreview) return FReply::Handled();
+        if (BarrierMode)
+        {
+            Selected=INDEX_NONE;
+            double Best=HandleRadius(G,Editor->ViewWidth)+5;
+            auto& Items=Editor->Layout.Barriers;
+            for (int32 I=0;I<Items.Num();++I) {
+                const auto& B=Items[I];
+                if ((B.Kind==5)!=(BarrierMode==2)) continue;
+                const auto P=B.Points();
+                double D=B.Kind==5 ? FMath::Max(0.,(Cursor-B.Position).Size()-15) : DBL_MAX;
+                for (int32 J=1;J<P.Num();++J) D=FMath::Min(D,double(FMath::PointDistToSegment(FVector(Cursor,0),FVector(P[J-1],0),FVector(P[J],0))));
+                if (D<Best) { Best=D; Selected=I; }
+            }
+            if (Selected==INDEX_NONE) {
+                Selected = Editor->PlaceBarrier(BarrierMode == 2 ? 5 : PieceKind, Cursor, 0, false);
+                if (Selected == INDEX_NONE) return FReply::Handled();
+                bChanged = true;
+            }
+            Grab=Items[Selected].Position-Cursor; Drag=EDrag::Handle;
+            return FReply::Handled().SetUserFocus(AsShared()).CaptureMouse(AsShared());
+        }
         const auto& Curve = Editor->Geometry.Path(Path);
         const double Radius = HandleRadius(G, Editor->ViewWidth);
         Selected = INDEX_NONE;
@@ -99,7 +123,7 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 
 FReply SCarpetOverlay::OnMouseButtonDoubleClick(const FGeometry& G, const FPointerEvent& E)
 {
-    if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None || bStart ||
+    if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None || bStart || BarrierMode ||
         E.GetEffectingButton() != EKeys::LeftMouseButton) return OnMouseButtonDown(G, E);
     const auto& Curve = Editor->Geometry.Path(Path);
     const auto P = World(G, E);
@@ -138,6 +162,14 @@ FReply SCarpetOverlay::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
     if (Drag == EDrag::Heading && !Cursor.Equals(Grab, .01))
     {
         Editor->Layout.Sketch.Yaw = FVector(Cursor - Grab, 0).Rotation().Yaw;
+    }
+    if (Drag == EDrag::Handle && BarrierMode && Editor->Layout.Barriers.IsValidIndex(Selected)) {
+        auto& B=Editor->Layout.Barriers[Selected];
+        if (!B.Position.Equals(Cursor+Grab,.01)) {
+            if (!bChanged) Editor->BeginEdit();
+            bChanged=true; B.Position=Cursor+Grab; Editor->RebuildBarriers();
+        }
+        return FReply::Handled();
     }
     if (Drag == EDrag::Handle && !Editor->Geometry.Path(Path).Handles[Selected].Equals(Cursor + Grab, .01))
     {
@@ -201,7 +233,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         ++Layer;
         for (int32 K : {0, 1, 2})
         {
-            const bool Active = !bStart && K == int32(Path);
+            const bool Active = !BarrierMode && !bStart && K == int32(Path);
             Line(Geometry.Paths[K].Points, Colors[K], Active ? 2.5f : 1.2f);
             for (int32 I = 0; I < Geometry.Paths[K].Handles.Num(); ++I)
             {
@@ -209,6 +241,30 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
                 Dot(P, FLinearColor::Black, Active ? 6 : 4);
                 Dot(P, Active && Selected == I ? FLinearColor::Yellow : Colors[K], Active ? 5 : 3);
             }
+        }
+        const auto& Items=Editor->bRailPreview?Editor->RailPreview:Layout.Barriers;
+        TArray<TArray<FVector2D>> BarrierPaths;
+        for (const auto& B:Items) BarrierPaths.Add(B.Points());
+        for (int32 I=0;I<Items.Num();++I) {
+            const auto& B=Items[I]; const auto& P=BarrierPaths[I];
+            const FLinearColor Color=Editor->bRailPreview && Editor->PreviewConflicts.Contains(I) ? FLinearColor::Red :
+                BarrierMode && Selected==I ? FLinearColor::Yellow :
+                B.Kind==5 ? FLinearColor::Green : FLinearColor::White;
+            if (B.Kind==5) Dot(B.Position,Color,15*Scale);
+            else {
+                Line(P,Color, FMath::Max(2.,10*Scale));
+                for (auto End : {P[0],P.Last()}) {
+                    bool Joined=false;
+                    for (int32 J=0;J<Items.Num();++J) if (I!=J && Items[J].Kind!=5) {
+                        const auto& Q=BarrierPaths[J];
+                        if ((End-Q[0]).Size()<1 || (End-Q.Last()).Size()<1) Joined=true;
+                    }
+                    if (!Joined) Dot(End,FLinearColor::Red,3);
+                }
+            }
+            const auto H=Layout.Room*.5;
+            for (auto V:P) if (FMath::Abs(V.X)+5>H.X || FMath::Abs(V.Y)+5>H.Y)
+                Dot(V,FLinearColor::Red,6);
         }
         double Distance;
         const auto Width = Geometry.Measure(Geometry.Paths[0].NearestKey(Cursor, Distance));

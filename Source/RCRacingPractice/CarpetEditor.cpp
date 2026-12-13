@@ -49,6 +49,26 @@ ACarpetEditor::ACarpetEditor()
     Carpet->SetCollisionProfileName(TEXT("BlockAll"));
     Carpet->SetRelativeLocation(FVector(0, 0, -5));
 
+    Walls = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Perimeter walls"));
+    Containment = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Perimeter containment"));
+    Rails = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Track rails"));
+    Dots = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Track dots"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Green(TEXT("/Game/ClubCircuit/Stand/M_CornerDot"));
+    for (auto* Mesh : {Walls.Get(), Containment.Get(), Rails.Get(), Dots.Get()})
+    {
+        Mesh->SetupAttachment(RootComponent);
+        Mesh->SetStaticMesh(Cube.Object);
+        Mesh->SetCollisionProfileName(TEXT("BlockAll"));
+        Mesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+    }
+    Dots->SetStaticMesh(Cylinder.Object);
+    Dots->SetMaterial(0, Green.Object);
+    Rails->SetMaterial(0, White.Object);
+    Containment->SetVisibility(false);
+    Containment->SetCastShadow(false);
+    Walls->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
     Paint = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Lane markings"));
     Paint->SetupAttachment(RootComponent);
     Paint->SetStaticMesh(Cube.Object);
@@ -118,7 +138,9 @@ void ACarpetEditor::SetEditView()
 
 void ACarpetEditor::Rebuild()
 {
+    bRailPreview = false;
     Geometry.Build(Layout, Center, Left, Right);
+    UpdateEdgeSignature();
     Carpet->SetRelativeScale3D(FVector(Layout.Room / 100., .1));
     TArray<FTransform> Stripes;
     for (int32 K : {1, 2})
@@ -133,11 +155,14 @@ void ACarpetEditor::Rebuild()
     }
     Paint->ClearInstances();
     Paint->AddInstances(Stripes, false, false, false);
+    RebuildBarriers();
 }
 
 void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
 {
     Layout = MoveTemp(NewLayout);
+    Layout.Version = 2;
+    bRailPreview = false;
     Past.Reset();
     Future.Reset();
     bDirty = bUnsaved;
@@ -237,8 +262,9 @@ bool ACarpetEditor::StoreStand(const FStandSettings& Settings)
 
 void ACarpetEditor::BeginEdit()
 {
+    bRailPreview = false;
     if (Past.Num() >= 128) Past.RemoveAt(0);
-    Past.Add(Layout.Sketch);
+    Past.Add(Layout);
     Future.Reset();
     Notice.Reset();
     bDirty = true;
@@ -247,8 +273,10 @@ void ACarpetEditor::BeginEdit()
 void ACarpetEditor::Undo()
 {
     if (Stand || Past.IsEmpty()) return;
-    Future.Add(MoveTemp(Layout.Sketch));
-    Layout.Sketch = Past.Pop();
+    Future.Add(Layout);
+    const auto Previous = Past.Pop();
+    Layout.Sketch = Previous.Sketch; Layout.Barriers = Previous.Barriers; Layout.FittedEdges = Previous.FittedEdges;
+    bRailPreview = false;
     bDirty = true;
     Notice.Reset();
     Overlay->ResetSelection();
@@ -258,8 +286,10 @@ void ACarpetEditor::Undo()
 void ACarpetEditor::Redo()
 {
     if (Stand || Future.IsEmpty()) return;
-    Past.Add(MoveTemp(Layout.Sketch));
-    Layout.Sketch = Future.Pop();
+    Past.Add(Layout);
+    const auto Next = Future.Pop();
+    Layout.Sketch = Next.Sketch; Layout.Barriers = Next.Barriers; Layout.FittedEdges = Next.FittedEdges;
+    bRailPreview = false;
     bDirty = true;
     Notice.Reset();
     Overlay->ResetSelection();
@@ -326,6 +356,7 @@ void ACarpetEditor::DeleteHandle(ECarpetPath Path, int32 Index)
 
 bool ACarpetEditor::Drive()
 {
+    if (!BarrierProblem().IsEmpty()) { Notice = BarrierProblem(); return false; }
     if (Stand || !Geometry.CanDrive() || !BuggyClass || !VehicleInput) return false;
     const auto& S = Layout.Sketch;
     FActorSpawnParameters Spawn;
