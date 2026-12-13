@@ -627,14 +627,20 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Entire flat lane remains inside the wall ride"), Bank &&
         FMath::IsNearlyEqual(double(Bank->SectionLocalBox.Max.X), FlatEdge, .01) &&
         FMath::IsNearlyEqual(double(Bank->SectionLocalBox.Min.X), FlatEdge - L.Lane, .01));
-    TestTrue(TEXT("High line continues past the left divider tip"), Bank &&
-        Bank->SectionLocalBox.Max.Y > 21 * CmPerFoot - L.Room.Y * .5);
-    auto LeftWallStart = [&]() {
-        FTransform Boundary;
-        Tool->Containment->GetInstanceTransform(1, Boundary);
-        return Boundary.GetLocation().Y - Boundary.GetScale3D().X * 50;
-    };
-    TestTrue(TEXT("No hidden wall across entry or hairpin"), LeftWallStart() > 21 * CmPerFoot - L.Room.Y * .5);
+    TestTrue(TEXT("High line reaches the stand end of the room"), Bank &&
+        FMath::IsNearlyEqual(double(Bank->SectionLocalBox.Max.Y), L.Room.Y * .5, .01) &&
+        Bank->ProcVertexBuffer.ContainsByPredicate([&](const FProcMeshVertex& V) {
+            return V.Position.X <= FlatEdge - L.Lane + .01 && V.Position.Y >= 14 * CmPerFoot;
+        }));
+    TestEqual(TEXT("No wall across the left bank"), Tool->Walls->GetInstanceCount(), 3);
+    TestEqual(TEXT("No hidden barrier across the left bank"), Tool->Containment->GetInstanceCount(), 3);
+    for (const auto Tip : {FVector2D(8.15, 33), FVector2D(16.2, 38.4)})
+    {
+        const auto ExpectedTip = Tip * CmPerFoot - L.Room * .5;
+        TestTrue(TEXT("Rail and green marker reach the annotated divider tip"),
+            L.Barriers.ContainsByPredicate([&](const auto& B) { return B.IsDot() && B.Position.Equals(ExpectedTip, 4); }) &&
+            L.Barriers.ContainsByPredicate([&](const auto& B) { return !B.IsDot() && B.Point(1).Equals(ExpectedTip, 4); }));
+    }
     for (int32 I = 0; I < L.Jumps.Num(); ++I)
     {
         const auto& Jump = L.Jumps[I];
@@ -655,9 +661,14 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
         TestTrue(*FString::Printf(TEXT("Centerline clearance at %.2f, %.2f ft is %.2f cm (need 23 cm)"),
             Feet.X, Feet.Y, Clearance), Clearance >= 23);
     }
-    for (const auto Flat : {FVector2D(11, 4), FVector2D(4.1, 11), FVector2D(4.1, 18.45), FVector2D(8.15, 22.5)})
+    for (const auto Flat : {FVector2D(11, 4), FVector2D(4.1, 11), FVector2D(4.1, 30),
+        FVector2D(8.15, 35.85), FVector2D(12.2, 30)})
     {
-        Tool->PlaceStart(Flat * CmPerFoot - L.Room * .5, 90);
+        const auto Position = Flat * CmPerFoot - L.Room * .5;
+        double Distance;
+        Tool->Geometry.Paths[0].NearestKey(Position, Distance);
+        TestTrue(TEXT("Centerline follows both legs and the deep hairpin"), Distance < 5);
+        Tool->PlaceStart(Position, 90);
         TestTrue(TEXT("Flat line clear from the back straight through the hairpin"), Tool->CanDrive());
         Tool->Undo();
     }
@@ -684,7 +695,7 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Restored loop valid"), Tool->CanApplyRails());
     Tool->CancelPreview();
     Tool->LoadDemo();
-    TestTrue(TEXT("Plain room restores the whole left perimeter"), LeftWallStart() <= -L.Room.Y * .5);
+    TestEqual(TEXT("Plain room restores the left perimeter"), Tool->Containment->GetInstanceCount(), 4);
     TestTrue(TEXT("Switching layouts clears banks and restores lane paint"),
         Tool->WallRides->GetNumSections() == 0 && Tool->Paint->IsVisible());
     Tool->Overlay.Reset();

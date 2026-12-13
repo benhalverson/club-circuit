@@ -212,8 +212,12 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     Point({64, 4});
     Point({14, 4});
     Arc({10.9, 10.8}, 6.8, -90, -180, 4);
-    Point({4.1, 14.6});
-    Arc({8.15, 18.45}, 4.05, 180, 0, 6);
+    // Run both legs down to the stand end, leaving room beyond the 33 ft tip.
+    Point({4.1, 18.45});
+    Point({4.1, 28});
+    Arc({8.15, 31.8}, 4.05, 180, 0, 6);
+    Point({12.2, 28});
+    Point({12.2, 19});
     Arc({16.65, 16.5}, 4.45, 180, 270, 4);
     Point({20, 12.12});
     Point({34, 12.9});
@@ -286,12 +290,15 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     // Back straight, left switchback and the divider between the two jumps.
     const auto Back = Bend({8.15, 9}, -90, false);
     Dot(Run(Back, 0, 68));
-    Dot(Run({8.15, 9}, 90, 12));
+    Dot(Run({8.15, 9}, 90, 24));
     Dot({9.35, 8.73});
     Dot({44, 8.65});
     const auto Middle = Bend({16, 16.9}, -90, false);
     Dot(Run(Middle, 3, 20));
-    Dot(Run({16, 16.9}, 90, 12));
+    // Two opposing 45° pieces finish the last 1.5 ft of the long divider.
+    const auto Tip = Run({16, 16.9}, 90, 20);
+    const auto Joint = Bend(Tip, 60, false, EBarrierKind::Bend45);
+    Dot(Bend(Joint, 105, true, EBarrierKind::Bend45));
     Dot({16.95, 16.65});
     Run({22.1, 23.95}, 3, 24);
     Dot({23.1, 24.7});

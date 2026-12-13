@@ -6,7 +6,8 @@ namespace CarpetWallRide
     // The flat lane extends all the way to the left edge of the carpet.
     // Outside it the wall rises across one lane, with rounded entry and exit.
     constexpr double Rise = 3.25 * CmPerFoot;
-    constexpr double EndRadius = 8 * CmPerFoot;
+    constexpr double BackRadius = 8 * CmPerFoot;
+    constexpr double FrontRadius = 5 * CmPerFoot;
 
     struct FStrip
     {
@@ -41,17 +42,17 @@ namespace CarpetWallRide
         // Each strip runs along the left wall. Its ends trace quarter ellipses
         // so the high line flows from the back straight around the green tip.
         constexpr int32 Steps = 64;
-        FVector Back = Origin, Front = Origin + FVector(0, Length, 0);
+        FVector Back = Origin, Front = Origin + FVector(0, Layout.Room.Y, 0);
         const FVector Mark(0,0,.15), Inset(4,0,0);
         Stripe.Quad(Back+Mark, Front+Mark, Front+Mark+Inset, Back+Mark+Inset);
         for (int32 I = 1; I <= Steps; ++I)
         {
             const double Angle = UE_DOUBLE_HALF_PI * I / Steps;
             const double T = FMath::Sin(Angle);
-            const double Offset = EndRadius * (1 - FMath::Cos(Angle));
+            const double Offset = 1 - FMath::Cos(Angle);
             const double Height = Rise * T * T * (1.6 - .6 * T);
-            const FVector A = Origin + FVector(-Layout.Lane*T, Offset, Height);
-            const FVector B = Origin + FVector(-Layout.Lane*T, Length-Offset, Height);
+            const FVector A = Origin + FVector(-Layout.Lane*T, BackRadius*Offset, Height);
+            const FVector B = Origin + FVector(-Layout.Lane*T, Layout.Room.Y-FrontRadius*Offset, Height);
             Carpet.Quad(Front, Back, A, B);
             Rim(A, Back);
             Rim(Front, B);

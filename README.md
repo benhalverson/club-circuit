@@ -43,8 +43,8 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 
 Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions. The **Open** menu includes three built-in tracks. Each opens as a fresh editable copy. Use **Save As** to give your version a distinct name.
 
-- **Preset · Nor-Cal Hobbies CCW** starts leftward on the back straight. Stay on the flat carpet around the first green divider tip or take the high line up the left wall and back down into the hairpin. The full 7.25 ft lane stays flat. The wall ride extends one lane beyond the left edge of the 85 × 40 ft floor, with an estimated 3.25 ft rise and rounded ends. Saved copies with banking also use this geometry.
-  Follow the white rails and green corner dots around the [102.5 m route](Docs/NorCalCCW.png). The left infield has a double followed by a smaller return double. The third double leads into the far right turn. Select any of the three in **Jumps** and choose **Test jump** to drive its saved approach.
+- **Preset · Nor-Cal Hobbies CCW** starts leftward on the back straight. Stay on the flat 7.25 ft lane or ride the left wall down to the stand end of the room. Turn around the first green divider tip at 33 ft and follow the return lane between the two white dividers. The wall ride runs the full 40 ft along the left edge of the flat floor, with an estimated 3.25 ft rise and rounded ends.
+  Open a fresh preset for the extended centerline and dividers. Saved copies retain their own sketches and barriers. The left infield has a double followed by a smaller return double. The third double leads into the far right turn. Select any of the three in **Jumps** and choose **Test jump** to drive its saved approach.
 - **Demo · Carpet club** has tight hairpins and two right-angle corners.
 - **Demo · Double practice** has a straight lane, one double and a saved approach 5 m behind the takeoff lip.
 

@@ -1,6 +1,5 @@
 #include "CarpetEditor.h"
 #include "CarpetOverlay.h"
-#include "CarpetWallRide.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Misc/SecureHash.h"
 
@@ -44,10 +43,10 @@ void ACarpetEditor::RebuildBarriers()
                 FVector2D A, B;
                 if (Vertical)
                 {
+                    // The wall ride's rim encloses the entire left side.
+                    if (Side < 0 && Layout.bNorCalWallRides) continue;
                     A = {Side*(H.X+5), -H.Y-10};
                     B = {A.X,H.Y+10};
-                    // The raised rim replaces this section of the perimeter.
-                    if (Side < 0 && Layout.bNorCalWallRides) A.Y = -H.Y + CarpetWallRide::Length;
                 }
                 else { A = {-H.X-10,Side*(H.Y+5)}; B = {H.X+10,A.Y}; }
                 Walls->AddInstance(CarpetRail::Segment(A, B).Transform(20));

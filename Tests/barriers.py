@@ -132,11 +132,13 @@ def hairpin(world, tool):
 
 def left_hairpin(world, tool, high):
     # Feet from the back left of the flat floor. Negative X is up the wall.
-    line = ([(13, 4), (7, 4.4), (2, 5), (-1.6, 7), (-3.6, 10), (-4, 14),
-             (-3, 18), (-1, 21), (2.5, 23), (5, 23.6)] if high else
-            [(13, 4), (10, 4), (7, 5), (5, 7), (4, 11), (4, 16),
-             (4, 19), (4.8, 21.8), (6, 23.2)])
-    line += [(8.15, 23.8), (10.5, 23.1), (12, 21), (12.2, 18), (12.2, 15)]
+    if high:
+        line = [(13, 4), (7, 4.4), (2, 5), (-1.6, 7), (-3.6, 10), (-4, 14),
+                (-4, 19), (-4, 24), (-4, 28), (-3, 31), (-1, 34), (2.5, 35.6), (5, 36)]
+    else:
+        line = [(13, 4), (10, 4), (7, 5), (5, 7), (4, 11), (4, 16),
+                (4, 21), (4, 26), (4, 31), (4.8, 34), (6, 35.5)]
+    line += [(8.15, 36), (10.5, 35.3), (12, 33), (12.2, 29), (12.2, 24), (12.2, 18), (12.2, 15)]
     tool.place_start(ue.Vector2D((22-42.5)*30.48, (4-20)*30.48), 180)
     assert tool.drive()
     pawn = game.get_player_pawn(world, 0)
@@ -148,19 +150,20 @@ def left_hairpin(world, tool, high):
     captured = False
     rounded = False
     exited = False
-    for _ in range(600):
+    for _ in range(1000):
         yield
         p = pawn.get_actor_location()
         x, y = p.x / 30.48 + 42.5, p.y / 30.48 + 20
         for step in drive.consume_jump_steps():
             if not high:
                 assert abs(step.position.z) < 2, step
-            if step.contacts == 15:
+            # Require a four-tire climb beyond the old 26.6 ft wall end.
+            if step.contacts == 15 and step.position.y > (27-20)*30.48:
                 height = max(height, step.position.z)
-        if not captured and y >= 12:
+        if not captured and y >= 30:
             command("Shot ShowUI")
             captured = True
-        rounded |= 7 < x < 9 and y > 22
+        rounded |= 7 < x < 9 and 34.5 < y < 38.5
         if rounded and 10 < x < 15 and y < 19 and abs(p.z) < 2:
             exited = True
             break
@@ -173,7 +176,7 @@ def left_hairpin(world, tool, high):
         steer = max(-1, min(1, 1.6 * curvature))
         command(f"Input.+key Gamepad_LeftX {steer:.4f}")
         speed = pawn.vehicle_movement_component.get_forward_speed()
-        target = 310 if high and y < 17 else 185
+        target = 310 if high and not rounded and y < 28 else 185
         command("Input.+key W" if speed < target else "Input.-key W")
     command("Input.-key W")
     command("Input.-key Gamepad_LeftX")
