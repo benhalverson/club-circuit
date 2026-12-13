@@ -66,11 +66,21 @@ Select **Set approach** and drag from the desired buggy position toward the jump
 
 ### Airborne calibration and repeatability
 
-With all four wheel traces clear, **W** spins the wheels up and pitches the nose up relative to coast. **S** slows them and pitches the nose down. Release the input to let rotation continue. Chaos supplies the axle torques and engine speed limit. Its stock unloaded wheel update skips brake torque and limits free spin. The B74 replaces that increment and applies the opposite change in angular momentum about local Y at each vehicle simulation step. Contact immediately restores the stock wheel calculation.
+With all four wheel traces clear, **W** spins the wheels up and pitches the nose up relative to coast. **S** slows them and pitches the nose down. Release the input to let rotation continue. Chaos supplies the axle torques and engine speed limit. Its stock unloaded wheel update skips brake torque and limits free spin. The B74 replaces that increment, uses linear airborne throttle before the motor speed limit and applies the opposite change in angular momentum about local Y at each vehicle simulation step. Contact immediately restores the stock wheel calculation.
 
 Provisional inertia per wheel is 0.2641 kg cm² for a 50 g disk of radius 3.25 cm plus 0.055 kg cm² of drivetrain inertia referred to each wheel. This approximation and the default 26° lip, 45° back, 35° front and 50% curves need real-car evaluation. The test measures changes relative to a matched coast run at each frame rate. Launch pitch and airtime can differ between frame rates.
 
 Run `Tests/jumps.py` with the same Windows PIE arguments as the carpet checks below. Use `-JumpBaseline` for the stock simulation, repeat with `-JumpReopen` to drive the saved layout after restart, and run `-JumpScenarios` for off-center approaches and retry controls. Look for `JUMP COMPARE`, `JUMP CHECK PASSED` and `JUMP SCENARIOS PASSED`. The script logs every rejected launch and fails after five attempts. Compare two runs per input at the same elapsed time before the earliest landing. The separation must exceed the largest within-input pitch spread.
+
+On December 13, 2026 the stock simulation showed no directional separation above repeat noise. With the provisional inertia, the same saved double produced these mean pitch values 0.20 s after all wheels cleared, using two matched passes per input. Positive pitch is nose up. The last column is the largest within-input spread.
+
+| Simulated FPS | Coast | Brake | Throttle | Repeat spread |
+|---|---:|---:|---:|---:|
+| 30 | 1.80° | −9.10° | 4.14° | 0.0227° |
+| 60 | 12.87° | −1.21° | 16.17° | 0.0049° |
+| 120 | 10.40° | −4.32° | 14.23° | 0.0013° |
+
+The test samples wheel speeds, suspension contacts, chassis motion and inputs together at the start of each physics step. It rejects takeoffs differing from the first coast by more than 1% in speed or any wheel speed, 0.25° in pitch or 1°/s in pitch rate. Keyboard changes arrive on game frames, so the delay between lift-off and the first changed input varies with FPS.
 
 ### Windows carpet checks
 

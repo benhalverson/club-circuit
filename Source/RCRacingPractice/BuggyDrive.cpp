@@ -9,15 +9,65 @@
 #include "InputMappingContext.h"
 #include "UObject/ConstructorHelpers.h"
 
+struct FJumpRecorder
+{
+    FCriticalSection Lock;
+    TArray<FJumpStep> Pending;
+};
+
+TArray<FJumpStep> UBuggyDrive::ConsumeJumpSteps()
+{
+    if (!Recorder) return {};
+    FScopeLock Guard(&Recorder->Lock);
+    return MoveTemp(Recorder->Pending);
+}
+
 namespace
 {
     class FBuggySimulation final : public UChaosWheeledVehicleSimulation
     {
     public:
+        TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
+        bool bBaseline = false;
+        double Clock = 0;
+
+        virtual void ApplyInput(const FControlInputs& Input, float Dt) override
+        {
+            UChaosWheeledVehicleSimulation::ApplyInput(Input, Dt);
+            // UpdateState has already traced every wheel, but no forces or
+            // wheel rotation for this step have been integrated yet.
+            if (Recorder)
+            {
+                FScopeLock Guard(&Recorder->Lock);
+                if (Recorder->Pending.Num() >= 256) Recorder->Pending.Reset();
+                auto& Step = Recorder->Pending.AddDefaulted_GetRef();
+                Step.Time = Clock;
+                Clock += Dt;
+                Step.Position = VehicleState.VehicleWorldTransform.GetLocation();
+                Step.Speed = VehicleState.VehicleWorldVelocity.Size();
+                Step.Pitch = VehicleState.VehicleWorldTransform.Rotator().Pitch;
+                Step.PitchRate = -FMath::RadiansToDegrees(VehicleState.VehicleWorldAngularVelocity | VehicleState.VehicleRightAxis);
+                Step.Throttle = Input.ThrottleInput;
+                Step.Brake = Input.BrakeInput;
+                for (int32 I = 0; I < PVehicle->Wheels.Num(); ++I)
+                {
+                    const auto& Wheel = PVehicle->Wheels[I];
+                    Step.Omega.Add(Wheel.GetAngularVelocity());
+                    if (!Wheel.InContact()) continue;
+                    if (!Step.Contacts) Step.Impact = WheelState.TraceResult[I].ImpactPoint;
+                    Step.Contacts |= 1 << I;
+                }
+            }
+            // Stock Chaos squares throttle before applying the torque curve.
+            // A linear trigger gives proportional unloaded torque up to redline.
+            if (!bBaseline && VehicleState.bVehicleInAir && PVehicle->Wheels.Num() == 4 && PVehicle->HasEngine())
+                PVehicle->GetEngine().SetThrottle(Input.ThrottleInput);
+        }
+
         virtual void ApplyWheelFrictionForces(float Dt) override
         {
             auto& Wheels = PVehicle->Wheels;
-            if (Dt <= 0 || Wheels.Num() != 4 || !PVehicle->HasEngine() || !PVehicle->HasTransmission() ||
+            if (bBaseline || Dt <= 0 || Wheels.Num() != 4 || !PVehicle->HasEngine() || !PVehicle->HasTransmission() ||
                 Wheels.ContainsByPredicate([](const auto& Wheel) { return Wheel.InContact(); }))
             {
                 UChaosWheeledVehicleSimulation::ApplyWheelFrictionForces(Dt);
@@ -60,12 +110,8 @@ namespace
     // Use its protected member pointer without downcasting the component.
     struct FSimulationAccess : UChaosWheeledVehicleMovementComponent
     {
-        static void Install(UChaosVehicleMovementComponent& Component)
+        static void Install(UChaosVehicleMovementComponent& Component, const TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe>& Recorder)
         {
-#if WITH_EDITOR
-            if (FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")) &&
-                FParse::Param(FCommandLine::Get(), TEXT("JumpBaseline"))) return;
-#endif
             if (Component.GetClass() != UChaosWheeledVehicleMovementComponent::StaticClass()) return;
             auto* Body = Cast<UPrimitiveComponent>(Component.GetOwner()->GetRootComponent());
             if (!Body || !Body->GetBodyInstance()) return;
@@ -75,6 +121,8 @@ namespace
                 // Before the pawn's first simulation, retain the configured
                 // engine, transmission, tires, springs and constraint handles.
                 auto Replacement = MakeUnique<FBuggySimulation>();
+                Replacement->Recorder = Recorder;
+                Replacement->bBaseline = Recorder.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("JumpBaseline"));
                 Replacement->Init(Slot->PVehicle);
                 Replacement->UpdateConstraintHandles(static_cast<UChaosWheeledVehicleSimulation&>(*Slot).ConstraintHandles);
                 Slot = MoveTemp(Replacement);
@@ -98,7 +146,14 @@ void UBuggyDrive::BeginPlay()
     Super::BeginPlay();
     Movement = GetOwner()->FindComponentByClass<UChaosVehicleMovementComponent>();
     if (!ensure(Movement && Throttle && Brake)) return;
-    FSimulationAccess::Install(*Movement);
+#if WITH_EDITOR
+    if (FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")))
+        Recorder = MakeShared<FJumpRecorder, ESPMode::ThreadSafe>();
+#endif
+    FSimulationAccess::Install(*Movement, Recorder);
+    PhysicsCreated = GlobalCreatePhysicsDelegate.AddWeakLambda(this, [this](UActorComponent* Created) {
+        if (Created == Movement) FSimulationAccess::Install(*Movement, Recorder);
+    });
     AddTickPrerequisiteActor(GetOwner());
     DefaultSteering = Movement->SteeringInputRate;
 
@@ -162,6 +217,7 @@ void UBuggyDrive::ToggleReverse(UEnhancedInputLocalPlayerSubsystem* Input)
 
 void UBuggyDrive::EndPlay(const EEndPlayReason::Type Reason)
 {
+    GlobalCreatePhysicsDelegate.Remove(PhysicsCreated);
     if (IsValid(Movement) && KeyboardReturnTime > 0.f) Movement->SteeringInputRate = DefaultSteering;
     if (ActiveInput.IsValid()) ActiveInput->RemoveMappingContext(ReverseKeys);
     Super::EndPlay(Reason);

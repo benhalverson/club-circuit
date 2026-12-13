@@ -43,29 +43,34 @@ namespace
 
         virtual FVector2D ComputeDesiredSize(float) const override { return {650, 200}; }
 
-        TArray<Point> Handles() const
+        enum class EHandle { None, Toe, Lip, Back, Front, Peak, Exit };
+        struct FHandle { EHandle Kind; Point Position; };
+
+        TArray<FHandle> Handles() const
         {
             const auto& P = Jump->Profile;
-            return {{-P.TakeoffLength,0}, {0,P.TakeoffHeight}, {P.BackRun(),0},
-                {P.Gap-P.FrontRun(),0}, {P.Gap,P.LandingHeight}, {P.Gap+P.LandingLength,0}};
+            return {{EHandle::Toe, {-P.TakeoffLength,0}}, {EHandle::Lip, {0,P.TakeoffHeight}},
+                {EHandle::Back, {P.BackRun(),0}}, {EHandle::Front, {P.Gap-P.FrontRun(),0}},
+                {EHandle::Peak, {P.Gap,P.LandingHeight}}, {EHandle::Exit, {P.Gap+P.LandingLength,0}}};
         }
 
         virtual FReply OnMouseButtonDown(const FGeometry& G, const FPointerEvent& E) override
         {
-            if (E.GetEffectingButton() != EKeys::LeftMouseButton || !FJumpGeometry::ProfileError(*Jump).IsEmpty())
+            if (E.GetEffectingButton() != EKeys::LeftMouseButton || !FJumpGeometry::CanDraw(Jump->Profile))
                 return FReply::Handled();
             FProfileView View(G.GetLocalSize(), Jump->Profile);
             const Point Mouse = G.AbsoluteToLocal(E.GetScreenSpacePosition());
-            const auto Points = Handles();
             double Radius = 12;
-            for (int32 I = 0; I < Points.Num(); ++I)
+            for (const auto& Candidate : Handles())
             {
-                const double D = Point::Distance(View.Pixel(Points[I]), Mouse);
-                if (D <= Radius) { Handle = I; Radius = D; }
+                const double D = Point::Distance(View.Pixel(Candidate.Position), Mouse);
+                if (D > Radius) continue;
+                Handle = Candidate.Kind;
+                Offset = Candidate.Position - (Mouse - View.Origin)/View.Scale;
+                Radius = D;
             }
-            if (Handle == INDEX_NONE) return FReply::Handled();
+            if (Handle == EHandle::None) return FReply::Handled();
             Frozen = View;
-            Offset = Points[Handle] - (Mouse - View.Origin)/View.Scale;
             return FReply::Handled().CaptureMouse(AsShared());
         }
 
@@ -80,15 +85,16 @@ namespace
             };
             switch (Handle)
             {
-                case 0: P.TakeoffLength = FMath::Max(1., -Q.X); break;
-                case 1: P.TakeoffHeight = FMath::Max(1., Q.Y); break;
-                case 2: P.BackDegrees = Angle(P.TakeoffHeight, Q.X); break;
-                case 3: P.FrontDegrees = Angle(P.LandingHeight, P.Gap-Q.X); break;
-                case 4:
+                case EHandle::None: return FReply::Unhandled();
+                case EHandle::Toe: P.TakeoffLength = FMath::Max(1., -Q.X); break;
+                case EHandle::Lip: P.TakeoffHeight = FMath::Max(1., Q.Y); break;
+                case EHandle::Back: P.BackDegrees = Angle(P.TakeoffHeight, Q.X); break;
+                case EHandle::Front: P.FrontDegrees = Angle(P.LandingHeight, P.Gap-Q.X); break;
+                case EHandle::Peak:
                     P.Gap = FMath::Max(1., Q.X);
                     P.LandingHeight = FMath::Max(1., Q.Y);
                     break;
-                case 5: P.LandingLength = FMath::Max(1., Q.X-P.Gap); break;
+                case EHandle::Exit: P.LandingLength = FMath::Max(1., Q.X-P.Gap); break;
             }
             Edit.ExecuteIfBound();
             return FReply::Handled();
@@ -106,7 +112,7 @@ namespace
         virtual int32 OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect&,
             FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle&, bool) const override
         {
-            if (!FJumpGeometry::ProfileError(*Jump).IsEmpty())
+            if (!FJumpGeometry::CanDraw(Jump->Profile))
             {
                 FSlateDrawElement::MakeText(Out, Layer, G.ToPaintGeometry(), Check->Problem,
                     FCoreStyle::GetDefaultFontStyle("Bold", 12), ESlateDrawEffect::None, FLinearColor::Red);
@@ -133,7 +139,10 @@ namespace
             Label({4,Size.Y-19}, FString::Printf(TEXT("Grid   %.0f ft × %.0f in     •     Travel →"), StepX/CmPerFoot, StepY/2.54));
             Label({View.Origin.X+P.Gap*View.Scale.X*.5-46, 2}, FString::Printf(TEXT("Gap   %.2f ft"), P.Gap/CmPerFoot));
             ++Layer;
-            const FJumpGeometry Shape(*Jump);
+            auto Display = *Jump;
+            Display.Profile.Curvature = FMath::Clamp(P.Curvature, 0., 1.);
+            Display.Profile.LandingCurvature = FMath::Clamp(P.LandingCurvature, 0., 1.);
+            const FJumpGeometry Shape(Display);
             const auto Color = Check->Problem.IsEmpty() ? FLinearColor(.24f,.92f,.62f) : FLinearColor::Red;
             Line({FVector2f(0,View.Origin.Y), FVector2f(Size.X,View.Origin.Y)}, FLinearColor::White, 1.5f);
             for (const auto& Section : Shape.Sections)
@@ -143,20 +152,20 @@ namespace
                 Line(MoveTemp(Path), Color, 3);
             }
             ++Layer;
-            for (auto Q : Handles())
+            for (const auto& Q : Handles())
                 FSlateDrawElement::MakeBox(Out, Layer, G.ToPaintGeometry(FVector2f(10,10),
-                    FSlateLayoutTransform(FVector2f(View.Pixel(Q))-FVector2f(5,5))),
+                    FSlateLayoutTransform(FVector2f(View.Pixel(Q.Position))-FVector2f(5,5))),
                     FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, FLinearColor::Yellow);
             return Layer;
         }
 
     private:
-        void EndDrag() { Frozen.Reset(); Handle = INDEX_NONE; }
+        void EndDrag() { Frozen.Reset(); Handle = EHandle::None; }
         FCarpetJump* Jump = nullptr;
         FJumpValidation* Check = nullptr;
         FSimpleDelegate Edit;
         TOptional<FProfileView> Frozen;
-        int32 Handle = INDEX_NONE;
+        EHandle Handle = EHandle::None;
         Point Offset;
     };
 }
@@ -219,7 +228,7 @@ void SCarpetOverlay::ProfileEditor()
     Form->AddSlot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("Double  /  Side profile")))
         .Font(FCoreStyle::GetDefaultFontStyle("Bold", 15)) ];
     Form->AddSlot().AutoHeight().Padding(0,6)
-    [ SNew(SJumpGraph).Draft(&Draft).Check(&DraftCheck).Clipping(EWidgetClipping::ClipToBounds)
+    [ SNew(SJumpGraph).Tag(TEXT("JumpProfileGraph")).Draft(&Draft).Check(&DraftCheck).Clipping(EWidgetClipping::ClipToBounds)
         .OnEdit(FSimpleDelegate::CreateSP(this, &SCarpetOverlay::RefreshDraft)) ];
     Form->AddSlot().AutoHeight()
     [ SNew(STextBlock).Text(FText::FromString(TEXT("Drag yellow handles for lengths, heights and slopes. Move the landing peak to set the gap."))) ];

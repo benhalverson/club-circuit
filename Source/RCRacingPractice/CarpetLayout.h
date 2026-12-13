@@ -68,21 +68,21 @@ public:
     TArray<FVector2D> Points() const;
 };
 
-USTRUCT()
+USTRUCT(BlueprintType)
 struct FJumpProfile
 {
     GENERATED_BODY()
 
-    UPROPERTY() double TakeoffLength = 121.92;
-    UPROPERTY() double TakeoffHeight = 30.48;
-    UPROPERTY() double Curvature = .5;
-    UPROPERTY() double LipDegrees = 26;
-    UPROPERTY() double BackDegrees = 45;
-    UPROPERTY() double Gap = 182.88;
-    UPROPERTY() double LandingHeight = 25.4;
-    UPROPERTY() double FrontDegrees = 35;
-    UPROPERTY() double LandingLength = 152.4;
-    UPROPERTY() double LandingCurvature = .5;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double TakeoffLength = 121.92;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double TakeoffHeight = 30.48;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Curvature = .5;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LipDegrees = 26;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double BackDegrees = 45;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Gap = 182.88;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LandingHeight = 25.4;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double FrontDegrees = 35;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LandingLength = 152.4;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LandingCurvature = .5;
 
     double BackRun() const { return TakeoffHeight / FMath::Tan(FMath::DegreesToRadians(BackDegrees)); }
     double FrontRun() const { return LandingHeight / FMath::Tan(FMath::DegreesToRadians(FrontDegrees)); }
@@ -128,7 +128,8 @@ struct FCarpetLayout
 {
     GENERATED_BODY()
 
-    UPROPERTY() int32 Version = 3;
+    static constexpr int32 CurrentVersion = 3;
+    UPROPERTY() int32 Version = CurrentVersion;
     UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
     UPROPERTY(VisibleAnywhere, Category="Layout") FString Name;
     UPROPERTY() FVector2D Room = FVector2D(85, 40) * CmPerFoot;

@@ -100,7 +100,7 @@ bool FCarpetBarrier::Configure(int32 Value, FVector2D Location, double Angle, bo
 
 bool FCarpetLayout::IsReadable() const
 {
-    if ((Version < 1 || Version > 3 || (Version < 3 && !Jumps.IsEmpty())) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
+    if ((Version < 1 || Version > CurrentVersion || (Version < 3 && !Jumps.IsEmpty())) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
         Room.ContainsNaN() || Room.X <= 0 || Room.Y <= 0 || !FMath::IsFinite(Lane) || Lane <= 0 ||
         Sketch.Start.ContainsNaN() || !FMath::IsFinite(Sketch.Yaw) || Sketch.TangentScale.ContainsNaN() ||
         (Sketch.bClosed && Sketch.Center.Num() < 3) || Stand.Offset.ContainsNaN() ||

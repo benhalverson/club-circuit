@@ -34,18 +34,16 @@ class Sample:
     brake: float
     x: float
     z: float
+    impact: tuple
 
 
-def sample(world, car):
-    m = car.vehicle_movement_component
-    _, v, w, _, _, wheels = m.break_wheeled_snapshot(m.get_snapshot())
-    omega = tuple(m.break_wheel_snapshot(w)[-1] for w in wheels)
-    contacts = tuple(m.break_wheel_status(m.get_wheel_state(i))[0] for i in range(4))
-    p = car.get_actor_location()
-    # UE positive pitch rotates around negative local Y.
-    rate = -math.degrees(w.dot(car.get_actor_right_vector()))
-    return Sample(game.get_time_seconds(world), v.length(), car.get_actor_rotation().pitch, rate,
-                  omega, contacts, m.get_throttle_input(), m.get_brake_input(), p.x, p.z)
+def steps(car):
+    drive = car.get_component_by_class(ue.BuggyDrive)
+    for step in drive.consume_jump_steps():
+        contacts = tuple(bool(step.contacts & (1 << i)) for i in range(4))
+        yield Sample(step.time, step.speed, step.pitch, step.pitch_rate, tuple(step.omega),
+                     contacts, step.throttle, step.brake, step.position.x, step.position.z,
+                     (step.impact.x, step.impact.y, step.impact.z))
 
 
 @dataclass
@@ -76,35 +74,47 @@ def attempt(world, tool, fps, mode, retry, release=-230):
         assert tool.test_jump(0)
     yield from frames(fps)
     car = game.get_player_pawn(world, 0)
-    start = sample(world, car)
+    start = list(steps(car))[-1]
     assert abs(start.x + 500) < .5 and all(start.contacts) and max(map(abs, start.omega)) < 1, start
-    assert start.throttle < .01 and start.brake < .01
+    # Chaos commands auto-brake at rest. Check driver inputs separately.
+    movement = car.vehicle_movement_component
+    assert movement.get_throttle_input() < .01 and movement.get_brake_input() < .01
+    assert abs(movement.get_steering_input()) < .01
     command("Input.+key W")
     flight = []
     powering = True
+    released = False
     for _ in range(4 * fps):
         yield
-        s = sample(world, car)
-        if powering and s.x >= release:
+        if powering and car.get_actor_location().x >= release:
             command("Input.-key W")
             powering = False
-        if not flight:
-            if s.x < -30 or any(s.contacts):
-                continue
-            assert s.x < 65 and s.z > 20 and not powering, s
-            if mode != "coast":
-                command("Input.+key S" if mode == "brake" else "Input.+key W")
-        if any(s.contacts):
-            command("Input.-key S")
-            command("Input.-key W")
-            result = FJumpAttempt(mode, flight, s)
-            ue.log(f"JUMP {fps} {mode} launch={flight[0]} airtime={result.duration:.5f} landing={s}")
-            assert len(flight) >= 4, flight
-            ue.log(f"JUMP flight sample {mode} {flight[min(len(flight)-1, round(.2*fps))]}")
-            if mode != "coast":
-                assert max(getattr(x, mode) for x in flight) > .05
-            return result
-        flight.append(s)
+        for s in steps(car):
+            if not flight:
+                if s.x < -30 or any(s.contacts):
+                    continue
+                assert s.x < 65 and s.z > 20 and not powering, s
+                if mode == "pulse":
+                    command("Input.+key Gamepad_RightTriggerAxis 0.25")
+                elif mode != "coast":
+                    command("Input.+key S" if mode == "brake" else "Input.+key W")
+            if mode == "pulse" and flight and not released and s.time - flight[0].time >= .05:
+                command("Input.-key Gamepad_RightTriggerAxis")
+                released = True
+            if any(s.contacts):
+                command("Input.-key S")
+                command("Input.-key W")
+                result = FJumpAttempt(mode, flight, s)
+                ue.log(f"JUMP {fps} {mode} launch={flight[0]} airtime={result.duration:.5f} landing={s}")
+                assert len(flight) >= 4, flight
+                ue.log(f"JUMP flight sample {mode} {min(flight, key=lambda a: abs(a.time-flight[0].time-.2))}")
+                if mode == "pulse":
+                    assert released and .05 < max(x.throttle for x in flight) < .6
+                    assert flight[-1].throttle < .01
+                elif mode != "coast":
+                    assert max(getattr(x, mode) for x in flight) > .05
+                return result
+            flight.append(s)
     raise AssertionError(f"No complete flight {fps} {mode} {s}")
 
 
@@ -132,6 +142,28 @@ def compare(fps, runs):
         assert min(values["throttle"]) - noise > max(values["coast"])
 
 
+def check_pulse(pulse, full):
+    # Compare angular impulse per unit trigger in the first unsaturated
+    # steps, before changes in wheel RPM substantially alter motor torque.
+    def gain(run):
+        increments = []
+        for a, b in zip(run.flight, run.flight[1:]):
+            if a.throttle > .01 and max(b.omega) < 270:
+                spin = sum(b.omega) - sum(a.omega)
+                increments.append(spin / (a.throttle * (b.time - a.time)))
+        assert increments
+        return sum(increments[:4]) / len(increments[:4])
+
+    low, high = gain(pulse), gain(full)
+    ue.log(f"JUMP partial/full initial spin gains {low:.2f} / {high:.2f}")
+    assert low > 0 and math.isclose(low, high, rel_tol=.12)
+    last = max(i for i, s in enumerate(pulse.flight) if s.throttle > .01)
+    a, b = pulse.flight[last+1:last+3]
+    assert abs(a.rate) > 1 and a.rate * b.rate > 0
+    assert all(abs(x-y) < .1 for x, y in zip(a.omega, b.omega))
+    ue.log("JUMP PARTIAL AND RELEASE PASSED")
+
+
 def scenarios(world, tool):
     command("t.OverrideFPS 60")
     yield from frames(5)
@@ -142,39 +174,42 @@ def scenarios(world, tool):
         assert tool.test_jump(0)
         yield from frames(60)
         car = game.get_player_pawn(world, 0)
+        car.get_component_by_class(ue.BuggyDrive).consume_jump_steps()
         command("Input.+key W")
         powering = True
         airborne = False
         for _ in range(240):
             yield
-            s = sample(world, car)
-            if powering and s.x >= release:
+            if powering and car.get_actor_location().x >= release:
                 command("Input.-key W")
                 powering = False
-            if not airborne:
-                airborne = s.x > -25 and s.z > 20 and not any(s.contacts)
-                if airborne:
-                    command("Input.+key W")
-            elif any(s.contacts):
-                m = car.vehicle_movement_component
-                points = [m.break_wheel_status(m.get_wheel_state(i))[1] for i in range(4) if s.contacts[i]]
-                ue.log(f"JUMP scenario release={release} landing={s} point={points[0]}")
-                point = points[0]
-                assert point.y > 30
+            landing = None
+            for s in steps(car):
+                if not airborne:
+                    airborne = s.x > -25 and s.z > 20 and not any(s.contacts)
+                    if airborne:
+                        command("Input.+key W")
+                elif any(s.contacts):
+                    landing = s
+                    break
+            if landing:
+                x, y, z = landing.impact
+                ue.log(f"JUMP scenario release={release} landing={landing}")
+                assert y > 30
                 if surface == "gap":
-                    assert 30.48 < point.x < 146.6 and abs(point.z) < .2
+                    assert 30.48 < x < 146.6 and abs(z) < .2
                     assert any(s.contacts[:2]) and not any(s.contacts[2:])
                     yield from frames(3)
                     assert car.get_actor_location().x > s.x
                 elif surface == "front":
-                    assert 146.6 < point.x < 182.88 and point.z > 0
+                    assert 146.6 < x < 182.88 and z > 0
                 elif surface == "landing":
-                    assert 182.88 < point.x < 335.28 and point.z > 0
+                    assert 182.88 < x < 335.28 and z > 0
                     assert not any(s.contacts[:2]) and any(s.contacts[2:])
                     yield from frames(30)
                     assert car.get_actor_location().x > 335 and abs(car.get_actor_rotation().roll) < 20
                 else:
-                    assert point.x > 335.28 and abs(point.z) < .2
+                    assert x > 335.28 and abs(z) < .2
                 break
         else:
             raise AssertionError(f"No landing {release} {s}")
@@ -210,8 +245,9 @@ def scenarios(world, tool):
     car = game.get_player_pawn(world, 0)
     assert car != old and game.get_actor_of_class(world, ue.DriverStand) == stand
     assert stand.settings.eye_height == height and abs(car.get_actor_location().x + 500) < .5
-    assert max(map(abs, sample(world, car).omega)) < 1
+    assert max(map(abs, list(steps(car))[-1].omega)) < 1
     tool.return_to_editor()
+    yield from frames(5)
     ue.log("JUMP SCENARIOS PASSED")
 
 
@@ -248,8 +284,30 @@ def check():
             else:
                 raise AssertionError(f"Cannot match takeoff {fps} {mode}")
         compare(fps, runs)
+        if fps == 60:
+            runs60 = runs
+            if "-JumpBaseline" not in args:
+                pulse = yield from attempt(world, tool, fps, "pulse", True)
+                assert matched(runs[0].flight[0], pulse.flight[0])
+                check_pulse(pulse, runs[2])
         tool.return_to_editor()
         yield from frames(5)
+    # Change just the landing on a layout that has already been saved and
+    # driven. Save and read the new profile before retrying the same approach.
+    if "-JumpBaseline" not in args:
+        p = tool.get_jump_profile(0)
+        target = 28.0 if p.landing_height != 28.0 else 25.4
+        p.landing_height = target
+        assert tool.set_jump_profile(0, p, 243.84)
+        assert tool.save_layout("") and tool.open_layout(tool.layout_id())
+        assert tool.get_jump_profile(0).landing_height == target
+        command("t.OverrideFPS 60")
+        yield from frames(5)
+        for retry in (False, True):
+            run = yield from attempt(world, tool, 60, "coast", retry)
+            assert matched(runs60[0].flight[0], run.flight[0])
+        tool.return_to_editor()
+        ue.log("JUMP REVISED LANDING AND RETRY PASSED")
     ue.log("JUMP BASELINE COMPLETE" if "-JumpBaseline" in args else "JUMP CHECK PASSED")
     levels.editor_request_end_play()
     yield from frames(10)

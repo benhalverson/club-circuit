@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include "ProceduralMeshComponent.h"
+#include "Widgets/SBoxPanel.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCarpetJumpTest, "ClubCircuit.Carpet.Doubles",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -25,6 +26,13 @@ bool FCarpetJumpTest::RunTest(const FString& Parameters)
         Base.Sections[0].Last().Y == 0 && Base.Sections[1][0].Y == 0);
 
     auto Draft = Original;
+    Draft.Profile.TakeoffHeight = 2.54;
+    Draft.Profile.LipDegrees = 70;
+    const FJumpGeometry Steep(Draft);
+    const auto Lip = Steep.Sections[0][48] - Steep.Sections[0][47];
+    TestTrue(TEXT("Shallow ramp preserves specified last face angle"),
+        FMath::IsNearlyEqual(FMath::RadiansToDegrees(FMath::Atan2(Lip.Y,Lip.X)), 70., .001));
+    Draft = Original;
     Draft.Profile.TakeoffLength += 20;
     TestTrue(TEXT("Takeoff independent"), Base.Sections[1] == FJumpGeometry(Draft).Sections[1]);
     Draft = Original;
@@ -45,10 +53,29 @@ bool FCarpetJumpTest::RunTest(const FString& Parameters)
     FPointerEvent Press(0, Pixel, Pixel, {EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0, FModifierKeysState());
     UI.OnMouseButtonDoubleClick(View, Press);
     TestTrue(TEXT("Double click opens profile"), UI.Dialog == SCarpetOverlay::EDialog::Profile);
-    UI.Draft.Profile.Gap = 10;
-    UI.RefreshDraft();
+    TSharedPtr<SWidget> Graph;
+    auto* Rows = UI.Form->GetChildren();
+    for (int32 I = 0; I < Rows->Num(); ++I)
+        if (Rows->GetChildAt(I)->GetTag() == TEXT("JumpProfileGraph")) Graph = Rows->GetChildAt(I);
+    const auto DragLanding = [&](double Feet) {
+        if (!TestTrue(TEXT("Side-view graph present"), Graph.IsValid())) return;
+        const FGeometry Side = FGeometry::MakeRoot(FVector2f(648,200), FSlateLayoutTransform());
+        const double Gap = UI.Draft.Profile.Gap / CmPerFoot;
+        const double Scale = 600. / (4 + Gap + 5);
+        auto Event = [&](double X) {
+            const FVector2D At(24 + (4+X)*Scale, 176-144*10./12);
+            return FPointerEvent(0, At, At, {EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0, FModifierKeysState());
+        };
+        Graph->OnMouseButtonDown(Side, Event(Gap));
+        Graph->OnMouseMove(Side, Event(Feet));
+        Graph->OnMouseButtonUp(Side, Event(Feet));
+        TestTrue(TEXT("Dragged landing updates gap"), FMath::IsNearlyEqual(UI.Draft.Profile.Gap, Feet*CmPerFoot, .01));
+    };
+    DragLanding(2);
     TestTrue(TEXT("Intersecting slopes block apply with explanation"),
         !UI.DraftCheck.Problem.IsEmpty() && !Tool->ApplyProfile(0, UI.Draft));
+    DragLanding(7);
+    TestTrue(TEXT("Invalid slopes remain draggable"), UI.DraftCheck.Problem.IsEmpty());
     UI.Show(SCarpetOverlay::EDialog::None);
     TestTrue(TEXT("Cancel leaves history and profile untouched"),
         Jumps[0].Profile.Gap == Original.Profile.Gap && Tool->LayoutHistory.Past.IsEmpty());

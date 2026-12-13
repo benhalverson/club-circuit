@@ -11,10 +11,12 @@ struct FJumpGeometry
     CarpetRail::FRectangle Ramps[2];
     CarpetRail::FRectangle Footprint;
 
+    static bool CanDraw(const FJumpProfile& Profile);
     static FString ProfileError(const FCarpetJump& Jump);
     explicit FJumpGeometry(const FCarpetJump& Jump);
     void AppendMesh(UProceduralMeshComponent& Mesh, int32 Index, const FCarpetJump& Jump) const;
     bool Hits(const CarpetRail::FRectangle& Body) const;
+    bool Hits(const CarpetRail::FShape& Barrier) const;
 };
 
 struct FJumpValidation

@@ -13,7 +13,7 @@ void ACarpetEditor::LoadDoublePractice()
 
 void ACarpetEditor::RebuildJumps()
 {
-    if (Layout.Jumps.IsEmpty() && !Ramps->GetNumSections()) return;
+    if (Layout.Jumps.IsEmpty() && !Ramps->GetNumSections()) { JumpCheck = {}; return; }
     // Cooking the entire collision body on a start pose or unrelated spline
     // edit is expensive. Replace only the sections whose geometry changed.
     if (BuiltJumps.Num() > Layout.Jumps.Num())
@@ -53,6 +53,7 @@ void ACarpetEditor::RebuildJumps()
         FJumpGeometry(J).AppendMesh(*Ramps, I, J);
         Ramps->SetMaterial(I, CarpetSurface);
     }
+    JumpCheck.Validate(Layout, Geometry);
 }
 
 int32 ACarpetEditor::AddJump(FVector2D Position, int32 Copy)
@@ -69,7 +70,6 @@ int32 ACarpetEditor::AddJump(FVector2D Position, int32 Copy)
     Jump.Position = Position;
     const int32 Index = Layout.Jumps.Add(Jump);
     RebuildJumps();
-    JumpCheck.Validate(Layout, Geometry);
     return Index;
 }
 
@@ -86,7 +86,6 @@ void ACarpetEditor::MoveJump(int32 Index, FVector2D Position, bool bBegin)
     }
     else J.Position = Position;
     RebuildJumps();
-    JumpCheck.Validate(Layout, Geometry);
 }
 
 void ACarpetEditor::ToggleAttachment(int32 Index)
@@ -117,7 +116,6 @@ void ACarpetEditor::SetJumpYaw(int32 Index, double Angle)
     BeginEdit();
     Target = Angle;
     RebuildJumps();
-    JumpCheck.Validate(Layout, Geometry);
 }
 
 void ACarpetEditor::DeleteJump(int32 Index)
@@ -126,7 +124,6 @@ void ACarpetEditor::DeleteJump(int32 Index)
     BeginEdit();
     Layout.Jumps.RemoveAt(Index);
     RebuildJumps();
-    JumpCheck.Validate(Layout, Geometry);
 }
 
 FJumpValidation ACarpetEditor::CheckProfile(int32 Index, const FCarpetJump& Draft) const
@@ -144,6 +141,20 @@ FJumpValidation ACarpetEditor::CheckProfile(int32 Index, const FCarpetJump& Draf
     return Result;
 }
 
+FJumpProfile ACarpetEditor::GetJumpProfile(int32 Index) const
+{
+    return Layout.Jumps.IsValidIndex(Index) ? Layout.Jumps[Index].Profile : FJumpProfile();
+}
+
+bool ACarpetEditor::SetJumpProfile(int32 Index, const FJumpProfile& Profile, double Width)
+{
+    if (!Layout.Jumps.IsValidIndex(Index)) return false;
+    auto Draft = Layout.Jumps[Index];
+    Draft.Profile = Profile;
+    Draft.Width = Width;
+    return ApplyProfile(Index, Draft);
+}
+
 bool ACarpetEditor::ApplyProfile(int32 Index, const FCarpetJump& Draft)
 {
     if (Stand || Preview || !CheckProfile(Index, Draft).Problem.IsEmpty()) return false;
@@ -151,7 +162,6 @@ bool ACarpetEditor::ApplyProfile(int32 Index, const FCarpetJump& Draft)
     Layout.Jumps[Index].Profile = Draft.Profile;
     Layout.Jumps[Index].Width = Draft.Width;
     RebuildJumps();
-    JumpCheck.Validate(Layout, Geometry);
     return true;
 }
 

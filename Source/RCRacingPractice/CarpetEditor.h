@@ -57,6 +57,8 @@ public:
     UFUNCTION(BlueprintCallable, Category="Layout") bool NewLayout(const FString& Name, FVector2D RoomFeet, double LaneFeet);
     UFUNCTION(BlueprintCallable, Category="Layout") void LoadDemo();
     UFUNCTION(BlueprintCallable, Category="Layout") void LoadDoublePractice();
+    UFUNCTION(BlueprintPure, Category="Layout") FJumpProfile GetJumpProfile(int32 Index) const;
+    UFUNCTION(BlueprintCallable, Category="Layout") bool SetJumpProfile(int32 Index, const FJumpProfile& Profile, double Width);
     UFUNCTION(BlueprintCallable, Category="Layout") bool TestJump(int32 Index);
     UFUNCTION(BlueprintCallable, Category="Layout") void RetryJump();
     UFUNCTION(BlueprintCallable, Category="Layout") void SetApproach(int32 Index, FVector2D Position, double Yaw);

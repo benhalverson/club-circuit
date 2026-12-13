@@ -172,7 +172,7 @@ void ACarpetEditor::Rebuild()
 void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
 {
     Layout = MoveTemp(NewLayout);
-    Layout.Version = 3;
+    Layout.Version = FCarpetLayout::CurrentVersion;
     LayoutHistory = FCarpetHistory();
     bDirty = bUnsaved;
     Pan = FVector2D::ZeroVector;

@@ -30,7 +30,6 @@ void ACarpetEditor::UpdateEdgeSignature()
 void ACarpetEditor::RebuildBarriers()
 {
     DriveCheck.Validate(Layout);
-    JumpCheck.Validate(Layout, Geometry);
     if (!BuiltRoom.Equals(Layout.Room))
     {
         BuiltRoom = Layout.Room;
@@ -72,7 +71,11 @@ void ACarpetEditor::RebuildBarriers()
 void ACarpetEditor::BarrierChanged()
 {
     if (Preview) ValidatePreview();
-    else RebuildBarriers();
+    else
+    {
+        RebuildBarriers();
+        JumpCheck.Validate(Layout, Geometry);
+    }
 }
 
 int32 ACarpetEditor::PlaceBarrier(int32 Kind, FVector2D Position, double Yaw, bool bMirror)
@@ -196,7 +199,7 @@ void ACarpetEditor::ValidatePreview()
         for (int32 I = 0; I < Preview->Rails.Num(); ++I)
         {
             const CarpetRail::FShape Shape(Preview->Rails[I]);
-            if (Shape.Hits(G.Ramps[0]) || Shape.Hits(G.Ramps[1]))
+            if (G.Hits(Shape))
             {
                 ++Preview->Validation.RampHits;
                 Preview->Validation.Invalid.Add(I);
@@ -281,7 +284,7 @@ void ACarpetEditor::ApplyRails()
     Layout.Barriers.RemoveAll([](const FCarpetBarrier& B) { return !B.IsDot(); });
     Layout.Barriers.Append(MoveTemp(Replacement));
     Layout.FittedEdges = EdgeSignature();
-    RebuildBarriers();
+    BarrierChanged();
 }
 
 TOptional<double> ACarpetEditor::RailClearance(FVector2D Position) const

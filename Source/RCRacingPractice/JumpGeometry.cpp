@@ -3,13 +3,20 @@
 
 using namespace CarpetRail;
 
+bool FJumpGeometry::CanDraw(const FJumpProfile& P)
+{
+    for (double Length : {P.TakeoffLength, P.TakeoffHeight, P.Gap, P.LandingHeight, P.LandingLength})
+        if (!(Length >= 1 && Length <= 100000)) return false;
+    for (double Angle : {P.BackDegrees, P.FrontDegrees, P.LipDegrees})
+        if (!(Angle >= 1 && Angle <= 85)) return false;
+    return true;
+}
+
 FString FJumpGeometry::ProfileError(const FCarpetJump& J)
 {
     const auto& P = J.Profile;
-    for (double Length : {J.Width, P.TakeoffLength, P.TakeoffHeight, P.Gap, P.LandingHeight, P.LandingLength})
-        if (!(Length >= 1 && Length <= 100000)) return TEXT("Dimensions must be between 1 cm and 1 km.");
-    for (double Angle : {P.BackDegrees, P.FrontDegrees, P.LipDegrees})
-        if (!(Angle >= 1 && Angle <= 85)) return TEXT("Angles must be 1–85 degrees.");
+    if (!CanDraw(P) || !(J.Width >= 1 && J.Width <= 100000))
+        return TEXT("Use lengths from 1 cm to 1 km and angles from 1° to 85°.");
     for (double Curve : {P.Curvature, P.LandingCurvature})
         if (!(Curve >= 0 && Curve <= 1)) return TEXT("Curvature must be 0–100%.");
     if (P.BackRun() + P.FrontRun() >= P.Gap) return TEXT("Slopes intersect. Increase gap or steepen the inside faces.");
@@ -39,6 +46,12 @@ FJumpGeometry::FJumpGeometry(const FCarpetJump& J)
         const double T = double(I)/Steps, U = 1-T;
         Sections[0].Add(A*(U*U*U) + B*(3*T*U*U) + C*(3*T*T*U) + D*(T*T*T));
     }
+    // Collision follows chords, not the analytic derivative. Put the last
+    // facet on the requested tangent, within the previous sample's bounds.
+    auto& LipStart = Sections[0][Steps-1];
+    const double LipRun = FMath::Min(-LipStart.X, (P.TakeoffHeight-LipStart.Y)/Slope);
+    LipStart = {-LipRun, P.TakeoffHeight - LipRun*Slope};
+
     // The inside slopes are specified by their average angle. Round the
     // bottom into the carpet without moving either peak or toe.
     for (int32 I = 1; I <= 16; ++I)
@@ -60,6 +73,11 @@ FJumpGeometry::FJumpGeometry(const FCarpetJump& J)
 bool FJumpGeometry::Hits(const FRectangle& Body) const
 {
     return Ramps[0].Intersects(Body) || Ramps[1].Intersects(Body);
+}
+
+bool FJumpGeometry::Hits(const FShape& Barrier) const
+{
+    return Barrier.Hits(Ramps[0]) || Barrier.Hits(Ramps[1]);
 }
 
 void FJumpGeometry::AppendMesh(UProceduralMeshComponent& Mesh, int32 Index, const FCarpetJump& J) const
@@ -159,7 +177,7 @@ void FJumpValidation::Validate(const FCarpetLayout& L, const FCarpetGeometry& La
         for (int32 K = 0; K < L.Barriers.Num(); ++K)
         {
             const FShape Shape(L.Barriers[K]);
-            if (Shape.Hits(G.Ramps[0]) || Shape.Hits(G.Ramps[1]))
+            if (G.Hits(Shape))
             {
                 Barriers.Add(K);
                 Flag(L.Barriers[K].IsDot() ? TEXT("Ramp intersects a dot.") : TEXT("Ramp intersects a rail."));
