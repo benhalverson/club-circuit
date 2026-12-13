@@ -38,16 +38,32 @@ struct FCarpetSketch
     void RemoveCenter(int32 Index);
 };
 
+// Kind stays an IntProperty in v2 saves and the PlaceBarrier Blueprint node.
+enum class EBarrierKind : int32 { FourFeet = 0, EightFeet = 1, Bend45 = 2, Bend90 = 3, Bend135 = 4, Dot = 5 };
+
 USTRUCT(BlueprintType)
 struct FCarpetBarrier
 {
     GENERATED_BODY()
-    UPROPERTY(meta=(IgnoreForMemberInitializationTest)) FGuid Id = FGuid::NewGuid();
-    // 0: 4 ft, 1: 8 ft, 2/3/4: 45/90/135 degree bend, 5: dot.
-    UPROPERTY() int32 Kind = 0;
-    UPROPERTY() FVector2D Position = FVector2D::ZeroVector;
-    UPROPERTY() double Yaw = 0;
-    UPROPERTY() bool bMirror = false;
+private:
+    UPROPERTY(VisibleAnywhere, Category="Layout") int32 Kind = int32(EBarrierKind::FourFeet);
+
+public:
+    UPROPERTY(VisibleAnywhere, Category="Layout", meta=(IgnoreForMemberInitializationTest)) FGuid Id = FGuid::NewGuid();
+    UPROPERTY(VisibleAnywhere, Category="Layout") FVector2D Position = FVector2D::ZeroVector;
+    UPROPERTY(VisibleAnywhere, Category="Layout") double Yaw = 0;
+    UPROPERTY(VisibleAnywhere, Category="Layout") bool bMirror = false;
+
+    bool Configure(int32 Value, FVector2D Location, double Angle, bool bMirrored);
+    bool IsValid() const;
+    EBarrierKind Type() const { return EBarrierKind(Kind); }
+    void SetType(EBarrierKind Value) { Kind = int32(Value); }
+    bool IsDot() const { return Type() == EBarrierKind::Dot; }
+    bool IsBend() const { return Type() >= EBarrierKind::Bend45 && Type() <= EBarrierKind::Bend135; }
+    double Turn() const;
+    double Length() const;
+    FVector2D LocalPoint(double Fraction) const;
+    FVector2D Point(double Fraction) const { return Position + LocalPoint(Fraction).GetRotated(Yaw); }
     TArray<FVector2D> Points() const;
 };
 
@@ -63,7 +79,7 @@ struct FCarpetLayout
     UPROPERTY() double Lane = 8 * CmPerFoot;
     UPROPERTY() FCarpetSketch Sketch;
     UPROPERTY() FStandSettings Stand;
-    UPROPERTY() TArray<FCarpetBarrier> Barriers;
+    UPROPERTY(VisibleAnywhere, Category="Layout") TArray<FCarpetBarrier> Barriers;
     UPROPERTY() FString FittedEdges;
 
     bool IsReadable() const;

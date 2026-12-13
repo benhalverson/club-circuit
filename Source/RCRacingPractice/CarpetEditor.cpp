@@ -138,7 +138,6 @@ void ACarpetEditor::SetEditView()
 
 void ACarpetEditor::Rebuild()
 {
-    bRailPreview = false;
     Geometry.Build(Layout, Center, Left, Right);
     UpdateEdgeSignature();
     Carpet->SetRelativeScale3D(FVector(Layout.Room / 100., .1));
@@ -162,9 +161,7 @@ void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
 {
     Layout = MoveTemp(NewLayout);
     Layout.Version = 2;
-    bRailPreview = false;
-    Past.Reset();
-    Future.Reset();
+    LayoutHistory = FCarpetHistory();
     bDirty = bUnsaved;
     Pan = FVector2D::ZeroVector;
     Zoom = 1;
@@ -181,19 +178,19 @@ bool ACarpetEditor::NewLayout(const FString& Name, FVector2D RoomFeet, double La
     Candidate.Id = FGuid::NewGuid();
     Candidate.Room = RoomFeet * CmPerFoot;
     Candidate.Lane = LaneFeet * CmPerFoot;
-    if (Stand || !Candidate.IsReadable()) return false;
+    if (Stand || Preview || !Candidate.IsReadable()) return false;
     Install(MoveTemp(Candidate), true);
     return true;
 }
 
 void ACarpetEditor::LoadDemo()
 {
-    if (!Stand) Install(FCarpetLayout::Demo(), true);
+    if (!Stand && !Preview) Install(FCarpetLayout::Demo(), true);
 }
 
 void ACarpetEditor::LoadNorCalCCW()
 {
-    if (!Stand) Install(FCarpetLayout::NorCalCCW(), true);
+    if (!Stand && !Preview) Install(FCarpetLayout::NorCalCCW(), true);
 }
 
 FString ACarpetEditor::LibrarySlot() const
@@ -203,7 +200,7 @@ FString ACarpetEditor::LibrarySlot() const
 
 bool ACarpetEditor::OpenLayout(FGuid Id)
 {
-    if (Stand) return false;
+    if (Stand || Preview) return false;
     const auto* Library = UCarpetLibrary::Read(LibrarySlot());
     if (Library)
         for (const auto& Item : Library->Layouts)
@@ -218,7 +215,7 @@ bool ACarpetEditor::OpenLayout(FGuid Id)
 
 bool ACarpetEditor::SaveLayout(const FString& CopyName)
 {
-    if (Stand) return false;
+    if (Stand || Preview) return false;
     FCarpetLayout Candidate = Layout;
     if (!CopyName.IsEmpty())
     {
@@ -260,45 +257,51 @@ bool ACarpetEditor::StoreStand(const FStandSettings& Settings)
     return false;
 }
 
+FCarpetSnapshot ACarpetEditor::Snapshot() const
+{
+    if (Preview) return {FCarpetSketch(), Preview->Rails, FString(), Preview->LeftCount};
+    return {Layout.Sketch, Layout.Barriers, Layout.FittedEdges};
+}
+
 void ACarpetEditor::BeginEdit()
 {
-    bRailPreview = false;
-    if (Past.Num() >= 128) Past.RemoveAt(0);
-    Past.Add(Layout);
-    Future.Reset();
+    auto& H = History();
+    if (H.Past.Num() >= 128) H.Past.RemoveAt(0);
+    H.Past.Add(Snapshot());
+    H.Future.Reset();
+    if (Preview) return;
     Notice.Reset();
     bDirty = true;
 }
 
-void ACarpetEditor::Undo()
+void ACarpetEditor::Restore(bool bUndo)
 {
-    if (Stand || Past.IsEmpty()) return;
-    Future.Add(Layout);
-    const auto Previous = Past.Pop();
-    Layout.Sketch = Previous.Sketch; Layout.Barriers = Previous.Barriers; Layout.FittedEdges = Previous.FittedEdges;
-    bRailPreview = false;
+    auto& H = History();
+    auto& Source = bUndo ? H.Past : H.Future;
+    if (Stand || Source.IsEmpty()) return;
+    (bUndo ? H.Future : H.Past).Add(Snapshot());
+    auto State = Source.Pop();
+    if (Overlay) Overlay->ResetSelection();
+    Pieces() = MoveTemp(State.Barriers);
+    if (Preview)
+    {
+        Preview->LeftCount = State.LeftCount;
+        ValidatePreview();
+        return;
+    }
+    Layout.Sketch = MoveTemp(State.Sketch);
+    Layout.FittedEdges = MoveTemp(State.FittedEdges);
     bDirty = true;
     Notice.Reset();
-    Overlay->ResetSelection();
     Rebuild();
 }
 
-void ACarpetEditor::Redo()
-{
-    if (Stand || Future.IsEmpty()) return;
-    Past.Add(Layout);
-    const auto Next = Future.Pop();
-    Layout.Sketch = Next.Sketch; Layout.Barriers = Next.Barriers; Layout.FittedEdges = Next.FittedEdges;
-    bRailPreview = false;
-    bDirty = true;
-    Notice.Reset();
-    Overlay->ResetSelection();
-    Rebuild();
-}
+void ACarpetEditor::Undo() { Restore(true); }
+void ACarpetEditor::Redo() { Restore(false); }
 
 void ACarpetEditor::AddCenter(FVector2D Position)
 {
-    if (Stand) return;
+    if (Stand || Preview) return;
     BeginEdit();
     Layout.Sketch.InsertCenter(Layout.Sketch.Center.Num(), Position, Layout.Lane);
     Rebuild();
@@ -306,7 +309,7 @@ void ACarpetEditor::AddCenter(FVector2D Position)
 
 void ACarpetEditor::PlaceStart(FVector2D Position, double Yaw)
 {
-    if (Stand) return;
+    if (Stand || Preview || Position.ContainsNaN() || !FMath::IsFinite(Yaw)) return;
     BeginEdit();
     auto& S = Layout.Sketch;
     S.bHasStart = true;
@@ -315,10 +318,17 @@ void ACarpetEditor::PlaceStart(FVector2D Position, double Yaw)
     Rebuild();
 }
 
+void ACarpetEditor::AimStart(double Yaw)
+{
+    if (Stand || Preview || !FMath::IsFinite(Yaw)) return;
+    Layout.Sketch.Yaw = Yaw;
+    DriveCheck.Validate(Layout);
+}
+
 void ACarpetEditor::ToggleLoop()
 {
     auto& S = Layout.Sketch;
-    if (Stand || S.Center.Num() < 3) return;
+    if (Stand || Preview || S.Center.Num() < 3) return;
     BeginEdit();
     S.bClosed = !S.bClosed;
     Overlay->ResetSelection();
@@ -327,6 +337,7 @@ void ACarpetEditor::ToggleLoop()
 
 void ACarpetEditor::MoveHandle(ECarpetPath Path, int32 Index, FVector2D Position)
 {
+    if (Stand || Preview) return;
     auto& S = Layout.Sketch;
     if (Path == ECarpetPath::Center) S.Center[Index] = Position;
     else
@@ -339,6 +350,7 @@ void ACarpetEditor::MoveHandle(ECarpetPath Path, int32 Index, FVector2D Position
 
 void ACarpetEditor::InsertHandle(ECarpetPath Path, double Key, FVector2D Position)
 {
+    if (Stand || Preview) return;
     BeginEdit();
     if (Path == ECarpetPath::Center)
         Layout.Sketch.InsertCenter(FMath::FloorToInt(Key) + 1, Position, Layout.Lane, FMath::Frac(Key));
@@ -348,16 +360,21 @@ void ACarpetEditor::InsertHandle(ECarpetPath Path, double Key, FVector2D Positio
 
 void ACarpetEditor::DeleteHandle(ECarpetPath Path, int32 Index)
 {
+    if (Stand || Preview) return;
     BeginEdit();
     if (Path == ECarpetPath::Center) Layout.Sketch.RemoveCenter(Index);
     else Layout.Sketch.Edge(Path).RemoveAt(Index);
     Rebuild();
 }
 
+bool ACarpetEditor::CanDrive() const
+{
+    return !Stand && !Preview && Geometry.CanDrive() && DriveCheck.Problem.IsEmpty() && BuggyClass && VehicleInput;
+}
+
 bool ACarpetEditor::Drive()
 {
-    if (!BarrierProblem().IsEmpty()) { Notice = BarrierProblem(); return false; }
-    if (Stand || !Geometry.CanDrive() || !BuggyClass || !VehicleInput) return false;
+    if (!CanDrive()) return false;
     const auto& S = Layout.Sketch;
     FActorSpawnParameters Spawn;
     Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;

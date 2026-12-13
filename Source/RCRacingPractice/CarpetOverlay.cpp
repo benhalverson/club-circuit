@@ -54,14 +54,15 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         W->SetTag(WidgetTag);
         Tools->AddSlot().AutoWidth().Padding(2, 0)[ W ];
     };
-    Add(Button(TEXT("New"), [this] { Show(EDialog::New); }));
-    Add(Button(TEXT("Open"), [this] { Show(EDialog::Open); }));
-    Add(Button(TEXT("Save"), [this] { Editor->SaveLayout(TEXT("")); }));
-    Add(Button(TEXT("Save As"), [this] { Show(EDialog::Copy); }));
+    const auto LayoutEnabled = TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->Preview; });
+    Add(Button(TEXT("New"), [this] { Show(EDialog::New); }, LayoutEnabled));
+    Add(Button(TEXT("Open"), [this] { Show(EDialog::Open); }, LayoutEnabled));
+    Add(Button(TEXT("Save"), [this] { Editor->SaveLayout(TEXT("")); }, LayoutEnabled));
+    Add(Button(TEXT("Save As"), [this] { Show(EDialog::Copy); }, LayoutEnabled));
     Add(Button(TEXT("Undo"), [this] { Editor->Undo(); },
-        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->Past.IsEmpty(); })));
+        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->History().Past.IsEmpty(); })));
     Add(Button(TEXT("Redo"), [this] { Editor->Redo(); },
-        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->Future.IsEmpty(); })), TEXT("CarpetRedo"));
+        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->History().Future.IsEmpty(); })), TEXT("CarpetRedo"));
     Tools->AddSlot().FillWidth(1).VAlign(VAlign_Center).HAlign(HAlign_Center)
     [
         SNew(STextBlock).Text_Lambda([this] {
@@ -70,7 +71,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     ];
     Add(Button(TEXT("Help  (?)"), [this] { Show(EDialog::Help); }), TEXT("CarpetHelp"));
     Add(Button(TEXT("Drive"), [this] { Editor->Drive(); },
-        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && Editor->Geometry.CanDrive(); }), FSlateColor(Mint)));
+        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && Editor->CanDrive(); }), FSlateColor(Mint)), TEXT("CarpetDrive"));
 
     auto Modes = SNew(SHorizontalBox);
     const TCHAR* Labels[] = {TEXT("Centerline"), TEXT("Left edge"), TEXT("Right edge"), TEXT("Start pose")};
@@ -80,11 +81,11 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         [
             Button(Labels[I], [this, I] {
                 ResetSelection();
-                BarrierMode = 0;
+                BarrierMode = EBarrierMode::None;
                 bStart = I == 3;
                 if (!bStart) Path = ECarpetPath(I);
             }, true, TAttribute<FSlateColor>::CreateLambda([this, I] {
-                return FSlateColor(!BarrierMode && (bStart ? 3 : int32(Path)) == I ? Mint : FLinearColor::White);
+                return FSlateColor(!EditingBarriers() && (bStart ? 3 : int32(Path)) == I ? Mint : FLinearColor::White);
             }))
         ];
     }
@@ -101,33 +102,49 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     ];
     Modes->AddSlot().AutoWidth()[ Button(TEXT("Fit"), [this] { Editor->Pan = FVector2D::ZeroVector; Editor->Zoom = 1; }) ];
 
+    Modes->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] {
+        return Editor.IsValid() && Editor->Preview ? EVisibility::Collapsed : EVisibility::Visible;
+    }));
+    auto PreviewTools = SNew(SHorizontalBox).Visibility_Lambda([this] {
+        return Editor.IsValid() && Editor->Preview ? EVisibility::Visible : EVisibility::Collapsed;
+    });
+    const auto Conflicts = TAttribute<bool>::CreateLambda([this] {
+        return Editor.IsValid() && Editor->Preview && !Editor->Preview->Validation.IsValid();
+    });
+    PreviewTools->AddSlot().AutoWidth()[ Button(TEXT("Next conflict"), [this] { Editor->NextConflict(); }, Conflicts) ];
+    PreviewTools->AddSlot().AutoWidth()[ Button(TEXT("Connect joints"), [this] { Editor->ConnectRails(); }, Conflicts) ];
+    PreviewTools->AddSlot().AutoWidth()[ Button(TEXT("Cancel preview"), [this] { Editor->CancelPreview(); }) ];
+    auto Apply = Button(TEXT("Apply / replace rails"), [this] { Editor->ApplyRails(); },
+        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && Editor->CanApplyRails(); }), FSlateColor(Mint));
+    Apply->SetTag(TEXT("CarpetApply"));
+    PreviewTools->AddSlot().AutoWidth()[ Apply ];
+
     auto BarrierTools = SNew(SHorizontalBox);
-    auto AddBarrierTool = [&](TSharedRef<SWidget> W) { BarrierTools->AddSlot().AutoWidth().Padding(2,0)[W]; };
-    AddBarrierTool(Button(TEXT("Rails"), [this] { ResetSelection(); BarrierMode=1; bStart=false; }));
-    AddBarrierTool(Button(TEXT("Dots"), [this] { ResetSelection(); BarrierMode=2; bStart=false; }));
-    const TCHAR* Pieces[] = {TEXT("4 ft"),TEXT("8 ft"),TEXT("45°"),TEXT("90°"),TEXT("135°")};
-    for (int32 K=0;K<5;++K) AddBarrierTool(Button(Pieces[K],[this,K] {
-        PieceKind=K;
-        if (BarrierMode==1 && Editor->Layout.Barriers.IsValidIndex(Selected)) {
-            Editor->BeginEdit(); Editor->Layout.Barriers[Selected].Kind=K; Editor->RebuildBarriers();
-        }
-    }));
-    AddBarrierTool(SNew(SEditableTextBox).MinDesiredWidth(65).HintText(Text(TEXT("Yaw °")))
-        .OnTextCommitted_Lambda([this](const FText& Value,ETextCommit::Type) {
-            const auto V=Value.ToString(); const double Angle=FCString::Atod(*V);
-            if (BarrierMode && Editor->Layout.Barriers.IsValidIndex(Selected) && V.IsNumeric() && FMath::IsFinite(Angle)) {
-                Editor->BeginEdit(); Editor->Layout.Barriers[Selected].Yaw=Angle; Editor->RebuildBarriers();
-            }
+    auto AddBarrierTool = [&](TSharedRef<SWidget> W) { BarrierTools->AddSlot().AutoWidth().Padding(2, 0)[W]; };
+    AddBarrierTool(Button(TEXT("Add rail"), [this] { SelectRails(); }));
+    AddBarrierTool(Button(TEXT("Dots"), [this] {
+        ResetSelection();
+        BarrierMode = EBarrierMode::Dots;
+        bStart = false;
+    }, LayoutEnabled));
+    const TCHAR* Pieces[] = {TEXT("4 ft"), TEXT("8 ft"), TEXT("45°"), TEXT("90°"), TEXT("135°")};
+    for (auto Kind : {EBarrierKind::FourFeet, EBarrierKind::EightFeet, EBarrierKind::Bend45,
+        EBarrierKind::Bend90, EBarrierKind::Bend135})
+    {
+        AddBarrierTool(Button(Pieces[int32(Kind)], [this, Kind] {
+            PieceKind = Kind;
+            if (BarrierMode != EBarrierMode::Rails) SelectRails();
+            ChangeSelected(Kind, {}, false);
         }));
-    AddBarrierTool(Button(TEXT("Mirror bend"),[this] {
-        if (BarrierMode==1 && Editor->Layout.Barriers.IsValidIndex(Selected)) {
-            Editor->BeginEdit(); auto& B=Editor->Layout.Barriers[Selected]; B.bMirror=!B.bMirror; Editor->RebuildBarriers();
-        }
-    }));
-    AddBarrierTool(Button(TEXT("Fit from edges"),[this] { Editor->PreviewRails(); }));
-    AddBarrierTool(Button(TEXT("Apply / replace rails"),[this] { Editor->ApplyRails(); ResetSelection(); },
-        TAttribute<bool>::CreateLambda([this]{return Editor->bRailPreview;})));
-    AddBarrierTool(Button(TEXT("Cancel preview"),[this] { Editor->bRailPreview=false; Editor->Notice.Reset(); }));
+    }
+    AddBarrierTool(SNew(SEditableTextBox).MinDesiredWidth(65).HintText(Text(TEXT("Yaw °")))
+        .SelectAllTextWhenFocused(true)
+        .OnTextCommitted_Lambda([this](const FText& Value, ETextCommit::Type Commit) {
+            const auto V = Value.ToString();
+            if (Commit == ETextCommit::OnEnter && V.IsNumeric()) ChangeSelected({}, FCString::Atod(*V), false);
+        }));
+    AddBarrierTool(Button(TEXT("Mirror bend"), [this] { ChangeSelected({}, {}, true); }));
+    AddBarrierTool(Button(TEXT("Fit from edges"), [this] { Editor->PreviewRails(); }, LayoutEnabled));
 
     // Child buttons receive clicks first. Stop unhandled panel clicks here
     // before they bubble up to the drawing surface.
@@ -141,6 +158,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     Footer->SetContent(
         SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ Modes ]
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ PreviewTools ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ BarrierTools ]
         + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
         [ SNew(STextBlock).Text(this, &SCarpetOverlay::ToolHint).ColorAndOpacity(Mint)
@@ -178,7 +196,10 @@ void SCarpetOverlay::Construct(const FArguments& Args)
 FText SCarpetOverlay::ToolHint() const
 {
     if (!Editor.IsValid() || Editor->Stand) return FText();
-    if (BarrierMode) return Text(TEXT("Click empty floor to place; drag a piece to move. Delete removes it. Choose a type to swap; enter yaw to rotate."));
+    if (Editor->Preview) return Text(Editor->CanApplyRails() ?
+        TEXT("Apply replaces rails and keeps dots. Cancel discards preview edits.") :
+        TEXT("Drag to snap, swap a piece or try Connect joints. If the catalog cannot fit, cancel and revise the edges."));
+    if (EditingBarriers()) return Text(TEXT("Click to add, drag to move or press Delete to remove. Choose a type to swap. Enter yaw and press Enter to rotate."));
     const auto& Sketch = Editor->Layout.Sketch;
     if (Sketch.Center.Num() < 2)
     {
@@ -221,6 +242,16 @@ void SCarpetOverlay::DrawingGuide()
         TEXT("Click a point to select it, then press Delete to remove it. Ctrl+Z undoes an edit. Ctrl+Y redoes it."));
     Section(TEXT("Move around"),
         TEXT("Hold the middle mouse button and drag to pan. Scroll to zoom at the pointer. Fit shows the whole room."));
+    Section(TEXT("Fit rails"),
+        TEXT("Fit from edges proposes fixed catalog pieces. Dots stay in place. Save and Drive resume after Apply or Cancel. ")
+        TEXT("Red endpoints mark gaps over 1 mm. Red rails overlap or extend outside the carpet. Open runs may have free ends."));
+    Section(TEXT("Resolve conflicts"),
+        TEXT("Next conflict selects a problem. Drag a piece close to a joint to snap it. Enter yaw in degrees and press Enter, ")
+        TEXT("mirror a bend, choose a replacement size or press Delete. To insert, choose Add rail, a size and an empty spot. ")
+        TEXT("Connect joints adjusts both runs. Undo and Redo affect only the preview. If pieces cannot fit, cancel and reshape the edges."));
+    Section(TEXT("Keep or discard"),
+        TEXT("Apply / replace rails requires continuous runs without overlaps or outside pieces. Undo restores the previous rails. ")
+        TEXT("Cancel preview discards the proposal. Place independent green dots with Dots after leaving preview."));
     Section(TEXT("Try the track"),
         TEXT("Fix any red crosses. Select Start pose, then click inside the lane and drag to aim the buggy. ")
         TEXT("Choose Drive for the driver’s stand, even on an open section. Press E to return and Ctrl+S to save."));
@@ -229,18 +260,25 @@ void SCarpetOverlay::DrawingGuide()
 FText SCarpetOverlay::Status() const
 {
     if (!Editor.IsValid() || Editor->Stand) return FText();
+    if (Editor->Preview)
+    {
+        const auto& V = Editor->Preview->Validation;
+        const auto Summary = Editor->CanApplyRails() ? FString(TEXT("All connections valid")) :
+            FString::Printf(TEXT("%d gaps | %d overlaps | %d outside floor"), V.Gaps.Num(), V.Overlaps.Num(), V.Outside);
+        return Text(FString::Printf(TEXT("Rail preview | %d pieces | %s"), Editor->Preview->Rails.Num(), *Summary));
+    }
     const auto& L = Editor->Layout;
     const auto& Geometry = Editor->Geometry;
     double Distance;
     const auto Section = Geometry.Measure(Geometry.Paths[0].NearestKey(Cursor, Distance));
     const double Width = Section ? Section->Width() : L.Lane;
-    const FString Hint = !Geometry.Problem.IsEmpty() ? Geometry.Problem :
+    const FString Hint = !Editor->DriveCheck.Problem.IsEmpty() ? Editor->DriveCheck.Problem :
+        !Geometry.Problem.IsEmpty() ? Geometry.Problem :
         !L.Sketch.bHasStart ? TEXT("Place a start pose") : TEXT("Ready to drive");
     const auto Clearance=Editor->RailClearance(Cursor);
     const FString RailWidth=Clearance ? FString::Printf(TEXT("Rail clearance %.2f ft"),Clearance.GetValue()/CmPerFoot) : TEXT("Rail clearance unavailable");
     const FString Stale=!L.FittedEdges.IsEmpty() && L.FittedEdges!=Editor->EdgeSignature() ? TEXT(" — edges changed; refit available") : TEXT("");
-    const FString BarrierNotice=Editor->BarrierProblem();
-    return Text(RailWidth+Stale+TEXT("    ")+BarrierNotice+TEXT("    ")+FString::Printf(TEXT("%s     %s %.2f ft / %.4f m     %s    %s"), *Dimensions(L),
+    return Text(RailWidth+Stale+TEXT("    ")+FString::Printf(TEXT("%s     %s %.2f ft / %.4f m     %s    %s"), *Dimensions(L),
         Section ? TEXT("Drawn width") : TEXT("Default"), Width / CmPerFoot, Width / 100, *Hint, *Editor->Notice));
 }
 
@@ -369,9 +407,22 @@ void SCarpetOverlay::ResetSelection(bool bResetTool)
     Drag = EDrag::None;
     if (bResetTool)
     {
-        BarrierMode = 0;
+        BarrierMode = EBarrierMode::None;
         Path = ECarpetPath::Center;
         bStart = false;
         Cursor = FVector2D::ZeroVector;
     }
+}
+
+void SCarpetOverlay::SelectRails(int32 Index)
+{
+    ResetSelection();
+    BarrierMode = EBarrierMode::Rails;
+    bStart = false;
+    Selected = Index;
+}
+
+void SCarpetOverlay::ChangeSelected(TOptional<EBarrierKind> Kind, TOptional<double> Yaw, bool bMirror)
+{
+    if (Editor.IsValid() && EditingBarriers()) Editor->ChangeBarrier(Selected, Kind, Yaw, bMirror);
 }

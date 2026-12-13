@@ -357,7 +357,7 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     AddInfo(FString::Printf(TEXT("Demo drag ms median %.3f p95 %.3f"), Median, P95));
     if (FParse::Param(FCommandLine::Get(), TEXT("CarpetBenchmark")))
         TestTrue(TEXT("Demo drag time budget"), Median <= 8 && P95 <= 16.67);
-    UI.ResetSelection(); UI.BarrierMode=1;
+    UI.ResetSelection(); UI.BarrierMode = SCarpetOverlay::EBarrierMode::Rails;
     Click({0,0});
     TestTrue(TEXT("Rail placed through editor"),!Tool->Layout.Barriers.IsEmpty());
     const auto RailId=Tool->Layout.Barriers.Last().Id;
@@ -365,9 +365,26 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Undo removes placed rail"),Tool->Layout.Barriers.ContainsByPredicate([&](const FCarpetBarrier& B){return B.Id==RailId;}));
     Tool->Redo();
     TestTrue(TEXT("Redo restores stable rail identity"),Tool->Layout.Barriers.ContainsByPredicate([&](const FCarpetBarrier& B){return B.Id==RailId;}));
-    UI.ResetSelection(); UI.BarrierMode=2;
+    UI.ResetSelection(); UI.BarrierMode = SCarpetOverlay::EBarrierMode::Dots;
     Click({100,100});
-    TestEqual(TEXT("Independent dot placed"),Tool->Layout.Barriers.Last().Kind,5);
+    TestEqual(TEXT("Independent dot placed"),Tool->Layout.Barriers.Last().IsDot(), true);
+    Tool->PreviewRails();
+    TestTrue(TEXT("Preview clears committed selection"), UI.Selected == INDEX_NONE &&
+        UI.BarrierMode == SCarpetOverlay::EBarrierMode::Rails);
+    const auto Committed = Tool->Layout.Barriers;
+    UI.OnKeyDown(View, FKeyEvent(EKeys::Delete, FModifierKeysState(), 0, false, 0, 0));
+    const int32 Count = Tool->Preview->Rails.Num();
+    if (TestTrue(TEXT("Preview pieces available"), Count > 0))
+    {
+        Click(Tool->Preview->Rails[0].Point(.5) / 2.);
+        UI.OnKeyDown(View, FKeyEvent(EKeys::Delete, FModifierKeysState(), 0, false, 0, 0));
+        TestEqual(TEXT("Delete only affects preview"), Tool->Preview->Rails.Num(), Count - 1);
+        Tool->Undo();
+        TestEqual(TEXT("Undo stays in preview"), Tool->Preview->Rails.Num(), Count);
+    }
+    Tool->CancelPreview();
+    TestTrue(TEXT("Committed rails and dots protected"), Tool->Layout.Barriers.Num() == Committed.Num() &&
+        Tool->Layout.Barriers[0].Id == RailId && Tool->Layout.Barriers.Last().Id == Committed.Last().Id);
     Tool->Overlay.Reset();
     World->DestroyWorld(false);
     return true;
@@ -380,45 +397,241 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCarpetBarrierTest, "ClubCircuit.Carpet.Barrier
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FCarpetBarrierTest::RunTest(const FString& Parameters)
 {
+    using Kind = EBarrierKind;
     FCarpetBarrier B;
-    TestTrue(TEXT("4 ft is fixed length"), FMath::IsNearlyEqual((B.Points()[1]-B.Points()[0]).Size(),121.92,.001));
-    B.Kind=1;
-    TestTrue(TEXT("8 ft is fixed length"), FMath::IsNearlyEqual((B.Points()[1]-B.Points()[0]).Size(),243.84,.001));
-    for (int32 K=2;K<=4;++K) {
-        B.Kind=K; B.bMirror=false; const auto A=B.Points(); B.bMirror=true; const auto M=B.Points();
-        TestTrue(TEXT("Bend mirrors without stretching"), FMath::IsNearlyEqual(A.Last().X,M.Last().X,.001) &&
-            FMath::IsNearlyEqual(A.Last().Y,-M.Last().Y,.001));
+    TestTrue(TEXT("4 ft is fixed length"), FMath::IsNearlyEqual((B.Point(1)-B.Point(0)).Size(), 121.92, .001));
+    B.SetType(Kind::EightFeet);
+    TestTrue(TEXT("8 ft is fixed length"), FMath::IsNearlyEqual((B.Point(1)-B.Point(0)).Size(), 243.84, .001));
+    for (auto Type : {Kind::Bend45, Kind::Bend90, Kind::Bend135})
+    {
+        B.SetType(Type);
+        B.bMirror = false;
+        const auto A = B.Point(1);
+        B.bMirror = true;
+        TestTrue(TEXT("Bend mirrors without stretching"), B.Point(1).Equals({A.X, -A.Y}, .001));
     }
-    auto* World=UWorld::CreateWorld(EWorldType::Game,false);
-    auto* Tool=World->SpawnActor<ACarpetEditor>();
-    Tool->Layout=FCarpetLayout::Demo();
-    Tool->Rebuild();
-    TestEqual(TEXT("Four visible perimeter walls"),Tool->Walls->GetInstanceCount(),4);
-    TestEqual(TEXT("Four containment walls"),Tool->Containment->GetInstanceCount(),4);
+
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Tool = World->SpawnActor<ACarpetEditor>();
+    SAssignNew(Tool->Overlay, SCarpetOverlay).Editor(Tool);
+    auto& L = Tool->Layout;
+    L.Id = FGuid::NewGuid();
+    L.Name = TEXT("Rail tests");
+    for (double X : {-243.84, 243.84}) Tool->AddCenter({X, 0});
+    Tool->PlaceStart({0, 0}, 0);
+    TestEqual(TEXT("Four visible perimeter walls"), Tool->Walls->GetInstanceCount(), 4);
+    TestEqual(TEXT("Four containment walls"), Tool->Containment->GetInstanceCount(), 4);
     FTransform Wall;
-    Tool->Containment->GetInstanceTransform(0,Wall);
-    TestTrue(TEXT("Containment five meters tall"),FMath::IsNearlyEqual(Wall.GetScale3D().Z,5.,.001));
-    TestEqual(TEXT("Camera passes through containment"),Tool->Containment->GetCollisionResponseToChannel(ECC_Camera),ECR_Ignore);
+    Tool->Containment->GetInstanceTransform(0, Wall);
+    TestTrue(TEXT("Containment five meters tall"), FMath::IsNearlyEqual(Wall.GetScale3D().Z, 5., .001));
+    TestEqual(TEXT("Camera passes through containment"), Tool->Containment->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
+    auto CheckWidth = [&](double Feet) {
+        const auto Width = Tool->RailClearance({0, 0});
+        TestTrue(*FString::Printf(TEXT("Finite rail clearance %.2f ft"), Feet),
+            Width && FMath::IsNearlyEqual(Width.GetValue() / CmPerFoot, Feet, .005));
+    };
+    Tool->PlaceBarrier(int32(Kind::EightFeet), {0, 126.92}, 0, false);
+    Tool->PlaceBarrier(int32(Kind::Bend90), {-29.95, -130}, 0, false);
+    CheckWidth(7.28);
+    Tool->EditBarrier(1, int32(Kind::EightFeet), {0, -126.92}, 0, false);
+    CheckWidth(8.);
+    Tool->EditBarrier(1, int32(Kind::FourFeet), {0, -110}, 90, false);
+    CheckWidth((121.92 + 110 - 61.06) / CmPerFoot);
+    Tool->EditBarrier(1, int32(Kind::FourFeet), {0, -100}, 45, false);
+    CheckWidth((121.92 + 100 - 5 * FMath::Sqrt(2.)) / CmPerFoot);
+    Tool->EditBarrier(1, int32(Kind::EightFeet), {1292 - 121.92, 0}, 0, false);
+    TestTrue(TEXT("Rail cap with 3.3 cm clearance"), Tool->CanDrive());
+    Tool->PlaceBarrier(int32(Kind::Dot), {0, L.Room.Y * .5 - 10}, 0, false);
+    TestTrue(TEXT("15 cm dot warns and blocks drive"), Tool->DriveCheck.Invalid.Contains(2) && !Tool->CanDrive());
+    Tool->EditBarrier(2, int32(Kind::Dot), {32, 0}, 0, false);
+    TestTrue(TEXT("Dot touches nose"), !Tool->CanDrive() && Tool->DriveCheck.bStartBlocked);
+    Tool->PlaceStart({0, 0}, 90);
+    TestTrue(TEXT("Dot clear after rotation"), Tool->CanDrive());
+    Tool->EditBarrier(2, int32(Kind::Dot), {300, 0}, 0, false);
+    Tool->EditBarrier(1, int32(Kind::FourFeet), {0, -22}, 0, false);
+    TestTrue(TEXT("Rotated nose hits rail"), !Tool->CanDrive() && !Tool->Drive());
+    Tool->PlaceStart({0, 0}, 0);
+    TestTrue(TEXT("Parallel rail clear"), Tool->CanDrive());
+
+    auto Same = [](const TArray<FCarpetBarrier>& A, const TArray<FCarpetBarrier>& Other) {
+        if (A.Num() != Other.Num()) return false;
+        for (int32 I = 0; I < A.Num(); ++I)
+            if (A[I].Id != Other[I].Id || A[I].Type() != Other[I].Type() || A[I].Position != Other[I].Position ||
+                A[I].Yaw != Other[I].Yaw || A[I].bMirror != Other[I].bMirror) return false;
+        return true;
+    };
+    const auto Before = L.Barriers;
     Tool->PreviewRails();
-    TestTrue(TEXT("Fit generates catalog pieces"),!Tool->RailPreview.IsEmpty());
-    FCarpetBarrier Dot; Dot.Kind=5; Dot.Position={0,0};
-    Tool->Layout.Barriers.Add(Dot);
+    auto Apply = FindTaggedWidget(*Tool->Overlay, TEXT("CarpetApply"));
+    auto Enabled = [&]() { Apply->UpdateAllAttributes(); return Apply->IsEnabled() && Tool->CanApplyRails(); };
+    if (!TestTrue(TEXT("Exact open fit"), Apply && Tool->Preview->Rails.Num() == 4 && Enabled()))
+    {
+        World->DestroyWorld(false);
+        return false;
+    }
+    CheckWidth(8.);
+    TestTrue(TEXT("Preview locks layout"), !Tool->Drive() && !Tool->SaveLayout(TEXT("")) &&
+        Tool->PlaceBarrier(int32(Kind::Dot), {0, 0}, 0, false) == INDEX_NONE);
+    const auto First = Tool->Preview->Rails[0];
+    auto Shift = [&](FVector2D D) { Tool->EditBarrier(0, int32(First.Type()), First.Position + D, First.Yaw, false); };
+    Tool->DeleteBarrier(0);
+    TestTrue(TEXT("Reinsert at the open end"), Tool->PlaceBarrier(int32(First.Type()), First.Position, First.Yaw, false) == 0 && Enabled());
+    Tool->EditBarrier(0, int32(Kind::Bend135), First.Position, 45, true);
+    TestTrue(TEXT("Preview swap, rotate and mirror"), Tool->Preview->Rails[0].Type() == Kind::Bend135 &&
+        Tool->Preview->Rails[0].bMirror && Tool->Preview->Rails[0].Yaw == 45 && !Enabled());
+    Tool->Undo();
+    Shift({-.1, 0});
+    TestTrue(TEXT("1 mm joint accepted"), Enabled());
+    Shift({-.101, 0});
+    TestTrue(TEXT("Gap disables Apply"), !Enabled() && Tool->Preview->Validation.Gaps.Num() == 1);
     Tool->ApplyRails();
-    TestTrue(TEXT("Fit retains independent dot"),Tool->Layout.Barriers.ContainsByPredicate([&](const FCarpetBarrier& V){return V.Id==Dot.Id;}));
-    const auto Before=Tool->Layout.Barriers;
-    Tool->Layout.Sketch.Center[0].X+=10;
+    TestTrue(TEXT("API rejects invalid fit"), Tool->Preview && Same(Before, L.Barriers));
+    Tool->NextConflict();
+    TestTrue(TEXT("Conflict navigation follows the endpoint"), Tool->Pan.Equals(Tool->Preview->Validation.Gaps[0].To, .01));
+    Shift({10, 0});
+    TestTrue(TEXT("Overlap blocks Apply"), !Enabled() && Tool->Preview->Validation.Overlaps.Num() == 1);
+    Shift({0, -600});
+    TestTrue(TEXT("Outside blocks Apply"), !Enabled() && Tool->Preview->Validation.Outside == 1);
+    Tool->Undo();
+    TestTrue(TEXT("Local undo"), Tool->Preview->Validation.Overlaps.Num() == 1);
+    Tool->Redo();
+    TestTrue(TEXT("Local redo"), Tool->Preview->Validation.Outside == 1);
+    Tool->CancelPreview();
+    TestTrue(TEXT("Cancel restores exact state"), Same(Before, L.Barriers) && Tool->Rails->IsVisible());
+    Tool->PreviewRails();
+    Shift({0, 5});
+    Shift({0, 0});
+    TestTrue(TEXT("Fix final conflict"), Enabled());
+    Tool->ApplyRails();
+    const auto After = L.Barriers;
+    TestTrue(TEXT("Fit retains independent dot"), After.Num() == 5 && After[0].Id == Before[2].Id);
+    Tool->Undo();
+    TestTrue(TEXT("Single undo restores all properties"), Same(Before, L.Barriers) && L.FittedEdges.IsEmpty());
+    Tool->Redo();
+    TestTrue(TEXT("Redo restores fit and IDs"), Same(After, L.Barriers) && L.FittedEdges == Tool->EdgeSignature());
+    L.Sketch.Center[0].X += 10;
     Tool->Rebuild();
-    TestTrue(TEXT("Edge edits require explicit refit"),Tool->Layout.FittedEdges!=Tool->EdgeSignature());
-    TestEqual(TEXT("Edge edits preserve placed pieces"),Tool->Layout.Barriers.Num(),Before.Num());
-    Tool->Layout.Version=1;
-    TestTrue(TEXT("Version one readable"),Tool->Layout.IsReadable());
-    Tool->Layout.Version=2;
-    const FString Slot=TEXT("CarpetBarrierAutomation");
-    const auto* Library=UCarpetLibrary::Read(Slot);
-    TestTrue(TEXT("Barrier layout saves"),Library && Library->Write(Slot,Tool->Layout));
-    const auto* Loaded=UCarpetLibrary::Read(Slot);
-    const auto* Saved=Loaded?Loaded->Layouts.FindByPredicate([&](const FCarpetLayout& L){return L.Id==Tool->Layout.Id;}):nullptr;
-    TestTrue(TEXT("Barrier identities survive save"),Saved && Saved->Barriers.Num()==Before.Num() && Saved->Barriers[0].Id==Dot.Id);
+    TestTrue(TEXT("Edge edits require explicit refit"), L.FittedEdges != Tool->EdgeSignature() && Same(After, L.Barriers));
+    L.Version = 1;
+    TestTrue(TEXT("Version one readable"), L.IsReadable());
+    L.Version = 2;
+    const FString Slot = TEXT("CarpetBarrierAutomation");
+    const auto* Library = UCarpetLibrary::Read(Slot);
+    TestTrue(TEXT("Barrier layout saves"), Library && Library->Write(Slot, L));
+    const auto* Loaded = UCarpetLibrary::Read(Slot);
+    const auto* Saved = Loaded ? Loaded->Layouts.FindByPredicate([&](const FCarpetLayout& Item) { return Item.Id == L.Id; }) : nullptr;
+    TestTrue(TEXT("Every barrier property survives save"), Saved && Same(After, Saved->Barriers));
+
+    L.Barriers.Reset();
+    L.Sketch.Center.Last().X = 1295;
+    Tool->PlaceStart({1286, 0}, 0);
+    TestTrue(TEXT("Inside lane but through wall"), Tool->Geometry.CanDrive() && !Tool->CanDrive() && !Tool->Drive());
+    Tool->PlaceStart(L.Room * .5 - FVector2D(21, 21), 45);
+    TestTrue(TEXT("Rotated footprint at corner"), Tool->DriveCheck.bStartBlocked);
+
+    TArray<FVector2D> Corner{{-121.92, -35}};
+    for (int32 I = 0; I <= 90; ++I) Corner.Add(FVector2D(0, -35).GetRotated(I));
+    Corner.Add({35, 243.84});
+    TArray<FCarpetBarrier> Chain;
+    CarpetRail::Fit(Corner, 5., false, Chain);
+    CarpetRail::Connect(Chain, false, L.Room);
+    if (TestEqual(TEXT("Catalog corner count"), Chain.Num(), 3))
+    {
+        TestTrue(TEXT("Offset arc and tangent straights"), Chain[0].Type() == Kind::FourFeet &&
+            Chain[1].Type() == Kind::Bend90 && Chain[2].Type() == Kind::EightFeet &&
+            Chain[1].Point(0).Equals({0, -30}, .05) && Chain[2].Point(0).Equals({30, 0}, .05) &&
+            Chain[2].Point(1).Equals({30, 243.84}, .05));
+        Chain.AddDefaulted_GetRef().Position = {-500, 0};
+        CarpetRail::FValidation Check;
+        Check.Validate(Chain, 3, L, Tool->Geometry);
+        TestTrue(TEXT("Adjacent straights and bend have no conflicts"), Check.IsValid());
+        L.Sketch.bClosed = true;
+        Check.Validate(Chain, 3, L, Tool->Geometry);
+        TestEqual(TEXT("Both seams required"), Check.Gaps.Num(), 2);
+    }
+
+    L = FCarpetLayout();
+    for (double X : {365.76, -365.76}) L.Sketch.InsertCenter(L.Sketch.Center.Num(), {X, 0}, L.Lane);
+    Tool->Rebuild();
+    Tool->PreviewRails();
+    if (TestEqual(TEXT("Three straights per edge"), Tool->Preview->Rails.Num(), 6))
+    {
+        const auto Middle = Tool->Preview->Rails[1];
+        Tool->DeleteBarrier(1);
+        const int32 Added = Tool->PlaceBarrier(int32(Kind::EightFeet), Middle.Position, 0, false);
+        Tool->EditBarrier(Added, int32(Kind::EightFeet), Middle.Position, 180, false);
+        TestTrue(TEXT("Reverse run accepts replacement after rotating"), Added == 1 && Tool->CanApplyRails());
+        Tool->Undo();
+        Tool->Undo();
+        Tool->Undo();
+        // Spread the two neighbours 0.8 mm each, still within tolerance on both ends.
+        for (int32 I : {0, 2})
+        {
+            const auto& P = Tool->Preview->Rails[I];
+            Tool->EditBarrier(I, int32(P.Type()), P.Position + FVector2D(I ? -.08 : .08, 0), P.Yaw, false);
+        }
+        TestTrue(TEXT("Both ends within 1 mm"), Tool->CanApplyRails());
+        Tool->MoveBarrier(1, Middle.Position + FVector2D(0, 6), true);
+        Tool->MoveBarrier(1, Middle.Position, false);
+        TestTrue(TEXT("Drag preserves two valid connections"), Tool->CanApplyRails());
+        Tool->EditBarrier(0, int32(Kind::EightFeet), {843.94, 100}, 180, false);
+        Tool->EditBarrier(2, int32(Kind::EightFeet), {356.06, 100}, 180, false);
+        Tool->MoveBarrier(1, {600, 100}, true);
+        TestTrue(TEXT("Snap preserves two exact 1 mm joints"), Tool->CanApplyRails());
+    }
+    Tool->CancelPreview();
+
+    TArray<FCarpetBarrier> ShortRun;
+    CarpetRail::Fit({{0, 0}, {8.5 * CmPerFoot, 0}}, 5, false, ShortRun);
+    TestTrue(TEXT("Straight edge does not turn into a series of bends"),
+        ShortRun.Num() == 1 && ShortRun[0].Type() == Kind::EightFeet);
+
+    CarpetRail::FValidation Joints;
+    TArray<FCarpetBarrier> TwoRuns;
+    auto AddPiece = [&](Kind Type, FVector2D Start, double Yaw) {
+        auto& P = TwoRuns.AddDefaulted_GetRef();
+        P.SetType(Type);
+        P.Yaw = Yaw;
+        P.Position = Start - P.LocalPoint(0).GetRotated(Yaw);
+        return P.Point(1);
+    };
+    auto End = AddPiece(Kind::FourFeet, {-121.92, 0}, 0);
+    AddPiece(Kind::FourFeet, End, 89);
+    AddPiece(Kind::FourFeet, {500, 0}, 0);
+    Joints.Validate(TwoRuns, 2, L, Tool->Geometry);
+    TestEqual(TEXT("Near perpendicular straights overlap beyond the joint"), Joints.Overlaps.Num(), 1);
+    TwoRuns[1].Configure(int32(Kind::Bend45), End, 90, true);
+    Joints.Validate(TwoRuns, 2, L, Tool->Geometry);
+    TestEqual(TEXT("Perpendicular mirrored bend crosses the straight"), Joints.Overlaps.Num(), 1);
+    TwoRuns.Reset();
+    End = AddPiece(Kind::Bend135, {0, 0}, 0);
+    AddPiece(Kind::Bend135, End, 180);
+    End = {500, 0};
+    for (int32 Yaw : {0, 90, 180, 270}) End = AddPiece(Kind::Bend90, End, Yaw);
+    L.Sketch.bClosed = true;
+    Joints.Validate(TwoRuns, 2, L, Tool->Geometry);
+    TestTrue(TEXT("Both intentional joints of two bends are valid"), Joints.IsValid());
+
+    L = FCarpetLayout::NorCalCCW();
+    Tool->Rebuild();
+    Tool->PreviewRails();
+    Tool->ConnectRails();
+    const auto& V = Tool->Preview->Validation;
+    AddInfo(FString::Printf(TEXT("Nor-Cal: %d rails, %d gaps, %d overlaps, %d outside"),
+        Tool->Preview->Rails.Num(), V.Gaps.Num(), V.Overlaps.Num(), V.Outside));
+    for (auto Pair : V.Overlaps)
+    {
+        const auto& A = Tool->Preview->Rails[Pair.X];
+        const auto& C = Tool->Preview->Rails[Pair.Y];
+        AddInfo(FString::Printf(TEXT("Conflict %d vs %d at %.2f %.2f yaw %.2f turn %.2f / %.2f %.2f yaw %.2f turn %.2f"),
+            Pair.X, Pair.Y, A.Position.X, A.Position.Y, A.Yaw, A.Turn(), C.Position.X, C.Position.Y, C.Yaw, C.Turn()));
+    }
+    TestTrue(TEXT("Nor-Cal fit closes"), Tool->CanApplyRails());
+    Tool->DeleteBarrier(0);
+    TestFalse(TEXT("Closed seam cannot be left open"), Tool->CanApplyRails());
+    Tool->Undo();
+    TestTrue(TEXT("Restored loop valid"), Tool->CanApplyRails());
+    Tool->Overlay.Reset();
     World->DestroyWorld(false);
     return true;
 }

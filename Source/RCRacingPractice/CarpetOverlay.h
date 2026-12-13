@@ -16,6 +16,7 @@ public:
 
     void Construct(const FArguments& Args);
     void SetDriving(bool bDriving);
+    void SelectRails(int32 Index = INDEX_NONE);
     void ResetSelection(bool bResetTool = false);
     virtual bool SupportsKeyboardFocus() const override { return true; }
     virtual FReply OnKeyChar(const FGeometry&, const FCharacterEvent&) override;
@@ -31,6 +32,7 @@ public:
 
 private:
     friend class FCarpetInteractionTest;
+    enum class EBarrierMode { None, Rails, Dots };
     enum class EDialog { None, New, Open, Copy, Discard, Help };
     enum class EDrag { None, Pan, Handle, Heading };
     TSharedRef<SWidget> Button(FString Label, TFunction<void()> Action,
@@ -49,8 +51,10 @@ private:
     EDialog Dialog = EDialog::None;
     ECarpetPath Path = ECarpetPath::Center;
     bool bStart = false;
-    int32 BarrierMode = 0; // 1 rails, 2 dots
-    int32 PieceKind = 0;
+    EBarrierMode BarrierMode = EBarrierMode::None;
+    EBarrierKind PieceKind = EBarrierKind::FourFeet;
+    bool EditingBarriers() const { return BarrierMode != EBarrierMode::None; }
+    void ChangeSelected(TOptional<EBarrierKind> Kind, TOptional<double> Yaw, bool bMirror);
     int32 Selected = INDEX_NONE;
     EDrag Drag = EDrag::None;
     bool bChanged = false;

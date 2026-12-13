@@ -170,17 +170,22 @@ The test opens the original template, then drives the B74.2 on both sides of the
 Every carpet layout has low outer walls with taller invisible vehicle collision to
 keep the buggy on the floor. The driver’s stand and chase camera ignore these walls.
 
-Choose **Rails** or **Dots**, then click empty floor to place a piece or drag an
+Choose **Add rail** or **Dots**, then click empty floor to place a piece or drag an
 existing piece. Select a rail and choose **4 ft**, **8 ft**, **45°**, **90°**, or
-**135°** to replace it. Enter an angle in **Yaw °** to rotate; **Mirror bend** changes
-its turning direction. **Delete** removes the selected piece. Undo/redo and local
-saves include barrier edits.
+**135°** to replace it. Enter an angle in **Yaw °** and press Enter to rotate.
+**Mirror bend** changes its turning direction. **Delete** removes the selection.
 
-**Fit from edges** previews fixed-size catalog pieces. Inspect red endpoints for
-unjoined pieces, then use **Apply / replace rails** to confirm replacement of existing
-rails. Dots remain independent. Edge edits retain placed rails and display a refit
-notice. Fitting is approximate: manually correct gaps, overlaps, and out-of-floor
-pieces before driving. The status distinguishes drawn width from rail clearance.
+**Fit from edges** proposes two runs of fixed-size pieces. Select **Next conflict**
+to inspect a problem. Red endpoints mark gaps over 1 mm. Red rails overlap or
+extend outside the carpet. Drag a piece to snap its endpoint, add or replace
+pieces, or try **Connect joints** to adjust both runs. Open runs can have free
+ends. Each closed run must join all the way around.
+
+**Apply / replace rails** becomes available when all conflicts are resolved.
+Undo and redo stay within the preview until you apply or cancel. Applying keeps
+green dots and can be undone in one step. If the catalog cannot fit, choose
+**Cancel preview**, adjust the edges and fit again. Save and Drive are disabled
+during preview. Drive also requires a clear start and all barriers on the floor.
 
 Rail cross sections (10 cm), bend radius (30 cm), and dots (30 cm diameter, 3 cm
 height) are provisional simulation dimensions, not verified CRC measurements.
@@ -190,14 +195,9 @@ containment construction, explicit refitting, and saved barrier identities.
 
 ### Barrier validation
 
-The Windows Unreal 5.9 Development Editor build and all three
-`ClubCircuit.Carpet` automation tests passed. The interaction test measured
-5.25 ms median and 6.41 ms p95 for demo dragging. A PIE containment check drove
-at full throttle toward all four sides, four corners, and two oblique approaches;
-all ten remained inside the floor at peak speeds of about 9 m/s.
-
-`Tests/barriers.py` adds saved-fixture reopening, a clear-lane pass, and contact
-checks for a straight rail, bend, and dot. Run it in a dedicated test session with `-CarpetTest`, then use
-`-CarpetBarrierReopen` on a subsequent run to check persistence. The script exits
-the test editor. The perimeter was visually checked on the Nor-Cal preset.
-The rail and dot driving checks and cross-session fixture remain unverified.
+`Tests/barriers.py` runs the Nor-Cal fitting workflow, drives two lines through the
+demo hairpin, checks contact with specific rail instances and a green dot, and
+tests containment on ten approaches. Run it with the offscreen carpet test
+options above, then repeat with `-CarpetBarrierReopen` to check barrier IDs,
+positions, types, mirror flags and angles in a fresh editor session. Both runs
+use the separate `CarpetTest` slots and exit the test editor.
