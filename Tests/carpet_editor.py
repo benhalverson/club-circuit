@@ -11,7 +11,6 @@ levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
 args = ue.SystemLibrary.get_command_line()
 assert "-CarpetTest" in args
 level = "/Game/ClubCircuit/Lvl_Carpet_Editor"
-template = "/Game/VehicleTemplate/Maps/Lvl_VehicleBasic"
 vec = ue.Vector2D
 game = ue.GameplayStatics
 
@@ -62,7 +61,7 @@ def verify_custom(tool, pc, world):
 
 
 def check():
-    assert levels.load_level(level)
+    assert editor.get_editor_world().get_path_name().startswith(level + "."), "Expected the carpet editor at startup"
     levels.editor_request_begin_play()
     for _ in range(600):
         world = editor.get_game_world()
@@ -190,7 +189,6 @@ def tick(delta_seconds):
     ue.unregister_slate_post_tick_callback(handle)
     if success and "-CarpetReopen" in args:
         try:
-            assert levels.load_level(template)
             project = pathlib.Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()))
             runpy.run_path(str(project / "Tests" / "driver_stand.py"))
             return
