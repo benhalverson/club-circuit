@@ -115,6 +115,71 @@ FCarpetLayout FCarpetLayout::Demo()
     return Layout;
 }
 
+FCarpetLayout FCarpetLayout::NorCalCCW()
+{
+    FCarpetLayout Layout;
+    Layout.Id = FGuid::NewGuid();
+    Layout.Name = TEXT("Nor-Cal Hobbies CCW");
+    Layout.Room = FVector2D(85, 40) * CmPerFoot;
+    Layout.Lane = 7.25 * CmPerFoot;
+    Layout.Stand.EyeHeight = 342.5f;
+    Layout.Stand.HorizontalFOV = 86;
+    Layout.Stand.Offset.Y = -70.5;
+
+    // The photo sketch uses feet from the back left corner, +Y toward the stand.
+    auto& S = Layout.Sketch;
+    auto Point = [&](FVector2D Feet) {
+        S.InsertCenter(S.Center.Num(), Feet * CmPerFoot - Layout.Room * .5, Layout.Lane);
+    };
+    auto Arc = [&](FVector2D Origin, double Radius, double From, double To, int32 Steps) {
+        for (int32 I = 0; I <= Steps; ++I)
+            Point(Origin + FVector2D(Radius, 0).GetRotated(From + (To - From) * I / Steps));
+    };
+
+    // Start facing left along the back straight, then wrap around the left infield.
+    Point({64, 4});
+    Point({14, 4});
+    Arc({10.9, 10.8}, 6.8, -90, -180, 4);
+    Point({4.1, 14.6});
+    Arc({8.15, 18.45}, 4.05, 180, 0, 6);
+    Arc({16.65, 16.5}, 4.45, 180, 270, 4);
+    Point({20, 12.12});
+    Point({34, 12.9});
+    Arc({37.7, 17.15}, 4.12, -87, 95, 6);
+    Point({33.6, 20.86});
+    Point({28.5, 20.48});
+    Arc({25, 25.16}, 5, -95, -293, 8);
+
+    // Angled exit onto the near straight, partly hidden in the reference.
+    Point({28.9, 28.83});
+    Point({31.1, 28.68});
+    Point({33.55, 29.9});
+    Point({37.45, 34.12});
+    Point({40.5, 35.7});
+    Point({43.4, 36});
+    Point({52, 36});
+    Point({70.8, 36});
+    Arc({74.6, 29.6}, 6.4, 90, 0, 4);
+    Point({81, 27.55});
+
+    // Alternating right-side hairpins and the return to the back straight.
+    Arc({77.14, 24.15}, 3.86, 0, -180, 6);
+    Arc({69.35, 24.48}, 3.93, 0, 180, 6);
+    Arc({61.46, 24.17}, 3.96, 0, -180, 6);
+    Arc({53.65, 24.45}, 3.85, 0, 180, 6);
+    Point({49.8, 20.8});
+    Arc({54.92, 17.22}, 5.12, 180, 270, 4);
+    Point({59.65, 12.1});
+    Point({73.5, 12.1});
+    Arc({76.85, 8.05}, 4.05, 90, -90, 6);
+    Point({73.5, 4});
+
+    S.bClosed = S.bHasStart = true;
+    S.Start = S.Center[0];
+    S.Yaw = 180;
+    return Layout;
+}
+
 // Alternate generations so an interrupted write cannot destroy the last good
 // library. Never replace an unreadable library with an empty one.
 UCarpetLibrary* UCarpetLibrary::Read(const FString& Slot)

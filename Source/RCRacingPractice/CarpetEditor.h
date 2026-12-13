@@ -31,6 +31,7 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="Layout") bool NewLayout(const FString& Name, FVector2D RoomFeet, double LaneFeet);
     UFUNCTION(BlueprintCallable, Category="Layout") void LoadDemo();
+    UFUNCTION(BlueprintCallable, Category="Layout") void LoadNorCalCCW();
     UFUNCTION(BlueprintCallable, Category="Layout") bool OpenLayout(FGuid Id);
     UFUNCTION(BlueprintCallable, Category="Layout") bool SaveLayout(const FString& CopyName);
     UFUNCTION(BlueprintPure, Category="Layout") FGuid LayoutId() const { return Layout.Id; }

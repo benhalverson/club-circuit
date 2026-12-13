@@ -53,6 +53,7 @@ struct FCarpetLayout
 
     bool IsReadable() const;
     static FCarpetLayout Demo();
+    static FCarpetLayout NorCalCCW();
 };
 
 UCLASS()

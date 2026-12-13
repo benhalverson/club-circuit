@@ -90,6 +90,20 @@ def check():
             slot = f"CarpetTest_{i}"
             if game.does_save_game_exist(slot, 0):
                 assert game.delete_game_in_slot(slot, 0)
+        # The preset must drive without an existing save or a manually placed start.
+        tool.load_nor_cal_ccw()
+        check_room(tool, 2590.8, 1219.2)
+        assert tool.drive()
+        buggy = game.get_player_pawn(world, 0)
+        assert abs(abs(buggy.get_actor_rotation().yaw) - 180) < .01
+        yield from frames(10)
+        stand = game.get_actor_of_class(world, ue.DriverStand)
+        assert pc.get_view_target() == stand
+        assert abs(stand.settings.eye_height - 342.5) < .01
+        assert abs(stand.settings.horizontal_fov - 86) < .01
+        tool.return_to_editor()
+        assert pc.get_view_target() == overhead
+
         assert not tool.new_layout("Bad room", vec(-1, 40), 8)
         assert tool.new_layout("Open section", vec(70, 38), 9)
         original = tool.layout_id()

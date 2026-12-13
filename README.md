@@ -12,7 +12,7 @@ cd club-circuit
 Start-Process .\RCRacingPractice.uproject
 ```
 
-Allow Unreal to build the project module on first launch. The editor and game start on `/Game/ClubCircuit/Lvl_Carpet_Editor`. Press **Play** in Unreal to open the track tools. Draw a centerline or choose **Open → Demo**, then select **Drive**. Press **E** to return to editing. Save your changes with **Ctrl+S** before stopping Play.
+Allow Unreal to build the project module on first launch. The editor and game start on `/Game/ClubCircuit/Lvl_Carpet_Editor`. Press **Play** in Unreal to open the track tools. Draw a centerline or choose **Open → Preset · Nor-Cal Hobbies CCW**, then select **Drive**. Press **E** to return to editing. Save your changes with **Ctrl+S** before stopping Play.
 
 From a built checkout, run `.\Play-B74.ps1` in PowerShell to go straight to the track editor in a window that fits the primary display. Use `.\Play-B74.ps1 -NorCal` for the measured test straight.
 
@@ -41,7 +41,12 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 
 ## Sketch and drive a carpet layout
 
-Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions, or **Open → Demo** for a circuit with tight hairpins and two right-angle corners. The demo opens as a fresh editable copy.
+Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions. The **Open** menu includes two built-in tracks. Each opens as a fresh editable copy. Use **Save As** to give your version a distinct name.
+
+- **Preset · Nor-Cal Hobbies CCW** starts leftward on the back straight. This flat, counterclockwise [102.5 m layout](Docs/NorCalCCW.png) uses 7.25 ft lanes. The near straight is estimated from the photo. There are no jumps.
+- **Demo · Carpet club** has tight hairpins and two right-angle corners.
+
+### Editing controls
 
 - Click **Help** or press **?** to open the drawing guide. Press **?** again to close it. The hint below the tools changes as you draw.
 - Click to extend an open centerline. **Close loop** connects the ends after three points. On a closed centerline, clicking empty space clears the selection. Double-click a segment away from existing handles to insert a point.
