@@ -623,15 +623,18 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     for (int32 I = 0; I < Tool->WallRides->GetNumSections(); ++I)
         TestTrue(TEXT("Bank, stripe and guard stay on the left"),
             Tool->WallRides->GetProcMeshSection(I)->SectionLocalBox.Max.X < 0);
-    const double Tangent = 10.8 * CmPerFoot;
-    for (const auto Toe : {FVector2D(Tangent, L.Lane), FVector2D(L.Lane, Tangent)})
-    {
-        const FVector Expected(Toe - L.Room * .5, 0);
-        TestTrue(TEXT("Bank reaches the full lane width at each tangent"),
-            Bank && Bank->ProcVertexBuffer.ContainsByPredicate([&](const FProcMeshVertex& V) {
-                return FVector(V.Position).Equals(Expected, .01);
-            }));
-    }
+    const double FlatEdge = -L.Room.X * .5;
+    TestTrue(TEXT("Entire flat lane remains inside the wall ride"), Bank &&
+        FMath::IsNearlyEqual(double(Bank->SectionLocalBox.Max.X), FlatEdge, .01) &&
+        FMath::IsNearlyEqual(double(Bank->SectionLocalBox.Min.X), FlatEdge - L.Lane, .01));
+    TestTrue(TEXT("High line continues past the left divider tip"), Bank &&
+        Bank->SectionLocalBox.Max.Y > 21 * CmPerFoot - L.Room.Y * .5);
+    auto LeftWallStart = [&]() {
+        FTransform Boundary;
+        Tool->Containment->GetInstanceTransform(1, Boundary);
+        return Boundary.GetLocation().Y - Boundary.GetScale3D().X * 50;
+    };
+    TestTrue(TEXT("No hidden wall across entry or hairpin"), LeftWallStart() > 21 * CmPerFoot - L.Room.Y * .5);
     for (int32 I = 0; I < L.Jumps.Num(); ++I)
     {
         const auto& Jump = L.Jumps[I];
@@ -652,10 +655,12 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
         TestTrue(*FString::Printf(TEXT("Centerline clearance at %.2f, %.2f ft is %.2f cm (need 23 cm)"),
             Feet.X, Feet.Y, Clearance), Clearance >= 23);
     }
-    const FVector2D OnBank = FVector2D(11, 6) * CmPerFoot - L.Room * .5;
-    Tool->PlaceStart(OnBank, 180);
-    TestTrue(TEXT("Start cannot be buried under bank"), Tool->DriveCheck.bStartBlocked && !Tool->CanDrive());
-    Tool->Undo();
+    for (const auto Flat : {FVector2D(11, 4), FVector2D(4.1, 11), FVector2D(4.1, 18.45), FVector2D(8.15, 22.5)})
+    {
+        Tool->PlaceStart(Flat * CmPerFoot - L.Room * .5, 90);
+        TestTrue(TEXT("Flat line clear from the back straight through the hairpin"), Tool->CanDrive());
+        Tool->Undo();
+    }
     Tool->PlaceStart(FVector2D(77, 2) * CmPerFoot - L.Room * .5, 180);
     TestTrue(TEXT("Right corner has no wall ride exclusion"), Tool->CanDrive());
     Tool->Undo();
@@ -679,6 +684,7 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Restored loop valid"), Tool->CanApplyRails());
     Tool->CancelPreview();
     Tool->LoadDemo();
+    TestTrue(TEXT("Plain room restores the whole left perimeter"), LeftWallStart() <= -L.Room.Y * .5);
     TestTrue(TEXT("Switching layouts clears banks and restores lane paint"),
         Tool->WallRides->GetNumSections() == 0 && Tool->Paint->IsVisible());
     Tool->Overlay.Reset();

@@ -108,7 +108,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             })
         ]
     ];
-    Modes->AddSlot().AutoWidth()[ Button(TEXT("Fit"), [this] { Editor->Pan = FVector2D::ZeroVector; Editor->Zoom = 1; }) ];
+    Modes->AddSlot().AutoWidth()[ Button(TEXT("Fit"), [this] { Editor->FitView(); }) ];
 
     Modes->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] {
         return Editor.IsValid() && Editor->Preview ? EVisibility::Collapsed : EVisibility::Visible;

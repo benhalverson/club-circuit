@@ -139,7 +139,8 @@ void ACarpetEditor::UpdateCamera()
     int32 W, H;
     Player->GetViewportSize(W, H);
     if (W < 1 || H < 1) return;
-    ViewWidth = FMath::Max(Layout.Room.X * 1.12, Layout.Room.Y * 1.38 * W / H) / Zoom;
+    const double Span = Layout.Room.X + (Layout.bNorCalWallRides ? Layout.Lane : 0.);
+    ViewWidth = FMath::Max(Span * 1.12, Layout.Room.Y * 1.38 * W / H) / Zoom;
     Overhead->GetCameraComponent()->SetOrthoWidth(ViewWidth);
     Overhead->SetActorLocationAndRotation(FVector(Pan, 3000), FRotator(-90, -90, 0));
 }
@@ -182,6 +183,7 @@ void ACarpetEditor::Rebuild()
 
 void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
 {
+    if (Layout.bNorCalWallRides != NewLayout.bNorCalWallRides) BuiltRoom = FVector2D::ZeroVector;
     Layout = MoveTemp(NewLayout);
     Layout.Version = FCarpetLayout::CurrentVersion;
     WallRides->ClearAllMeshSections();
@@ -194,8 +196,7 @@ void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
     }
     LayoutHistory = FCarpetHistory();
     bDirty = bUnsaved;
-    Pan = FVector2D::ZeroVector;
-    Zoom = 1;
+    FitView();
     Notice.Reset();
     if (Overlay) Overlay->ResetSelection(true);
     Rebuild();

@@ -1,5 +1,4 @@
 #include "JumpGeometry.h"
-#include "CarpetWallRide.h"
 #include "ProceduralMeshComponent.h"
 
 using namespace CarpetRail;
@@ -166,7 +165,6 @@ void FJumpValidation::Validate(const FCarpetLayout& L, const FCarpetGeometry& La
         if (!Error.IsEmpty()) { Flag(Error); continue; }
         const FJumpGeometry G(J);
         if (!OnCarpet(G.Footprint, L.Room)) Flag(TEXT("Jump extends outside the carpet."));
-        if (CarpetWallRide::Blocks(L, G.Footprint)) Flag(TEXT("Jump intersects a wall ride."));
         for (int32 K = 0; K < I; ++K)
         {
             if (Previous[K] && G.Footprint.Intersects(*Previous[K]))
@@ -198,7 +196,6 @@ FString FJumpValidation::ApproachError(const FCarpetLayout& L, int32 Index)
     if (!L.Jumps.IsValidIndex(Index) || !L.Jumps[Index].Approach.bSet) return TEXT("Set an approach first.");
     const auto Body = Buggy(L.Jumps[Index].Spawn());
     if (!OnCarpet(Body, L.Room)) return TEXT("Approach crosses the perimeter.");
-    if (CarpetWallRide::Blocks(L, Body)) return TEXT("Move the approach off the wall ride.");
     for (const auto& B : L.Barriers)
     {
         const FShape Shape(B);

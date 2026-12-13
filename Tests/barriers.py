@@ -3,6 +3,7 @@
 -CarpetBarrierReopen verifies a prior launch's saved barrier fixture.
 """
 import hashlib
+import math
 import traceback
 from enum import IntEnum
 import unreal as ue
@@ -129,6 +130,59 @@ def hairpin(world, tool):
         yield from frames(5)
 
 
+def left_hairpin(world, tool, high):
+    # Feet from the back left of the flat floor. Negative X is up the wall.
+    line = ([(13, 4), (7, 4.4), (2, 5), (-1.6, 7), (-3.6, 10), (-4, 14),
+             (-3, 18), (-1, 21), (2.5, 23), (5, 23.6)] if high else
+            [(13, 4), (10, 4), (7, 5), (5, 7), (4, 11), (4, 16),
+             (4, 19), (4.8, 21.8), (6, 23.2)])
+    line += [(8.15, 23.8), (10.5, 23.1), (12, 21), (12.2, 18), (12.2, 15)]
+    tool.place_start(ue.Vector2D((22-42.5)*30.48, (4-20)*30.48), 180)
+    assert tool.drive()
+    pawn = game.get_player_pawn(world, 0)
+    drive = pawn.get_component_by_class(ue.BuggyDrive)
+    yield from frames(60)
+    drive.consume_jump_steps()
+    index = 0
+    height = 0
+    captured = False
+    rounded = False
+    exited = False
+    for _ in range(600):
+        yield
+        p = pawn.get_actor_location()
+        x, y = p.x / 30.48 + 42.5, p.y / 30.48 + 20
+        for step in drive.consume_jump_steps():
+            if not high:
+                assert abs(step.position.z) < 2, step
+            if step.contacts == 15:
+                height = max(height, step.position.z)
+        if not captured and y >= 12:
+            command("Shot ShowUI")
+            captured = True
+        rounded |= 7 < x < 9 and y > 22
+        if rounded and 10 < x < 15 and y < 19 and abs(p.z) < 2:
+            exited = True
+            break
+        # Pure pursuit steering. Target a point a few feet ahead through the turn.
+        while index < len(line)-1 and math.dist((x, y), line[index]) < 3.5:
+            index += 1
+        dx, dy = line[index][0]-x, line[index][1]-y
+        yaw = math.radians(pawn.get_actor_rotation().yaw)
+        curvature = 2 * (dy*math.cos(yaw) - dx*math.sin(yaw)) / max(1, dx*dx + dy*dy)
+        steer = max(-1, min(1, 1.6 * curvature))
+        command(f"Input.+key Gamepad_LeftX {steer:.4f}")
+        speed = pawn.vehicle_movement_component.get_forward_speed()
+        target = 310 if high and y < 17 else 185
+        command("Input.+key W" if speed < target else "Input.-key W")
+    command("Input.-key W")
+    command("Input.-key Gamepad_LeftX")
+    ue.log(f"NORCAL high={high} four-wheel height={height:.2f} cm exit={exited} at {x:.2f},{y:.2f}")
+    assert exited and (height > 15 if high else height < 2)
+    tool.return_to_editor()
+    yield from frames(5)
+
+
 def nor_cal(world, tool):
     tool.load_nor_cal_ccw()
     assert tool.can_drive()
@@ -159,35 +213,27 @@ def nor_cal(world, tool):
         command("Input.-key W")
         assert airborne, index
         tool.return_to_editor()
-    # Climb the left bank on four tires. Drive through the former right bank
-    # on the flat, crossing the back tangent at 77 ft.
-    for x, y, yaw in [(22, 5.8, -167), (73, 2, 0)]:
-        tool.place_start(ue.Vector2D((x-42.5)*30.48, (y-20)*30.48), yaw)
-        assert tool.drive()
-        yield from frames(60)
-        drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
-        drive.consume_jump_steps()
-        command("Input.+key W")
-        height = 0
-        on_right = yaw == 0
-        reached = False
-        for _ in range(100):
-            yield
-            for step in drive.consume_jump_steps():
-                if on_right:
-                    assert abs(step.position.z) < 2 and step.contacts == 15, step
-                    reached = step.position.x >= (80-42.5)*30.48
-                elif step.contacts == 15 and step.position.z > 15:
-                    reached = True
-                if step.contacts == 15:
-                    height = max(height, step.position.z)
-            if reached:
-                break
-        command("Input.-key W")
-        ue.log(f"NORCAL corner yaw={yaw} height={height:.2f} cm")
-        assert reached, (yaw, height)
-        tool.return_to_editor()
-    ue.log("NORCAL jumps, full-width left wall ride and flat right turn PASSED")
+    for high in (False, True):
+        yield from left_hairpin(world, tool, high)
+    # The far right stays flat too.
+    tool.place_start(ue.Vector2D((73-42.5)*30.48, (2-20)*30.48), 0)
+    assert tool.drive()
+    yield from frames(60)
+    drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
+    drive.consume_jump_steps()
+    command("Input.+key W")
+    reached = False
+    for _ in range(100):
+        yield
+        for step in drive.consume_jump_steps():
+            assert abs(step.position.z) < 2 and step.contacts == 15, step
+            reached = step.position.x >= (80-42.5)*30.48
+        if reached:
+            break
+    command("Input.-key W")
+    assert reached
+    tool.return_to_editor()
+    ue.log("NORCAL jumps, flat and high hairpin lines and flat right turn PASSED")
     tool.load_nor_cal_ccw()
     tool.preview_rails()
     assert not tool.can_drive() and not tool.save_layout("")

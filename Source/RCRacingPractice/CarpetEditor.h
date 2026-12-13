@@ -138,6 +138,11 @@ private:
     void InsertHandle(ECarpetPath Path, double Key, FVector2D Position);
     void DeleteHandle(ECarpetPath Path, int32 Index);
     void SetEditView();
+    void FitView()
+    {
+        Pan = FVector2D(Layout.bNorCalWallRides ? -Layout.Lane * .5 : 0., 0);
+        Zoom = 1;
+    }
     void UpdateCamera();
     bool StoreStand(const FStandSettings& Settings);
     FString LibrarySlot() const;
