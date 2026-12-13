@@ -30,6 +30,7 @@ void ACarpetEditor::UpdateEdgeSignature()
 void ACarpetEditor::RebuildBarriers()
 {
     DriveCheck.Validate(Layout);
+    JumpCheck.Validate(Layout, Geometry);
     if (!BuiltRoom.Equals(Layout.Room))
     {
         BuiltRoom = Layout.Room;
@@ -189,6 +190,20 @@ int32 ACarpetEditor::InsertRail(const FCarpetBarrier& Piece)
 void ACarpetEditor::ValidatePreview()
 {
     Preview->Validation.Validate(Preview->Rails, Preview->LeftCount, Layout, Geometry);
+    for (const auto& Jump : Layout.Jumps)
+    {
+        const FJumpGeometry G(Jump);
+        for (int32 I = 0; I < Preview->Rails.Num(); ++I)
+        {
+            const CarpetRail::FShape Shape(Preview->Rails[I]);
+            if (Shape.Hits(G.Ramps[0]) || Shape.Hits(G.Ramps[1]))
+            {
+                ++Preview->Validation.RampHits;
+                Preview->Validation.Invalid.Add(I);
+                Preview->Validation.Conflicts.Add({I, Preview->Rails[I].Position});
+            }
+        }
+    }
     Preview->ConflictIndex = INDEX_NONE;
 }
 

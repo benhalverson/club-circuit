@@ -80,6 +80,7 @@ namespace CarpetRail
         TSet<int32> Invalid;
         TArray<FIntPoint> Overlaps;
         int32 Outside = 0;
+        int32 RampHits = 0;
 
         bool IsValid() const { return Conflicts.IsEmpty(); }
         void Validate(const TArray<FCarpetBarrier>& Pieces, int32 LeftCount, const FCarpetLayout& Layout, const FCarpetGeometry& Geometry);

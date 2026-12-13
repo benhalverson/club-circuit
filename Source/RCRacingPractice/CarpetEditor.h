@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CarpetRailGeometry.h"
+#include "JumpGeometry.h"
 #include "GameFramework/GameModeBase.h"
 #include "CarpetEditor.generated.h"
 
@@ -23,6 +23,7 @@ struct FCarpetSnapshot
     TArray<FCarpetBarrier> Barriers;
     FString FittedEdges;
     int32 LeftCount = 0;
+    TArray<FCarpetJump> Jumps;
 };
 
 struct FCarpetHistory
@@ -55,6 +56,10 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="Layout") bool NewLayout(const FString& Name, FVector2D RoomFeet, double LaneFeet);
     UFUNCTION(BlueprintCallable, Category="Layout") void LoadDemo();
+    UFUNCTION(BlueprintCallable, Category="Layout") void LoadDoublePractice();
+    UFUNCTION(BlueprintCallable, Category="Layout") bool TestJump(int32 Index);
+    UFUNCTION(BlueprintCallable, Category="Layout") void RetryJump();
+    UFUNCTION(BlueprintCallable, Category="Layout") void SetApproach(int32 Index, FVector2D Position, double Yaw);
     UFUNCTION(BlueprintCallable, Category="Layout") void LoadNorCalCCW();
     UFUNCTION(BlueprintCallable, Category="Layout") bool OpenLayout(FGuid Id);
     UFUNCTION(BlueprintCallable, Category="Layout") bool SaveLayout(const FString& CopyName);
@@ -80,6 +85,22 @@ private:
     friend class SCarpetOverlay;
     friend class FCarpetInteractionTest;
     friend class FCarpetBarrierTest;
+    friend class FCarpetJumpTest;
+    void RebuildJumps();
+    int32 AddJump(FVector2D Position, int32 Copy = INDEX_NONE);
+    void MoveJump(int32 Index, FVector2D Position, bool bBegin);
+    void SetJumpYaw(int32 Index, double Angle);
+    void ToggleAttachment(int32 Index);
+    void DeleteJump(int32 Index);
+    void AimApproach(int32 Index, double Yaw);
+    FJumpValidation CheckProfile(int32 Index, const FCarpetJump& Draft) const;
+    bool ApplyProfile(int32 Index, const FCarpetJump& Draft);
+    bool BeginDrive(const FCarpetSketch& Pose);
+    bool SpawnBuggy(const FCarpetSketch& Pose);
+    int32 Practice = INDEX_NONE;
+    FJumpValidation JumpCheck;
+    TArray<FCarpetJump> BuiltJumps;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> Ramps;
     void Install(FCarpetLayout NewLayout, bool bUnsaved);
     void BeginEdit();
     void Rebuild();

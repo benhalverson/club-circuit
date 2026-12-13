@@ -41,10 +41,11 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 
 ## Sketch and drive a carpet layout
 
-Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions. The **Open** menu includes two built-in tracks. Each opens as a fresh editable copy. Use **Save As** to give your version a distinct name.
+Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions. The **Open** menu includes three built-in tracks. Each opens as a fresh editable copy. Use **Save As** to give your version a distinct name.
 
 - **Preset · Nor-Cal Hobbies CCW** starts leftward on the back straight. This flat, counterclockwise [102.5 m layout](Docs/NorCalCCW.png) uses 7.25 ft lanes. The near straight is estimated from the photo. There are no jumps.
 - **Demo · Carpet club** has tight hairpins and two right-angle corners.
+- **Demo · Double practice** has a straight lane, one double and a saved approach 5 m behind the takeoff lip.
 
 ### Editing controls
 
@@ -54,6 +55,22 @@ Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The b
 - Pan with the middle mouse button, zoom with the wheel and use **Fit** to see the room again. The status bar measures the lane across the centerline nearest the pointer. It shows the default width if a cross section is unavailable. Red crosses mark conflicts.
 - Choose **Start pose**, then click and drag in the direction the buggy should face. **Drive** works on an unfinished section too. Use the Nor-Cal controls below, including **F2** and **Tab**. Press **E** or click **Return to editor** to continue editing.
 - **Ctrl+Z** and **Ctrl+Y** undo and redo edits. **Ctrl+S** saves even an invalid draft. **Save As** gives a copy its own identity and stand settings. Save before stopping Play. Local layouts use two alternating generations in `Saved/SaveGames/CarpetLayouts_*.sav`.
+
+### Shape and practice a double
+
+Choose **Jumps**. Click at the takeoff lip, drag to move, and enter **Yaw** in degrees. The arrow points toward the landing. **Attach / detach** snaps the lip to the centerline and makes the angle relative to the direction of travel. Drag an attached jump along the line. Detaching keeps its current position. **Duplicate** makes a free copy with its own ID.
+
+Double-click a jump to edit its profile. Drag a yellow point or enter a dimension in feet or inches. The inside slopes use average angles, with eased transitions at carpet level. **Apply** makes one undoable change. **Cancel** discards the draft. Red outlines mark conflicts. A jump may extend past the lane paint. Keep the ramps clear of barriers, the floor perimeter and other doubles.
+
+Select **Set approach** and drag from the desired buggy position toward the jump. **Test jump** starts a manual run. Press **T** to retry with a fresh buggy, **E** to edit, **Tab** to switch views or **F2** to adjust the stand. The approach moves with the lip. Changing the profile preserves the approach. **Drive** uses the independent start pose. Version 3 saves include jumps and still open version 1 and 2 layouts.
+
+### Airborne calibration and repeatability
+
+With all four wheel traces clear, **W** spins the wheels up and pitches the nose up relative to coast. **S** slows them and pitches the nose down. Release the input to let rotation continue. Chaos supplies the axle torques and engine speed limit. Its stock unloaded wheel update skips brake torque and limits free spin. The B74 replaces that increment and applies the opposite change in angular momentum about local Y at each vehicle simulation step. Contact immediately restores the stock wheel calculation.
+
+Provisional inertia per wheel is 0.2641 kg cm² for a 50 g disk of radius 3.25 cm plus 0.055 kg cm² of drivetrain inertia referred to each wheel. This approximation and the default 26° lip, 45° back, 35° front and 50% curves need real-car evaluation. The test measures changes relative to a matched coast run at each frame rate. Launch pitch and airtime can differ between frame rates.
+
+Run `Tests/jumps.py` with the same Windows PIE arguments as the carpet checks below. Use `-JumpBaseline` for the stock simulation, repeat with `-JumpReopen` to drive the saved layout after restart, and run `-JumpScenarios` for off-center approaches and retry controls. Look for `JUMP COMPARE`, `JUMP CHECK PASSED` and `JUMP SCENARIOS PASSED`. The script logs every rejected launch and fails after five attempts. Compare two runs per input at the same elapsed time before the earliest landing. The separation must exceed the largest within-input pitch spread.
 
 ### Windows carpet checks
 

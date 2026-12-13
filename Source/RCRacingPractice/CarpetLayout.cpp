@@ -1,23 +1,27 @@
 #include "CarpetLayout.h"
+#include "JumpGeometry.h"
 #include "Kismet/GameplayStatics.h"
 
-void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, double Split)
+void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, double Split, TArrayView<FCarpetJump> Jumps)
 {
     // Split existing edge associations at the clicked parameter, including
     // points on the closing segment. Offsets stay in their own local frames.
     Split = FMath::Clamp(Split, .0001, .9999);
+    auto Remap = [&](double& Key) {
+        if (Key >= Index || (Key > Index - 1 && Index == Center.Num() && !bClosed)) Key++;
+        else if (Key > Index - 1)
+        {
+            const double T = Key - (Index - 1);
+            Key = T < Split ? Index - 1 + T / Split : Index + (T - Split) / (1 - Split);
+        }
+    };
+    for (auto& J : Jumps) if (J.Attachment.bAttached) Remap(J.Attachment.Key);
     for (auto* Side : { &Left, &Right })
     {
         int32 At = 0;
         for (FEdgeHandle& H : *Side)
         {
-            if (H.Key >= Index) H.Key++;
-            else if (H.Key > Index - 1 && Index == Center.Num() && !bClosed) H.Key++;
-            else if (H.Key > Index - 1)
-            {
-                const double T = H.Key - (Index - 1);
-                H.Key = T < Split ? Index - 1 + T / Split : Index + (T - Split) / (1 - Split);
-            }
+            Remap(H.Key);
             if (H.Key < Index) ++At;
         }
         if (!Side->IsValidIndex(At) || !FMath::IsNearlyEqual((*Side)[At].Key, double(Index)))
@@ -31,12 +35,35 @@ void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, 
     Center.Insert(Position, Index);
 }
 
-void FCarpetSketch::RemoveCenter(int32 Index)
+bool FCarpetSketch::RemoveCenter(int32 Index, TArrayView<FCarpetJump> Jumps)
 {
     const bool bWasClosed = bClosed;
     const int32 OldLast = Center.Num() - 1;
     Center.RemoveAt(Index);
     if (Center.Num() < 3) bClosed = false;
+    auto LostSegment = [&](double Key) {
+        return !bWasClosed && Key <= OldLast &&
+            ((Index == 0 && Key < 1) || (Index == OldLast && Key > OldLast - 1));
+    };
+    auto Merge = [&](double& Key) {
+        if (!bWasClosed && Key > OldLast) Key--;
+        else if (Index == 0 && bWasClosed && Key < 1) Key = OldLast - .5 + Key * .5;
+        else if (Index == 0 && bWasClosed && Key > OldLast) Key = OldLast - 1 + (Key - OldLast) * .5;
+        else if (Key >= Index + 1) Key--;
+        else if (Key > Index - 1) Key = Index - 1 + (Key - Index + 1) * .5;
+    };
+    bool bDetached = false;
+    for (auto& J : Jumps)
+    {
+        auto& A = J.Attachment;
+        if (!A.bAttached) continue;
+        if (Center.Num() < 2 || LostSegment(A.Key))
+        {
+            A = {};
+            bDetached = true;
+        }
+        else Merge(A.Key);
+    }
     for (auto* Side : { &Left, &Right })
     {
         if (Center.IsEmpty())
@@ -48,20 +75,12 @@ void FCarpetSketch::RemoveCenter(int32 Index)
             if (H.Key == Index) return true;
             // An open endpoint loses a whole segment. Keys past OldLast
             // belong to the dormant closing segment, not the deleted one.
-            if (bWasClosed || H.Key > OldLast) return false;
-            return (Index == 0 && H.Key < 1) || (Index == OldLast && H.Key > OldLast - 1);
+            return LostSegment(H.Key);
         });
-        for (FEdgeHandle& H : *Side)
-        {
-            // Merge the two neighboring segments, preserving point order.
-            if (!bWasClosed && H.Key > OldLast) H.Key--;
-            else if (Index == 0 && bWasClosed && H.Key < 1) H.Key = OldLast - .5 + H.Key * .5;
-            else if (Index == 0 && bWasClosed && H.Key > OldLast) H.Key = OldLast - 1 + (H.Key - OldLast) * .5;
-            else if (H.Key >= Index + 1) H.Key--;
-            else if (H.Key > Index - 1) H.Key = Index - 1 + (H.Key - Index + 1) * .5;
-        }
+        for (FEdgeHandle& H : *Side) Merge(H.Key);
         Side->StableSort([](const FEdgeHandle& A, const FEdgeHandle& B) { return A.Key < B.Key; });
     }
+    return bDetached;
 }
 
 bool FCarpetBarrier::IsValid() const
@@ -81,7 +100,7 @@ bool FCarpetBarrier::Configure(int32 Value, FVector2D Location, double Angle, bo
 
 bool FCarpetLayout::IsReadable() const
 {
-    if ((Version != 1 && Version != 2) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
+    if ((Version < 1 || Version > 3 || (Version < 3 && !Jumps.IsEmpty())) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
         Room.ContainsNaN() || Room.X <= 0 || Room.Y <= 0 || !FMath::IsFinite(Lane) || Lane <= 0 ||
         Sketch.Start.ContainsNaN() || !FMath::IsFinite(Sketch.Yaw) || Sketch.TangentScale.ContainsNaN() ||
         (Sketch.bClosed && Sketch.Center.Num() < 3) || Stand.Offset.ContainsNaN() ||
@@ -92,6 +111,14 @@ bool FCarpetLayout::IsReadable() const
     {
         if (!B.IsValid() || BarrierIds.Contains(B.Id)) return false;
         BarrierIds.Add(B.Id);
+    }
+    for (const auto& J : Jumps)
+    {
+        if (!J.Id.IsValid() || BarrierIds.Contains(J.Id) || J.Position.ContainsNaN() || !FMath::IsFinite(J.Yaw) ||
+            !FJumpGeometry::ProfileError(J).IsEmpty() || J.Approach.Local.ContainsNaN() ||
+            !FMath::IsFinite(J.Approach.RelativeYaw) || !FMath::IsFinite(J.Attachment.Key) ||
+            !FMath::IsFinite(J.Attachment.RelativeYaw)) return false;
+        BarrierIds.Add(J.Id);
     }
     for (const auto& P : Sketch.Center) if (P.ContainsNaN()) return false;
     for (const auto* Side : { &Sketch.Left, &Sketch.Right })
@@ -105,6 +132,30 @@ bool FCarpetLayout::IsReadable() const
         }
     }
     return true;
+}
+
+FCarpetSketch FCarpetJump::Spawn() const
+{
+    FCarpetSketch Pose;
+    Pose.bHasStart = Approach.bSet;
+    Pose.Start = World(Approach.Local);
+    Pose.Yaw = Yaw + Approach.RelativeYaw;
+    return Pose;
+}
+
+FCarpetLayout FCarpetLayout::DoublePractice()
+{
+    FCarpetLayout L;
+    L.Id = FGuid::NewGuid();
+    L.Name = TEXT("Double practice");
+    L.Sketch.InsertCenter(0, {-1200, 0}, L.Lane);
+    L.Sketch.InsertCenter(1, {1200, 0}, L.Lane);
+    L.Sketch.bHasStart = true;
+    L.Sketch.Start = {-900, 0};
+    auto& Jump = L.Jumps.AddDefaulted_GetRef();
+    Jump.Approach.bSet = true;
+    Jump.Approach.Local = {-500, 0};
+    return L;
 }
 
 FCarpetLayout FCarpetLayout::Demo()

@@ -1,5 +1,6 @@
 #include "CarpetEditor.h"
 #include "CarpetOverlay.h"
+#include "ProceduralMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SplineComponent.h"
@@ -69,6 +70,12 @@ ACarpetEditor::ACarpetEditor()
     Containment->SetCastShadow(false);
     Walls->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+    Ramps = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Carpet doubles"));
+    Ramps->SetupAttachment(RootComponent);
+    Ramps->SetCollisionProfileName(TEXT("BlockAll"));
+    Ramps->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+    Ramps->bUseComplexAsSimpleCollision = true;
+
     Paint = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Lane markings"));
     Paint->SetupAttachment(RootComponent);
     Paint->SetStaticMesh(Cube.Object);
@@ -108,6 +115,10 @@ void ACarpetEditor::Tick(float DeltaSeconds)
         Shortcuts->MapKey(Exit, EKeys::E);
         CastChecked<UEnhancedInputComponent>(InputComponent)->BindAction(
             Exit, ETriggerEvent::Started, this, &ACarpetEditor::ReturnToEditor);
+        auto* Retry = NewObject<UInputAction>(Shortcuts);
+        Shortcuts->MapKey(Retry, EKeys::T);
+        CastChecked<UEnhancedInputComponent>(InputComponent)->BindAction(
+            Retry, ETriggerEvent::Started, this, &ACarpetEditor::RetryJump);
         SAssignNew(Overlay, SCarpetOverlay).Editor(this);
         GetWorld()->GetGameViewport()->AddViewportWidgetContent(Overlay.ToSharedRef(), 20);
         NewLayout(TEXT("Untitled"), {85, 40}, 8);
@@ -154,21 +165,22 @@ void ACarpetEditor::Rebuild()
     }
     Paint->ClearInstances();
     Paint->AddInstances(Stripes, false, false, false);
+    RebuildJumps();
     RebuildBarriers();
 }
 
 void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
 {
     Layout = MoveTemp(NewLayout);
-    Layout.Version = 2;
+    Layout.Version = 3;
     LayoutHistory = FCarpetHistory();
     bDirty = bUnsaved;
     Pan = FVector2D::ZeroVector;
     Zoom = 1;
     Notice.Reset();
-    Overlay->ResetSelection(true);
+    if (Overlay) Overlay->ResetSelection(true);
     Rebuild();
-    UpdateCamera();
+    if (Player) UpdateCamera();
 }
 
 bool ACarpetEditor::NewLayout(const FString& Name, FVector2D RoomFeet, double LaneFeet)
@@ -259,8 +271,8 @@ bool ACarpetEditor::StoreStand(const FStandSettings& Settings)
 
 FCarpetSnapshot ACarpetEditor::Snapshot() const
 {
-    if (Preview) return {FCarpetSketch(), Preview->Rails, FString(), Preview->LeftCount};
-    return {Layout.Sketch, Layout.Barriers, Layout.FittedEdges};
+    if (Preview) return {FCarpetSketch(), Preview->Rails, FString(), Preview->LeftCount, {}};
+    return {Layout.Sketch, Layout.Barriers, Layout.FittedEdges, 0, Layout.Jumps};
 }
 
 void ACarpetEditor::BeginEdit()
@@ -289,6 +301,7 @@ void ACarpetEditor::Restore(bool bUndo)
         ValidatePreview();
         return;
     }
+    Layout.Jumps = MoveTemp(State.Jumps);
     Layout.Sketch = MoveTemp(State.Sketch);
     Layout.FittedEdges = MoveTemp(State.FittedEdges);
     bDirty = true;
@@ -303,7 +316,7 @@ void ACarpetEditor::AddCenter(FVector2D Position)
 {
     if (Stand || Preview) return;
     BeginEdit();
-    Layout.Sketch.InsertCenter(Layout.Sketch.Center.Num(), Position, Layout.Lane);
+    Layout.Sketch.InsertCenter(Layout.Sketch.Center.Num(), Position, Layout.Lane, .5, Layout.Jumps);
     Rebuild();
 }
 
@@ -323,6 +336,7 @@ void ACarpetEditor::AimStart(double Yaw)
     if (Stand || Preview || !FMath::IsFinite(Yaw)) return;
     Layout.Sketch.Yaw = Yaw;
     DriveCheck.Validate(Layout);
+    JumpCheck.Validate(Layout, Geometry);
 }
 
 void ACarpetEditor::ToggleLoop()
@@ -331,7 +345,7 @@ void ACarpetEditor::ToggleLoop()
     if (Stand || Preview || S.Center.Num() < 3) return;
     BeginEdit();
     S.bClosed = !S.bClosed;
-    Overlay->ResetSelection();
+    if (Overlay) Overlay->ResetSelection();
     Rebuild();
 }
 
@@ -353,7 +367,7 @@ void ACarpetEditor::InsertHandle(ECarpetPath Path, double Key, FVector2D Positio
     if (Stand || Preview) return;
     BeginEdit();
     if (Path == ECarpetPath::Center)
-        Layout.Sketch.InsertCenter(FMath::FloorToInt(Key) + 1, Position, Layout.Lane, FMath::Frac(Key));
+        Layout.Sketch.InsertCenter(FMath::FloorToInt(Key) + 1, Position, Layout.Lane, FMath::Frac(Key), Layout.Jumps);
     else Geometry.InsertEdge(Layout.Sketch, Path, Key, Position);
     Rebuild();
 }
@@ -362,24 +376,38 @@ void ACarpetEditor::DeleteHandle(ECarpetPath Path, int32 Index)
 {
     if (Stand || Preview) return;
     BeginEdit();
-    if (Path == ECarpetPath::Center) Layout.Sketch.RemoveCenter(Index);
+    if (Path == ECarpetPath::Center)
+    {
+        if (Layout.Sketch.RemoveCenter(Index, Layout.Jumps))
+            Notice = TEXT("Jump detached because its section was removed.");
+    }
     else Layout.Sketch.Edge(Path).RemoveAt(Index);
     Rebuild();
 }
 
 bool ACarpetEditor::CanDrive() const
 {
-    return !Stand && !Preview && Geometry.CanDrive() && DriveCheck.Problem.IsEmpty() && BuggyClass && VehicleInput;
+    return !Stand && !Preview && Geometry.CanDrive() && DriveCheck.Problem.IsEmpty() &&
+        JumpCheck.Problem.IsEmpty() && !JumpCheck.bStartBlocked && BuggyClass && VehicleInput;
 }
 
 bool ACarpetEditor::Drive()
 {
     if (!CanDrive()) return false;
-    const auto& S = Layout.Sketch;
+    return BeginDrive(Layout.Sketch);
+}
+
+bool ACarpetEditor::SpawnBuggy(const FCarpetSketch& S)
+{
     FActorSpawnParameters Spawn;
     Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     Buggy = GetWorld()->SpawnActor<APawn>(BuggyClass, FVector(S.Start, 1.1), FRotator(0, S.Yaw, 0), Spawn);
-    if (!Buggy) return false;
+    return Buggy != nullptr;
+}
+
+bool ACarpetEditor::BeginDrive(const FCarpetSketch& Pose)
+{
+    if (!SpawnBuggy(Pose)) return false;
     const double HalfLong = Layout.Room.GetMax() / 2, HalfShort = Layout.Room.GetMin() / 2;
     const double Travel = HalfShort * .15;
     const double Setback = HalfShort + Travel + 45;
@@ -413,6 +441,7 @@ void ACarpetEditor::ReturnToEditor()
     System->RemoveMappingContext(Shortcuts);
     Stand->Destroy();
     Stand = nullptr;
+    Practice = INDEX_NONE;
     Player->UnPossess();
     if (IsValid(Buggy)) Buggy->Destroy();
     Buggy = nullptr;
