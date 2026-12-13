@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CarpetLayout.h"
+#include "CarpetRailGeometry.h"
 #include "GameFramework/GameModeBase.h"
 #include "CarpetEditor.generated.h"
 
@@ -15,6 +15,30 @@ public:
     ACarpetGameMode();
     virtual void BeginPlay() override;
     virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override {}
+};
+
+struct FCarpetSnapshot
+{
+    FCarpetSketch Sketch;
+    TArray<FCarpetBarrier> Barriers;
+    FString FittedEdges;
+    int32 LeftCount = 0;
+};
+
+struct FCarpetHistory
+{
+    TArray<FCarpetSnapshot> Past, Future;
+};
+
+struct FRailPreview
+{
+    TArray<FCarpetBarrier> Rails;
+    int32 LeftCount = 0;
+    CarpetRail::FValidation Validation;
+    FCarpetHistory History;
+    int32 ConflictIndex = INDEX_NONE;
+    FVector2D SavedPan = FVector2D::ZeroVector;
+    double SavedZoom = 1;
 };
 
 UCLASS()
@@ -40,15 +64,52 @@ public:
     UFUNCTION(BlueprintCallable, Category="Layout") void ToggleLoop();
     UFUNCTION(BlueprintCallable, Category="Layout") void Undo();
     UFUNCTION(BlueprintCallable, Category="Layout") void Redo();
+    UFUNCTION(BlueprintCallable, Category="Layout") int32 PlaceBarrier(int32 Kind, FVector2D Position, double Yaw, bool bMirror);
+    UFUNCTION(BlueprintCallable, Category="Layout") bool EditBarrier(int32 Index, int32 Kind, FVector2D Position, double Yaw, bool bMirror);
+    UFUNCTION(BlueprintCallable, Category="Layout") void DeleteBarrier(int32 Index);
+    UFUNCTION(BlueprintCallable, Category="Layout") void PreviewRails();
+    UFUNCTION(BlueprintCallable, Category="Layout") void ConnectRails();
+    UFUNCTION(BlueprintCallable, Category="Layout") void CancelPreview();
+    UFUNCTION(BlueprintPure, Category="Layout") bool CanApplyRails() const;
+    UFUNCTION(BlueprintPure, Category="Layout") bool CanDrive() const;
+    UFUNCTION(BlueprintCallable, Category="Layout") void ApplyRails();
     UFUNCTION(BlueprintCallable, Category="Layout") bool Drive();
     UFUNCTION(BlueprintCallable, Category="Layout") void ReturnToEditor();
 
 private:
     friend class SCarpetOverlay;
     friend class FCarpetInteractionTest;
+    friend class FCarpetBarrierTest;
     void Install(FCarpetLayout NewLayout, bool bUnsaved);
     void BeginEdit();
     void Rebuild();
+    void RebuildBarriers();
+    FString EdgeSignature() const;
+    void UpdateEdgeSignature();
+    FString EdgeFingerprint;
+    TOptional<FRailPreview> Preview;
+    CarpetRail::FDriveCheck DriveCheck;
+    void AimStart(double Yaw);
+    void ChangeBarrier(int32 Index, TOptional<EBarrierKind> Type, TOptional<double> Yaw, bool bMirror);
+    void ValidatePreview();
+    void NextConflict();
+    void FinishPreview();
+    void ConnectEdges();
+    TArray<FCarpetBarrier>& Pieces() { return Preview ? Preview->Rails : Layout.Barriers; }
+    const TArray<FCarpetBarrier>& Pieces() const { return Preview ? Preview->Rails : Layout.Barriers; }
+    int32 InsertRail(const FCarpetBarrier& Piece);
+    void MoveBarrier(int32 Index, FVector2D Position, bool bBeginDrag);
+    void BarrierChanged();
+    FCarpetHistory& History() { return Preview ? Preview->History : LayoutHistory; }
+    FCarpetSnapshot Snapshot() const;
+    void Restore(bool bUndo);
+    TOptional<double> RailClearance(FVector2D Position) const;
+    FVector2D BuiltRoom = FVector2D::ZeroVector;
+    FString BuiltBarriers;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Walls;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Containment;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Rails;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Dots;
     void MoveHandle(ECarpetPath Path, int32 Index, FVector2D Position);
     void InsertHandle(ECarpetPath Path, double Key, FVector2D Position);
     void DeleteHandle(ECarpetPath Path, int32 Index);
@@ -76,7 +137,7 @@ private:
 
     FCarpetLayout Layout;
     FCarpetGeometry Geometry;
-    TArray<FCarpetSketch> Past, Future;
+    FCarpetHistory LayoutHistory;
     FVector2D Pan = FVector2D::ZeroVector;
     double Zoom = 1;
     double ViewWidth = 1;

@@ -164,3 +164,40 @@ Select-String -Path .\Saved\Logs\RCRacingPractice.log -Pattern "DRIVER STAND CHE
 ```
 
 The test opens the original template, then drives the B74.2 on both sides of the straight, steers around the far turn and brakes. It checks the four region edges at 30 and 60 simulated fps, including motion inside the region and after re-entry. Each run writes the sampled transforms to `Saved/StandCheck/transforms.csv` and a stand capture to `Saved/Screenshots/WindowsEditor`.
+
+## Floor walls and track barriers
+
+Every carpet layout has low outer walls with taller invisible vehicle collision to
+keep the buggy on the floor. The driver’s stand and chase camera ignore these walls.
+
+Choose **Add rail** or **Dots**, then click empty floor to place a piece or drag an
+existing piece. Select a rail and choose **4 ft**, **8 ft**, **45°**, **90°**, or
+**135°** to replace it. Enter an angle in **Yaw °** and press Enter to rotate.
+**Mirror bend** changes its turning direction. **Delete** removes the selection.
+
+**Fit from edges** proposes two runs of fixed-size pieces. Select **Next conflict**
+to inspect a problem. Red endpoints mark gaps over 1 mm. Red rails overlap or
+extend outside the carpet. Drag a piece to snap its endpoint, add or replace
+pieces, or try **Connect joints** to adjust both runs. Open runs can have free
+ends. Each closed run must join all the way around.
+
+**Apply / replace rails** becomes available when all conflicts are resolved.
+Undo and redo stay within the preview until you apply or cancel. Applying keeps
+green dots and can be undone in one step. If the catalog cannot fit, choose
+**Cancel preview**, adjust the edges and fit again. Save and Drive are disabled
+during preview. Drive also requires a clear start and all barriers on the floor.
+
+Rail cross sections (10 cm), bend radius (30 cm), and dots (30 cm diameter, 3 cm
+height) are provisional simulation dimensions, not verified CRC measurements.
+Existing version-1 layouts open with perimeter walls and no placed track barriers.
+The `ClubCircuit.Carpet.Barriers` automation test covers catalog dimensions,
+containment construction, explicit refitting, and saved barrier identities.
+
+### Barrier validation
+
+`Tests/barriers.py` runs the Nor-Cal fitting workflow, drives two lines through the
+demo hairpin, checks contact with specific rail instances and a green dot, and
+tests containment on ten approaches. Run it with the offscreen carpet test
+options above, then repeat with `-CarpetBarrierReopen` to check barrier IDs,
+positions, types, mirror flags and angles in a fresh editor session. Both runs
+use the separate `CarpetTest` slots and exit the test editor.

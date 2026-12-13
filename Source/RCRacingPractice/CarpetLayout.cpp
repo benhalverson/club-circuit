@@ -64,14 +64,35 @@ void FCarpetSketch::RemoveCenter(int32 Index)
     }
 }
 
+bool FCarpetBarrier::IsValid() const
+{
+    return Id.IsValid() && Type() >= EBarrierKind::FourFeet && Type() <= EBarrierKind::Dot &&
+        !Position.ContainsNaN() && FMath::IsFinite(Yaw);
+}
+
+bool FCarpetBarrier::Configure(int32 Value, FVector2D Location, double Angle, bool bMirrored)
+{
+    Kind = Value;
+    Position = Location;
+    Yaw = Angle;
+    bMirror = bMirrored;
+    return IsValid();
+}
+
 bool FCarpetLayout::IsReadable() const
 {
-    if (Version != 1 || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
+    if ((Version != 1 && Version != 2) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
         Room.ContainsNaN() || Room.X <= 0 || Room.Y <= 0 || !FMath::IsFinite(Lane) || Lane <= 0 ||
         Sketch.Start.ContainsNaN() || !FMath::IsFinite(Sketch.Yaw) || Sketch.TangentScale.ContainsNaN() ||
         (Sketch.bClosed && Sketch.Center.Num() < 3) || Stand.Offset.ContainsNaN() ||
         !FMath::IsFinite(Stand.EyeHeight) || !FMath::IsFinite(Stand.HorizontalFOV) ||
         !FMath::IsFinite(Stand.RegionWidth) || !FMath::IsFinite(Stand.RegionHeight)) return false;
+    TSet<FGuid> BarrierIds;
+    for (const auto& B : Barriers)
+    {
+        if (!B.IsValid() || BarrierIds.Contains(B.Id)) return false;
+        BarrierIds.Add(B.Id);
+    }
     for (const auto& P : Sketch.Center) if (P.ContainsNaN()) return false;
     for (const auto* Side : { &Sketch.Left, &Sketch.Right })
     {
