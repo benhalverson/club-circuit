@@ -46,7 +46,8 @@ FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
     else if (E.IsControlDown() && E.GetKey() == EKeys::S) Editor->SaveLayout(TEXT(""));
     else if (E.GetKey() == EKeys::Delete && Selected != INDEX_NONE)
     {
-        if (EditingBarriers()) Editor->DeleteBarrier(Selected);
+        if (bJumps) Editor->DeleteJump(Selected);
+        else if (EditingBarriers()) Editor->DeleteBarrier(Selected);
         else Editor->DeleteHandle(Path, Selected);
         ResetSelection();
     }
@@ -64,6 +65,28 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
     if (E.GetEffectingButton() == EKeys::MiddleMouseButton) Drag = EDrag::Pan;
     else if (E.GetEffectingButton() == EKeys::LeftMouseButton)
     {
+        if (bJumps)
+        {
+            if (bSettingApproach && JumpSelected())
+            {
+                Editor->SetApproach(Selected, Cursor, Editor->Layout.Jumps[Selected].Yaw);
+                bSettingApproach = false;
+                Drag = EDrag::Approach;
+            }
+            else
+            {
+                Selected = JumpAt(Cursor);
+                if (Selected == INDEX_NONE)
+                {
+                    Selected = Editor->AddJump(Cursor);
+                    bChanged = true;
+                }
+                if (!JumpSelected()) return FReply::Handled();
+                Grab = Editor->Layout.Jumps[Selected].Position - Cursor;
+                Drag = EDrag::Handle;
+            }
+            return FReply::Handled().SetUserFocus(AsShared()).CaptureMouse(AsShared());
+        }
         if (EditingBarriers())
         {
             Selected = INDEX_NONE;
@@ -124,6 +147,13 @@ FReply SCarpetOverlay::OnMouseButtonDoubleClick(const FGeometry& G, const FPoint
 {
     if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None || bStart || EditingBarriers() ||
         E.GetEffectingButton() != EKeys::LeftMouseButton) return OnMouseButtonDown(G, E);
+    if (bJumps)
+    {
+        if (bSettingApproach) return OnMouseButtonDown(G, E);
+        Selected = JumpAt(World(G, E));
+        if (JumpSelected()) Show(EDialog::Profile);
+        return FReply::Handled();
+    }
     const auto& Curve = Editor->Geometry.Path(Path);
     const auto P = World(G, E);
     const double Radius = HandleRadius(G, Editor->ViewWidth);
@@ -161,6 +191,17 @@ FReply SCarpetOverlay::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
     if (Drag == EDrag::Heading && !Cursor.Equals(Grab, .01))
     {
         Editor->AimStart(FVector(Cursor - Grab, 0).Rotation().Yaw);
+    }
+    if (Drag == EDrag::Approach && JumpSelected() && !Cursor.Equals(Grab, .01))
+        Editor->AimApproach(Selected, FVector(Cursor - Grab, 0).Rotation().Yaw);
+    if (Drag == EDrag::Handle && bJumps)
+    {
+        if (JumpSelected() && !Editor->Layout.Jumps[Selected].Position.Equals(Cursor + Grab, .01))
+        {
+            Editor->MoveJump(Selected, Cursor + Grab, !bChanged);
+            bChanged = true;
+        }
+        return FReply::Handled();
     }
     if (Drag == EDrag::Handle && EditingBarriers())
     {
@@ -234,7 +275,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         ++Layer;
         for (int32 K : {0, 1, 2})
         {
-            const bool Active = !EditingBarriers() && !bStart && K == int32(Path);
+            const bool Active = !bJumps && !EditingBarriers() && !bStart && K == int32(Path);
             Line(Geometry.Paths[K].Points, Colors[K], Active ? 2.5f : 1.2f);
             for (int32 I = 0; I < Geometry.Paths[K].Handles.Num(); ++I)
             {
@@ -260,7 +301,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         const auto& Items = Editor->Pieces();
         const auto& Invalid = Editor->Preview ? Editor->Preview->Validation.Invalid : Editor->DriveCheck.Invalid;
         for (int32 I = 0; I < Items.Num(); ++I)
-            DrawPiece(Items[I], Invalid.Contains(I), EditingBarriers() && Selected == I);
+            DrawPiece(Items[I], Invalid.Contains(I) || (!Editor->Preview && Editor->JumpCheck.Barriers.Contains(I)), EditingBarriers() && Selected == I);
         if (Editor->Preview)
         {
             for (int32 I = 0; I < Layout.Barriers.Num(); ++I)
@@ -275,13 +316,39 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         const auto Width = Geometry.Measure(Geometry.Paths[0].NearestKey(Cursor, Distance));
         if (Width && Distance < Layout.Lane) Line({Width->Left, Width->Right}, FLinearColor::White, 1.4f);
         ++Layer;
+        for (int32 I = 0; I < Layout.Jumps.Num(); ++I)
+        {
+            const auto& J = Layout.Jumps[I];
+            const FJumpGeometry Shape(J);
+            const bool Chosen = bJumps && Selected == I;
+            const auto Color = Editor->JumpCheck.Invalid.Contains(I) ? FLinearColor::Red :
+                Chosen ? FLinearColor::Yellow : FLinearColor(.46f, .75f, 1.f);
+            for (const auto& Box : Shape.Ramps)
+            {
+                const V X = Box.Forward * Box.Half.X, Y = Box.Side() * Box.Half.Y;
+                Line({Box.Center-X-Y,Box.Center+X-Y,Box.Center+X+Y,Box.Center-X+Y,Box.Center-X-Y}, Color, Chosen ? 3 : 2);
+            }
+            for (double Peak : {0., J.Profile.Gap})
+                Line({J.World({Peak,-J.Width*.5}), J.World({Peak,J.Width*.5})}, Color, 2);
+            Dot(J.Position, J.Attachment.bAttached ? FLinearColor::Green : Color, 4);
+            const double Gap = J.Profile.Gap;
+            Line({J.Position,J.World({Gap,0}),J.World({Gap-20,15}),J.World({Gap,0}),J.World({Gap-20,-15})}, Color, 2);
+            if (Chosen && J.Approach.bSet)
+            {
+                const auto Body = CarpetRail::Buggy(J.Spawn());
+                const auto Ink = FJumpValidation::ApproachError(Layout, I).IsEmpty() ? FLinearColor::Green : FLinearColor::Red;
+                const auto A = Body.Forward * Body.Half.X, B = Body.Side() * Body.Half.Y, P = Body.Center;
+                Line({P-A-B,P+A-B,P+A+B,P-A+B,P-A-B}, Ink, 2);
+                Line({P,P+A*2,P+A*1.5+B*.5,P+A*2,P+A*1.5-B*.5}, Ink, 2);
+            }
+        }
         if (Layout.Sketch.bHasStart)
         {
             const V P = Layout.Sketch.Start;
             const auto Body = CarpetRail::Buggy(Layout.Sketch);
             const auto Dir = Body.Forward, Side = Body.Side();
             const auto A = Dir * Body.Half.X + Side * Body.Half.Y, B = Dir * Body.Half.X - Side * Body.Half.Y;
-            const auto Color = Editor->DriveCheck.bStartBlocked ? FLinearColor::Red : FLinearColor::Yellow;
+            const auto Color = (Editor->DriveCheck.bStartBlocked || Editor->JumpCheck.bStartBlocked) ? FLinearColor::Red : FLinearColor::Yellow;
             Line({P-A, P-B, P+A, P+B, P-A}, Color, 2);
             const V Tip = P + Dir * 38;
             Line({P, Tip, Tip - Dir*9 + Side*7, Tip, Tip - Dir*9 - Side*7}, Color, 2);

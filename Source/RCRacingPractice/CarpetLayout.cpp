@@ -1,23 +1,27 @@
 #include "CarpetLayout.h"
+#include "JumpGeometry.h"
 #include "Kismet/GameplayStatics.h"
 
-void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, double Split)
+void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, double Split, TArrayView<FCarpetJump> Jumps)
 {
     // Split existing edge associations at the clicked parameter, including
     // points on the closing segment. Offsets stay in their own local frames.
     Split = FMath::Clamp(Split, .0001, .9999);
+    auto Remap = [&](double& Key) {
+        if (Key >= Index || (Key > Index - 1 && Index == Center.Num() && !bClosed)) Key++;
+        else if (Key > Index - 1)
+        {
+            const double T = Key - (Index - 1);
+            Key = T < Split ? Index - 1 + T / Split : Index + (T - Split) / (1 - Split);
+        }
+    };
+    for (auto& J : Jumps) if (J.Attachment.bAttached) Remap(J.Attachment.Key);
     for (auto* Side : { &Left, &Right })
     {
         int32 At = 0;
         for (FEdgeHandle& H : *Side)
         {
-            if (H.Key >= Index) H.Key++;
-            else if (H.Key > Index - 1 && Index == Center.Num() && !bClosed) H.Key++;
-            else if (H.Key > Index - 1)
-            {
-                const double T = H.Key - (Index - 1);
-                H.Key = T < Split ? Index - 1 + T / Split : Index + (T - Split) / (1 - Split);
-            }
+            Remap(H.Key);
             if (H.Key < Index) ++At;
         }
         if (!Side->IsValidIndex(At) || !FMath::IsNearlyEqual((*Side)[At].Key, double(Index)))
@@ -31,12 +35,35 @@ void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, 
     Center.Insert(Position, Index);
 }
 
-void FCarpetSketch::RemoveCenter(int32 Index)
+bool FCarpetSketch::RemoveCenter(int32 Index, TArrayView<FCarpetJump> Jumps)
 {
     const bool bWasClosed = bClosed;
     const int32 OldLast = Center.Num() - 1;
     Center.RemoveAt(Index);
     if (Center.Num() < 3) bClosed = false;
+    auto LostSegment = [&](double Key) {
+        return !bWasClosed && Key <= OldLast &&
+            ((Index == 0 && Key < 1) || (Index == OldLast && Key > OldLast - 1));
+    };
+    auto Merge = [&](double& Key) {
+        if (!bWasClosed && Key > OldLast) Key--;
+        else if (Index == 0 && bWasClosed && Key < 1) Key = OldLast - .5 + Key * .5;
+        else if (Index == 0 && bWasClosed && Key > OldLast) Key = OldLast - 1 + (Key - OldLast) * .5;
+        else if (Key >= Index + 1) Key--;
+        else if (Key > Index - 1) Key = Index - 1 + (Key - Index + 1) * .5;
+    };
+    bool bDetached = false;
+    for (auto& J : Jumps)
+    {
+        auto& A = J.Attachment;
+        if (!A.bAttached) continue;
+        if (Center.Num() < 2 || LostSegment(A.Key))
+        {
+            A = {};
+            bDetached = true;
+        }
+        else Merge(A.Key);
+    }
     for (auto* Side : { &Left, &Right })
     {
         if (Center.IsEmpty())
@@ -48,20 +75,12 @@ void FCarpetSketch::RemoveCenter(int32 Index)
             if (H.Key == Index) return true;
             // An open endpoint loses a whole segment. Keys past OldLast
             // belong to the dormant closing segment, not the deleted one.
-            if (bWasClosed || H.Key > OldLast) return false;
-            return (Index == 0 && H.Key < 1) || (Index == OldLast && H.Key > OldLast - 1);
+            return LostSegment(H.Key);
         });
-        for (FEdgeHandle& H : *Side)
-        {
-            // Merge the two neighboring segments, preserving point order.
-            if (!bWasClosed && H.Key > OldLast) H.Key--;
-            else if (Index == 0 && bWasClosed && H.Key < 1) H.Key = OldLast - .5 + H.Key * .5;
-            else if (Index == 0 && bWasClosed && H.Key > OldLast) H.Key = OldLast - 1 + (H.Key - OldLast) * .5;
-            else if (H.Key >= Index + 1) H.Key--;
-            else if (H.Key > Index - 1) H.Key = Index - 1 + (H.Key - Index + 1) * .5;
-        }
+        for (FEdgeHandle& H : *Side) Merge(H.Key);
         Side->StableSort([](const FEdgeHandle& A, const FEdgeHandle& B) { return A.Key < B.Key; });
     }
+    return bDetached;
 }
 
 bool FCarpetBarrier::IsValid() const
@@ -81,7 +100,7 @@ bool FCarpetBarrier::Configure(int32 Value, FVector2D Location, double Angle, bo
 
 bool FCarpetLayout::IsReadable() const
 {
-    if ((Version != 1 && Version != 2) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
+    if ((Version < 1 || Version > CurrentVersion || (Version < 3 && !Jumps.IsEmpty())) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
         Room.ContainsNaN() || Room.X <= 0 || Room.Y <= 0 || !FMath::IsFinite(Lane) || Lane <= 0 ||
         Sketch.Start.ContainsNaN() || !FMath::IsFinite(Sketch.Yaw) || Sketch.TangentScale.ContainsNaN() ||
         (Sketch.bClosed && Sketch.Center.Num() < 3) || Stand.Offset.ContainsNaN() ||
@@ -92,6 +111,14 @@ bool FCarpetLayout::IsReadable() const
     {
         if (!B.IsValid() || BarrierIds.Contains(B.Id)) return false;
         BarrierIds.Add(B.Id);
+    }
+    for (const auto& J : Jumps)
+    {
+        if (!J.Id.IsValid() || BarrierIds.Contains(J.Id) || J.Position.ContainsNaN() || !FMath::IsFinite(J.Yaw) ||
+            !FJumpGeometry::ProfileError(J).IsEmpty() || J.Approach.Local.ContainsNaN() ||
+            !FMath::IsFinite(J.Approach.RelativeYaw) || !FMath::IsFinite(J.Attachment.Key) ||
+            !FMath::IsFinite(J.Attachment.RelativeYaw)) return false;
+        BarrierIds.Add(J.Id);
     }
     for (const auto& P : Sketch.Center) if (P.ContainsNaN()) return false;
     for (const auto* Side : { &Sketch.Left, &Sketch.Right })
@@ -105,6 +132,30 @@ bool FCarpetLayout::IsReadable() const
         }
     }
     return true;
+}
+
+FCarpetSketch FCarpetJump::Spawn() const
+{
+    FCarpetSketch Pose;
+    Pose.bHasStart = Approach.bSet;
+    Pose.Start = World(Approach.Local);
+    Pose.Yaw = Yaw + Approach.RelativeYaw;
+    return Pose;
+}
+
+FCarpetLayout FCarpetLayout::DoublePractice()
+{
+    FCarpetLayout L;
+    L.Id = FGuid::NewGuid();
+    L.Name = TEXT("Double practice");
+    L.Sketch.InsertCenter(0, {-1200, 0}, L.Lane);
+    L.Sketch.InsertCenter(1, {1200, 0}, L.Lane);
+    L.Sketch.bHasStart = true;
+    L.Sketch.Start = {-900, 0};
+    auto& Jump = L.Jumps.AddDefaulted_GetRef();
+    Jump.Approach.bSet = true;
+    Jump.Approach.Local = {-500, 0};
+    return L;
 }
 
 FCarpetLayout FCarpetLayout::Demo()
@@ -161,8 +212,12 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     Point({64, 4});
     Point({14, 4});
     Arc({10.9, 10.8}, 6.8, -90, -180, 4);
-    Point({4.1, 14.6});
-    Arc({8.15, 18.45}, 4.05, 180, 0, 6);
+    // Run both legs down to the stand end, leaving room beyond the 33 ft tip.
+    Point({4.1, 18.45});
+    Point({4.1, 28});
+    Arc({8.15, 31.8}, 4.05, 180, 0, 6);
+    Point({12.2, 28});
+    Point({12.2, 19});
     Arc({16.65, 16.5}, 4.45, 180, 270, 4);
     Point({20, 12.12});
     Point({34, 12.9});
@@ -198,6 +253,100 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     S.bClosed = S.bHasStart = true;
     S.Start = S.Center[0];
     S.Yaw = 180;
+    Layout.bNorCalWallRides = true;
+
+    // Adjacent lanes share a divider. Measurements are estimates in the
+    // same back-left floor coordinates as the sketch.
+    auto Floor = [&](FVector2D Feet) { return Feet * CmPerFoot - Layout.Room * .5; };
+    auto Run = [&](FVector2D Start, double Yaw, int32 Feet) {
+        check(Feet % 4 == 0);
+        const auto Forward = FVector2D(1, 0).GetRotated(Yaw);
+        while (Feet > 0)
+        {
+            const int32 Length = Feet >= 8 ? 8 : 4;
+            auto& Rail = Layout.Barriers.AddDefaulted_GetRef();
+            Rail.SetType(Length == 8 ? EBarrierKind::EightFeet : EBarrierKind::FourFeet);
+            Rail.Position = Floor(Start + Forward * (Length * .5));
+            Rail.Yaw = Yaw;
+            Start += Forward * Length;
+            Feet -= Length;
+        }
+        return Start;
+    };
+    auto Bend = [&](FVector2D Start, double Yaw, bool Mirror, EBarrierKind Kind = EBarrierKind::Bend90) {
+        auto& Rail = Layout.Barriers.AddDefaulted_GetRef();
+        Rail.SetType(Kind);
+        Rail.Position = Floor(Start);
+        Rail.Yaw = Yaw;
+        Rail.bMirror = Mirror;
+        return Start + Rail.LocalPoint(1).GetRotated(Yaw) / CmPerFoot;
+    };
+    auto Dot = [&](FVector2D Feet) {
+        auto& Marker = Layout.Barriers.AddDefaulted_GetRef();
+        Marker.SetType(EBarrierKind::Dot);
+        Marker.Position = Floor(Feet);
+    };
+
+    // Back straight, left switchback and the divider between the two jumps.
+    const auto Back = Bend({8.15, 9}, -90, false);
+    Dot(Run(Back, 0, 68));
+    Dot(Run({8.15, 9}, 90, 24));
+    Dot({9.35, 8.73});
+    Dot({44, 8.65});
+    const auto Middle = Bend({16, 16.9}, -90, false);
+    Dot(Run(Middle, 3, 20));
+    // Two opposing 45° pieces finish the last 1.5 ft of the long divider.
+    const auto Tip = Run({16, 16.9}, 90, 20);
+    const auto Joint = Bend(Tip, 60, false, EBarrierKind::Bend45);
+    Dot(Bend(Joint, 105, true, EBarrierKind::Bend45));
+    Dot({16.95, 16.65});
+    Run({22.1, 23.95}, 3, 24);
+    Dot({23.1, 24.7});
+    Dot({45.25, 24.4});
+    Dot({45.25, 25.95});
+
+    // The triangular island below the left sweeper is partly hidden by the stand.
+    Run({30, 32.6}, 150, 8);
+    Run({30, 32.6}, 45, 8);
+    Dot({29.85, 33.5});
+    Dot({24.3, 36.65});
+    Dot({34.4, 38.1});
+
+    // Spine, near straight and alternating fingers of the right infield.
+    const auto Near = Bend(Run({46, 7.5}, 90, 24), 90, true);
+    const auto Exit = Bend(Run(Near, 0, 28), 0, true, EBarrierKind::Bend45);
+    Dot({47.2, 31.7});
+    const auto Top = Bend({53.65, 17.15}, -90, false);
+    const auto End = Run(Top, 0, 28);
+    Bend(Bend(End, 0, false), 90, true);
+    Dot(Run({53.65, 17.15}, 90, 8));
+    Dot({54.9, 16.9});
+    Dot(Run({61.46, Near.Y}, -90, 8));
+    Dot(Run({69.35, Top.Y}, 90, 8));
+    Dot(Run(Run(Exit, -68.5, 4), -90, 4));
+    Dot({68.65, 16.9});
+    Dot({70.05, 16.9});
+    Dot({60.8, 31.8});
+
+    // Lip, direction and lip-to-crest gap follow the CCW racing line.
+    auto Double = [&](FVector2D Lip, double Yaw, double Gap, double RunUp) -> FJumpProfile& {
+        auto& Jump = Layout.Jumps.AddDefaulted_GetRef();
+        Jump.Position = Floor(Lip);
+        Jump.Yaw = Yaw;
+        Jump.Width = 6 * CmPerFoot;
+        Jump.Profile.Gap = Gap * CmPerFoot;
+        Jump.Approach.bSet = true;
+        Jump.Approach.Local = {-RunUp * CmPerFoot, 0};
+        return Jump.Profile;
+    };
+    Double({23.5, 12.32}, 3, 7, 8);
+    auto& Return = Double({33, 20.85}, -176, 4.5, 7);
+    Return.TakeoffLength = 3 * CmPerFoot;
+    Return.TakeoffHeight = .65 * CmPerFoot;
+    Return.LipDegrees = 21;
+    Return.LandingHeight = .55 * CmPerFoot;
+    Return.LandingLength = 3 * CmPerFoot;
+    Double({62.5, 12.1}, 0, 7, 10);
     return Layout;
 }
 

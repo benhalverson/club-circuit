@@ -247,6 +247,20 @@ TOptional<FCarpetSection> FCarpetGeometry::Measure(double CenterKey) const
     return Section;
 }
 
+bool FCarpetGeometry::InLane(V P, bool bClosed) const
+{
+    const auto& Left = Paths[1].Points;
+    const auto& Right = Paths[2].Points;
+    if (Left.Num() < 2 || Right.Num() < 2) return false;
+    bool Inside = OddCrossings(P, Paths[1]) != OddCrossings(P, Paths[2]);
+    if (!bClosed)
+    {
+        Inside ^= CrossesRight(P, Left[0], Right[0]);
+        Inside ^= CrossesRight(P, Right.Last(), Left.Last());
+    }
+    return Inside;
+}
+
 void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
 {
     Problem.Reset();
@@ -305,15 +319,7 @@ void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
                 }
         }
     }
-    auto InLane = [&](V P) {
-        bool Inside = OddCrossings(P, Paths[1]) != OddCrossings(P, Paths[2]);
-        if (!S.bClosed)
-        {
-            Inside ^= CrossesRight(P, Left[0], Right[0]);
-            Inside ^= CrossesRight(P, Right.Last(), Left.Last());
-        }
-        return Inside;
-    };
+    auto Contains = [&](V P) { return InLane(P, S.bClosed); };
     for (int32 I = 0; I < Paths[0].Keys.Num(); ++I)
     {
         const V P = Paths[0].Points[I];
@@ -324,13 +330,13 @@ void FCarpetGeometry::Validate(const FCarpetLayout& Layout)
         const bool bOnCap = !S.bClosed &&
             ((I == 0 && P.Equals(FMath::ClosestPointOnSegment2D(P, Left[0], Right[0]), .0001)) ||
              (I == Paths[0].Keys.Num() - 1 && P.Equals(FMath::ClosestPointOnSegment2D(P, Left.Last(), Right.Last()), .0001)));
-        if (!Width || (!bOnCap && !InLane(P))) Flag(P, TEXT("Disconnected lane"));
+        if (!Width || (!bOnCap && !Contains(P))) Flag(P, TEXT("Disconnected lane"));
     }
     // Reversed edges may never intersect each other, even on a straight.
     for (const auto* Side : { &S.Left, &S.Right })
         for (int32 I = 0; I < Paths[Side == &S.Left ? 1 : 2].Handles.Num(); ++I)
             if ((*Side)[I].Local.Y * (Side == &S.Left ? -1 : 1) <= 0)
                 Flag(Paths[Side == &S.Left ? 1 : 2].Handles[I], TEXT("Edge across center"));
-    bStartInside = S.bHasStart && InLane(S.Start);
+    bStartInside = S.bHasStart && Contains(S.Start);
     if (S.bHasStart && !bStartInside) Flag(S.Start, TEXT("Start outside lane"));
 }

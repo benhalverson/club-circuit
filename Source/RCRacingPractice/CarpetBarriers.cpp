@@ -41,7 +41,13 @@ void ACarpetEditor::RebuildBarriers()
             for (bool Vertical : {false,true})
             {
                 FVector2D A, B;
-                if (Vertical) { A = {Side*(H.X+5), -H.Y-10}; B = {A.X,H.Y+10}; }
+                if (Vertical)
+                {
+                    // The wall ride's rim encloses the entire left side.
+                    if (Side < 0 && Layout.bNorCalWallRides) continue;
+                    A = {Side*(H.X+5), -H.Y-10};
+                    B = {A.X,H.Y+10};
+                }
                 else { A = {-H.X-10,Side*(H.Y+5)}; B = {H.X+10,A.Y}; }
                 Walls->AddInstance(CarpetRail::Segment(A, B).Transform(20));
                 Containment->AddInstance(CarpetRail::Segment(A, B).Transform(500));
@@ -71,7 +77,11 @@ void ACarpetEditor::RebuildBarriers()
 void ACarpetEditor::BarrierChanged()
 {
     if (Preview) ValidatePreview();
-    else RebuildBarriers();
+    else
+    {
+        RebuildBarriers();
+        JumpCheck.Validate(Layout, Geometry);
+    }
 }
 
 int32 ACarpetEditor::PlaceBarrier(int32 Kind, FVector2D Position, double Yaw, bool bMirror)
@@ -189,6 +199,20 @@ int32 ACarpetEditor::InsertRail(const FCarpetBarrier& Piece)
 void ACarpetEditor::ValidatePreview()
 {
     Preview->Validation.Validate(Preview->Rails, Preview->LeftCount, Layout, Geometry);
+    for (const auto& Jump : Layout.Jumps)
+    {
+        const FJumpGeometry G(Jump);
+        for (int32 I = 0; I < Preview->Rails.Num(); ++I)
+        {
+            const CarpetRail::FShape Shape(Preview->Rails[I]);
+            if (G.Hits(Shape))
+            {
+                ++Preview->Validation.RampHits;
+                Preview->Validation.Invalid.Add(I);
+                Preview->Validation.Conflicts.Add({I, Preview->Rails[I].Position});
+            }
+        }
+    }
     Preview->ConflictIndex = INDEX_NONE;
 }
 
@@ -266,7 +290,7 @@ void ACarpetEditor::ApplyRails()
     Layout.Barriers.RemoveAll([](const FCarpetBarrier& B) { return !B.IsDot(); });
     Layout.Barriers.Append(MoveTemp(Replacement));
     Layout.FittedEdges = EdgeSignature();
-    RebuildBarriers();
+    BarrierChanged();
 }
 
 TOptional<double> ACarpetEditor::RailClearance(FVector2D Position) const

@@ -81,14 +81,22 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         [
             Button(Labels[I], [this, I] {
                 ResetSelection();
+                bJumps = false;
                 BarrierMode = EBarrierMode::None;
                 bStart = I == 3;
                 if (!bStart) Path = ECarpetPath(I);
             }, true, TAttribute<FSlateColor>::CreateLambda([this, I] {
-                return FSlateColor(!EditingBarriers() && (bStart ? 3 : int32(Path)) == I ? Mint : FLinearColor::White);
+                return FSlateColor(!bJumps && !EditingBarriers() && (bStart ? 3 : int32(Path)) == I ? Mint : FLinearColor::White);
             }))
         ];
     }
+    Modes->AddSlot().AutoWidth().Padding(2, 0)
+    [
+        Button(TEXT("Jumps"), [this] {
+            ResetSelection(true);
+            bJumps = true;
+        }, true, TAttribute<FSlateColor>::CreateLambda([this] { return FSlateColor(bJumps ? Mint : FLinearColor::White); }))
+    ];
     Modes->AddSlot().AutoWidth().Padding(8, 0)
     [
         SNew(SButton).IsFocusable(false).ContentPadding(FMargin(10, 6))
@@ -100,7 +108,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             })
         ]
     ];
-    Modes->AddSlot().AutoWidth()[ Button(TEXT("Fit"), [this] { Editor->Pan = FVector2D::ZeroVector; Editor->Zoom = 1; }) ];
+    Modes->AddSlot().AutoWidth()[ Button(TEXT("Fit"), [this] { Editor->FitView(); }) ];
 
     Modes->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] {
         return Editor.IsValid() && Editor->Preview ? EVisibility::Collapsed : EVisibility::Visible;
@@ -124,6 +132,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     AddBarrierTool(Button(TEXT("Add rail"), [this] { SelectRails(); }));
     AddBarrierTool(Button(TEXT("Dots"), [this] {
         ResetSelection();
+        bJumps = false;
         BarrierMode = EBarrierMode::Dots;
         bStart = false;
     }, LayoutEnabled));
@@ -160,6 +169,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ Modes ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ PreviewTools ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ BarrierTools ]
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ JumpTools() ]
         + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
         [ SNew(STextBlock).Text(this, &SCarpetOverlay::ToolHint).ColorAndOpacity(Mint)
             .Justification(ETextJustify::Center).AutoWrapText(true) ]
@@ -175,7 +185,17 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         [
             SNew(SBox).Visibility_Lambda([this] {
                 return Editor.IsValid() && Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed;
-            })[ Button(TEXT("Return to editor   [E]"), [this] { Editor->ReturnToEditor(); }) ]
+            })
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
+                [
+                    SNew(SBox).Visibility_Lambda([this] {
+                        return Editor.IsValid() && Editor->Practice != INDEX_NONE ? EVisibility::Visible : EVisibility::Collapsed;
+                    })[ Button(TEXT("Retry   [T]"), [this] { Editor->RetryJump(); }) ]
+                ]
+                + SHorizontalBox::Slot().AutoWidth()[ Button(TEXT("Return to editor   [E]"), [this] { Editor->ReturnToEditor(); }) ]
+            ]
         ]
         + SOverlay::Slot()
         [
@@ -185,7 +205,8 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             [
                 SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(18)
                 [
-                    SNew(SBox).WidthOverride(430).MaxDesiredHeight(430)
+                    SNew(SBox).WidthOverride_Lambda([this] { return FOptionalSize(Dialog == EDialog::Profile ? 740 : 430); })
+                    .MaxDesiredHeight_Lambda([this] { return FOptionalSize(Dialog == EDialog::Profile ? 640 : 430); })
                     [ SNew(SScrollBox) + SScrollBox::Slot()[ SAssignNew(Form, SVerticalBox) ] ]
                 ]
             ]
@@ -199,6 +220,8 @@ FText SCarpetOverlay::ToolHint() const
     if (Editor->Preview) return Text(Editor->CanApplyRails() ?
         TEXT("Apply replaces rails and keeps dots. Cancel discards preview edits.") :
         TEXT("Drag to snap, swap a piece or try Connect joints. If the catalog cannot fit, cancel and revise the edges."));
+    if (bSettingApproach) return Text(TEXT("Click the saved start for this jump and drag to aim the buggy."));
+    if (bJumps) return Text(TEXT("Click to place a double. Drag to move. Double-click to edit the side profile. Delete removes the selection."));
     if (EditingBarriers()) return Text(TEXT("Click to add, drag to move or press Delete to remove. Choose a type to swap. Enter yaw and press Enter to rotate."));
     const auto& Sketch = Editor->Layout.Sketch;
     if (Sketch.Center.Num() < 2)
@@ -252,6 +275,13 @@ void SCarpetOverlay::DrawingGuide()
     Section(TEXT("Keep or discard"),
         TEXT("Apply / replace rails requires continuous runs without overlaps or outside pieces. Undo restores the previous rails. ")
         TEXT("Cancel preview discards the proposal. Place independent green dots with Dots after leaving preview."));
+    Section(TEXT("Doubles"),
+        TEXT("Choose Jumps and click at the takeoff lip. Drag to move. Attach snaps to the centerline and follows edits. ")
+        TEXT("Enter absolute yaw when free or an offset when attached. Detach keeps the current pose. Duplicate creates a free copy. ")
+        TEXT("Double-click for the side view. Drag handles or type dimensions. Apply commits one edit. Red shapes show conflicts."));
+    Section(TEXT("Practice a jump"),
+        TEXT("Select a double, choose Set approach and drag from the buggy position toward the jump. Test jump starts manual driving. ")
+        TEXT("W adds throttle, S brakes. In flight these pitch up and down. T retries, Tab changes camera, F2 adjusts the stand and E returns."));
     Section(TEXT("Try the track"),
         TEXT("Fix any red crosses. Select Start pose, then click inside the lane and drag to aim the buggy. ")
         TEXT("Choose Drive for the driver’s stand, even on an open section. Press E to return and Ctrl+S to save."));
@@ -264,8 +294,20 @@ FText SCarpetOverlay::Status() const
     {
         const auto& V = Editor->Preview->Validation;
         const auto Summary = Editor->CanApplyRails() ? FString(TEXT("All connections valid")) :
-            FString::Printf(TEXT("%d gaps | %d overlaps | %d outside floor"), V.Gaps.Num(), V.Overlaps.Num(), V.Outside);
+            FString::Printf(TEXT("%d gaps | %d overlaps | %d outside floor | %d ramp hits"), V.Gaps.Num(), V.Overlaps.Num(), V.Outside, V.RampHits);
         return Text(FString::Printf(TEXT("Rail preview | %d pieces | %s"), Editor->Preview->Rails.Num(), *Summary));
+    }
+    const auto& Check = Editor->JumpCheck;
+    if (!Check.Problem.IsEmpty()) return Text(Check.Problem + TEXT("  ") + Editor->Notice);
+    if (Check.bStartBlocked && !JumpSelected()) return Text(TEXT("Move the start clear of the ramp."));
+    if (JumpSelected() && !bSettingApproach)
+    {
+        const auto& J = Editor->Layout.Jumps[Selected];
+        return Text(FString::Printf(TEXT("%s  %.1f°     Width %.2f ft / %.1f cm     %s   %s   %s"),
+            J.Attachment.bAttached ? TEXT("Attached · offset") : TEXT("Free · yaw"),
+            J.Attachment.bAttached ? J.Attachment.RelativeYaw : J.Yaw, J.Width/CmPerFoot, J.Width,
+            *FJumpValidation::ApproachError(Editor->Layout, Selected), *Check.Warning,
+            Check.bStartBlocked ? TEXT("Start blocked by ramp.") : *Editor->Notice));
     }
     const auto& L = Editor->Layout;
     const auto& Geometry = Editor->Geometry;
@@ -278,7 +320,7 @@ FText SCarpetOverlay::Status() const
     const auto Clearance=Editor->RailClearance(Cursor);
     const FString RailWidth=Clearance ? FString::Printf(TEXT("Rail clearance %.2f ft"),Clearance.GetValue()/CmPerFoot) : TEXT("Rail clearance unavailable");
     const FString Stale=!L.FittedEdges.IsEmpty() && L.FittedEdges!=Editor->EdgeSignature() ? TEXT(" — edges changed; refit available") : TEXT("");
-    return Text(RailWidth+Stale+TEXT("    ")+FString::Printf(TEXT("%s     %s %.2f ft / %.4f m     %s    %s"), *Dimensions(L),
+    return Text(Check.Warning+TEXT("  ")+RailWidth+Stale+TEXT("    ")+FString::Printf(TEXT("%s     %s %.2f ft / %.4f m     %s    %s"), *Dimensions(L),
         Section ? TEXT("Drawn width") : TEXT("Default"), Width / CmPerFoot, Width / 100, *Hint, *Editor->Notice));
 }
 
@@ -326,6 +368,11 @@ void SCarpetOverlay::Show(EDialog Mode)
         FSlateApplication::Get().SetKeyboardFocus(AsShared());
         return;
     }
+    if (Mode == EDialog::Profile)
+    {
+        ProfileEditor();
+        return;
+    }
     if (Mode == EDialog::Help)
     {
         DrawingGuide();
@@ -345,6 +392,10 @@ void SCarpetOverlay::Show(EDialog Mode)
         Form->AddSlot().AutoHeight().Padding(0, 3)
         [ Button(TEXT("Preset    ·    Nor-Cal Hobbies CCW    ·    85 × 40 ft    Closed"), [this] {
             Confirm([this] { Editor->LoadNorCalCCW(); return true; });
+        }) ];
+        Form->AddSlot().AutoHeight().Padding(0, 3)
+        [ Button(TEXT("Demo    ·    Double practice    ·    85 × 40 ft    Open"), [this] {
+            Confirm([this] { Editor->LoadDoublePractice(); return true; });
         }) ];
         const auto* Library = UCarpetLibrary::Read(Editor->LibrarySlot());
         if (!Library) Error = TEXT("Could not read saved layouts.");
@@ -398,16 +449,19 @@ void SCarpetOverlay::Show(EDialog Mode)
 void SCarpetOverlay::SetDriving(bool bDriving)
 {
     SetVisibility(bDriving ? EVisibility::SelfHitTestInvisible : EVisibility::Visible);
-    ResetSelection();
+    if (!bJumps) ResetSelection();
+    bSettingApproach = false;
 }
 
 void SCarpetOverlay::ResetSelection(bool bResetTool)
 {
     Selected = INDEX_NONE;
+    bSettingApproach = false;
     Drag = EDrag::None;
     if (bResetTool)
     {
         BarrierMode = EBarrierMode::None;
+        bJumps = false;
         Path = ECarpetPath::Center;
         bStart = false;
         Cursor = FVector2D::ZeroVector;
@@ -417,6 +471,7 @@ void SCarpetOverlay::ResetSelection(bool bResetTool)
 void SCarpetOverlay::SelectRails(int32 Index)
 {
     ResetSelection();
+    bJumps = false;
     BarrierMode = EBarrierMode::Rails;
     bStart = false;
     Selected = Index;

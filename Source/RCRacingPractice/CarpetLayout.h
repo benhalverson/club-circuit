@@ -34,8 +34,9 @@ struct FCarpetSketch
     UPROPERTY() double Yaw = 0;
 
     TArray<FEdgeHandle>& Edge(ECarpetPath Path) { return Path == ECarpetPath::Left ? Left : Right; }
-    void InsertCenter(int32 Index, FVector2D Position, double Width, double Split = .5);
-    void RemoveCenter(int32 Index);
+    void InsertCenter(int32 Index, FVector2D Position, double Width, double Split = .5,
+        TArrayView<struct FCarpetJump> Jumps = {});
+    bool RemoveCenter(int32 Index, TArrayView<struct FCarpetJump> Jumps = {});
 };
 
 // Kind stays an IntProperty in v2 saves and the PlaceBarrier Blueprint node.
@@ -67,12 +68,68 @@ public:
     TArray<FVector2D> Points() const;
 };
 
+USTRUCT(BlueprintType)
+struct FJumpProfile
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double TakeoffLength = 121.92;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double TakeoffHeight = 30.48;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Curvature = .5;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LipDegrees = 26;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double BackDegrees = 45;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Gap = 182.88;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LandingHeight = 25.4;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double FrontDegrees = 35;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LandingLength = 152.4;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LandingCurvature = .5;
+
+    double BackRun() const { return TakeoffHeight / FMath::Tan(FMath::DegreesToRadians(BackDegrees)); }
+    double FrontRun() const { return LandingHeight / FMath::Tan(FMath::DegreesToRadians(FrontDegrees)); }
+};
+
+USTRUCT()
+struct FJumpAttachment
+{
+    GENERATED_BODY()
+    UPROPERTY() bool bAttached = false;
+    UPROPERTY() double Key = 0;
+    UPROPERTY() double RelativeYaw = 0;
+};
+
+USTRUCT()
+struct FJumpApproach
+{
+    GENERATED_BODY()
+    UPROPERTY() bool bSet = false;
+    UPROPERTY() FVector2D Local = FVector2D::ZeroVector;
+    UPROPERTY() double RelativeYaw = 0;
+};
+
+USTRUCT()
+struct FCarpetJump
+{
+    GENERATED_BODY()
+    UPROPERTY(meta=(IgnoreForMemberInitializationTest)) FGuid Id = FGuid::NewGuid();
+    // Anchor at the center of the takeoff lip.
+    UPROPERTY() FVector2D Position = FVector2D::ZeroVector;
+    UPROPERTY() double Yaw = 0;
+    UPROPERTY() double Width = 243.84;
+    UPROPERTY() FJumpProfile Profile;
+    UPROPERTY() FJumpAttachment Attachment;
+    UPROPERTY() FJumpApproach Approach;
+
+    FVector2D World(FVector2D Local) const { return Position + Local.GetRotated(Yaw); }
+    FCarpetSketch Spawn() const;
+};
+
 USTRUCT()
 struct FCarpetLayout
 {
     GENERATED_BODY()
 
-    UPROPERTY() int32 Version = 2;
+    static constexpr int32 CurrentVersion = 3;
+    UPROPERTY() int32 Version = CurrentVersion;
     UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
     UPROPERTY(VisibleAnywhere, Category="Layout") FString Name;
     UPROPERTY() FVector2D Room = FVector2D(85, 40) * CmPerFoot;
@@ -81,10 +138,14 @@ struct FCarpetLayout
     UPROPERTY() FStandSettings Stand;
     UPROPERTY(VisibleAnywhere, Category="Layout") TArray<FCarpetBarrier> Barriers;
     UPROPERTY() FString FittedEdges;
+    UPROPERTY(VisibleAnywhere, Category="Layout") TArray<FCarpetJump> Jumps;
+    // Keep the original serialized name for saved copies of the Nor-Cal preset.
+    UPROPERTY() bool bNorCalWallRides = false;
 
     bool IsReadable() const;
     static FCarpetLayout Demo();
     static FCarpetLayout NorCalCCW();
+    static FCarpetLayout DoublePractice();
 };
 
 UCLASS()
@@ -137,10 +198,11 @@ struct FCarpetGeometry
     TOptional<FCarpetSection> Measure(double CenterKey) const;
     FVector2D ToLocal(double CenterKey, FVector2D Position) const;
     void InsertEdge(FCarpetSketch& Sketch, ECarpetPath Which, double EdgeKey, FVector2D Position) const;
+    FVector2D Frame(double Key, FVector2D& Forward) const;
+    bool InLane(FVector2D Point, bool bClosed) const;
 
 private:
     friend class FCarpetGeometryTest;
     TWeakObjectPtr<USplineComponent> Spine;
-    FVector2D Frame(double Key, FVector2D& Forward) const;
     void Validate(const FCarpetLayout& Layout);
 };

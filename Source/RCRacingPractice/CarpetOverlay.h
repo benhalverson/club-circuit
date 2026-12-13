@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CarpetLayout.h"
+#include "JumpGeometry.h"
 #include "Widgets/SCompoundWidget.h"
 
 class ACarpetEditor;
@@ -32,9 +32,10 @@ public:
 
 private:
     friend class FCarpetInteractionTest;
+    friend class FCarpetJumpTest;
     enum class EBarrierMode { None, Rails, Dots };
-    enum class EDialog { None, New, Open, Copy, Discard, Help };
-    enum class EDrag { None, Pan, Handle, Heading };
+    enum class EDialog { None, New, Open, Copy, Discard, Help, Profile };
+    enum class EDrag { None, Pan, Handle, Heading, Approach };
     TSharedRef<SWidget> Button(FString Label, TFunction<void()> Action,
         TAttribute<bool> Enabled = true, TAttribute<FSlateColor> Tint = FSlateColor(FLinearColor::White));
     void Show(EDialog Mode);
@@ -51,6 +52,15 @@ private:
     EDialog Dialog = EDialog::None;
     ECarpetPath Path = ECarpetPath::Center;
     bool bStart = false;
+    bool bJumps = false;
+    bool bSettingApproach = false;
+    int32 JumpAt(FVector2D P) const;
+    bool JumpSelected() const;
+    TSharedRef<SWidget> JumpTools();
+    void ProfileEditor();
+    FCarpetJump Draft;
+    FJumpValidation DraftCheck;
+    void RefreshDraft();
     EBarrierMode BarrierMode = EBarrierMode::None;
     EBarrierKind PieceKind = EBarrierKind::FourFeet;
     bool EditingBarriers() const { return BarrierMode != EBarrierMode::None; }
