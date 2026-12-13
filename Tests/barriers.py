@@ -159,28 +159,35 @@ def nor_cal(world, tool):
         command("Input.-key W")
         assert airborne, index
         tool.return_to_editor()
-    # Start on the flat, approach each bank at a shallow angle, and require
-    # actual tire contact above floor height. An airborne pass cannot qualify.
-    for x, yaw in [(22, -167), (65, -13)]:
-        tool.place_start(ue.Vector2D((x-42.5)*30.48, (5.8-20)*30.48), yaw)
+    # Climb the left bank on four tires. Drive through the former right bank
+    # on the flat, crossing the back tangent at 77 ft.
+    for x, y, yaw in [(22, 5.8, -167), (73, 2, 0)]:
+        tool.place_start(ue.Vector2D((x-42.5)*30.48, (y-20)*30.48), yaw)
         assert tool.drive()
         yield from frames(60)
         drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
         drive.consume_jump_steps()
         command("Input.+key W")
         height = 0
+        on_right = yaw == 0
+        reached = False
         for _ in range(100):
             yield
             for step in drive.consume_jump_steps():
+                if on_right:
+                    assert abs(step.position.z) < 2 and step.contacts == 15, step
+                    reached = step.position.x >= (80-42.5)*30.48
+                elif step.contacts == 15 and step.position.z > 15:
+                    reached = True
                 if step.contacts == 15:
                     height = max(height, step.position.z)
-            if height > 15:
+            if reached:
                 break
         command("Input.-key W")
-        ue.log(f"NORCAL wall ride yaw={yaw} height={height:.2f} cm")
-        assert height > 15
+        ue.log(f"NORCAL corner yaw={yaw} height={height:.2f} cm")
+        assert reached, (yaw, height)
         tool.return_to_editor()
-    ue.log("NORCAL jumps and wall rides PASSED")
+    ue.log("NORCAL jumps, full-width left wall ride and flat right turn PASSED")
     tool.load_nor_cal_ccw()
     tool.preview_rails()
     assert not tool.can_drive() and not tool.save_layout("")

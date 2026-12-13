@@ -620,6 +620,18 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Shared rails replace lane paint"), Tool->Rails->GetInstanceCount() > 0 && !Tool->Paint->IsVisible());
     const auto* Bank = Tool->WallRides->GetProcMeshSection(0);
     TestTrue(TEXT("Raised bank has collision"), Bank && Bank->bEnableCollision && Bank->SectionLocalBox.Max.Z > 90);
+    for (int32 I = 0; I < Tool->WallRides->GetNumSections(); ++I)
+        TestTrue(TEXT("Bank, stripe and guard stay on the left"),
+            Tool->WallRides->GetProcMeshSection(I)->SectionLocalBox.Max.X < 0);
+    const double Tangent = 10.8 * CmPerFoot;
+    for (const auto Toe : {FVector2D(Tangent, L.Lane), FVector2D(L.Lane, Tangent)})
+    {
+        const FVector Expected(Toe - L.Room * .5, 0);
+        TestTrue(TEXT("Bank reaches the full lane width at each tangent"),
+            Bank && Bank->ProcVertexBuffer.ContainsByPredicate([&](const FProcMeshVertex& V) {
+                return FVector(V.Position).Equals(Expected, .01);
+            }));
+    }
     for (int32 I = 0; I < L.Jumps.Num(); ++I)
     {
         const auto& Jump = L.Jumps[I];
@@ -640,9 +652,12 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
         TestTrue(*FString::Printf(TEXT("Centerline clearance at %.2f, %.2f ft is %.2f cm (need 23 cm)"),
             Feet.X, Feet.Y, Clearance), Clearance >= 23);
     }
-    const FVector2D OnBank = FVector2D(11, 2) * CmPerFoot - L.Room * .5;
+    const FVector2D OnBank = FVector2D(11, 6) * CmPerFoot - L.Room * .5;
     Tool->PlaceStart(OnBank, 180);
     TestTrue(TEXT("Start cannot be buried under bank"), Tool->DriveCheck.bStartBlocked && !Tool->CanDrive());
+    Tool->Undo();
+    Tool->PlaceStart(FVector2D(77, 2) * CmPerFoot - L.Room * .5, 180);
+    TestTrue(TEXT("Right corner has no wall ride exclusion"), Tool->CanDrive());
     Tool->Undo();
     TestTrue(TEXT("Undo restores clear start"), Tool->CanDrive());
     Tool->PreviewRails();

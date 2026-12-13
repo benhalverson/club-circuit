@@ -188,7 +188,7 @@ void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
     if (Layout.bNorCalWallRides)
     {
         WallRides->SetPhysMaterialOverride(CarpetGrip);
-        CarpetWallRide::Build(*WallRides, Layout.Room);
+        CarpetWallRide::Build(*WallRides, Layout);
         WallRides->SetMaterial(0, CarpetSurface);
         WallRides->SetMaterial(1, StripeSurface);
     }

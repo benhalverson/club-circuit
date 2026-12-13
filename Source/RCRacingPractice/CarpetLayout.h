@@ -139,7 +139,7 @@ struct FCarpetLayout
     UPROPERTY(VisibleAnywhere, Category="Layout") TArray<FCarpetBarrier> Barriers;
     UPROPERTY() FString FittedEdges;
     UPROPERTY(VisibleAnywhere, Category="Layout") TArray<FCarpetJump> Jumps;
-    // Fixed room features belong to the layout, including renamed copies.
+    // Keep the original serialized name for saved copies of the Nor-Cal preset.
     UPROPERTY() bool bNorCalWallRides = false;
 
     bool IsReadable() const;
