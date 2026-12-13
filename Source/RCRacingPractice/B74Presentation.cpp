@@ -1,0 +1,449 @@
+#include "B74Presentation.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "Engine/LocalPlayer.h"
+#if WITH_EDITOR
+#include "Slate/SceneViewport.h"
+#endif
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
+#include "Misc/PackageName.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
+
+namespace
+{
+    const FName ChassisSocket(TEXT("Chassis"));
+    constexpr const TCHAR* CornersByAxle[] = { TEXT("FL"), TEXT("FR"), TEXT("BL"), TEXT("BR") };
+
+    // Parts share the chassis origin. Move a point in the reference mesh
+    // to its new position after rotation about its own pivot.
+    FTransform Pivot(const FVector& From, const FVector& To, const FQuat& Rotation)
+    {
+        return FTransform(Rotation, To - Rotation.RotateVector(From));
+    }
+
+    // A link's long axis runs across the car. Solve for the small lateral
+    // scale needed to keep both ball ends seated on a linear Chaos suspension.
+    FTransform LinkPose(const FVector& Base, const FVector& Tip, const FVector& Moved, double Roll = 0)
+    {
+        const FVector Rest = Tip - Base;
+        const FVector Current = Moved - Base;
+        const double LateralSquared = Current.SizeSquared() - Rest.X*Rest.X - Rest.Z*Rest.Z;
+        const FVector Scale(1, FMath::Sqrt(FMath::Max(0., LateralSquared)) / FMath::Abs(Rest.Y), 1);
+        const FQuat Swing = FQuat::FindBetweenVectors(Rest * Scale, Current);
+        const FQuat Rotation = FQuat(Current.GetSafeNormal(), Roll) * Swing;
+        return FTransform(Rotation, Base - Rotation.RotateVector(Base * Scale), Scale);
+    }
+}
+
+void UB74PresentationSubsystem::PlayerControllerChanged(APlayerController* NewController)
+{
+    if (Controller.IsValid())
+        Controller->OnPossessedPawnChanged.RemoveDynamic(this, &UB74PresentationSubsystem::OnPawnChanged);
+    Controller = NewController;
+    if (NewController)
+        NewController->OnPossessedPawnChanged.AddDynamic(this, &UB74PresentationSubsystem::OnPawnChanged);
+    OnPawnChanged(nullptr, NewController ? NewController->GetPawn() : nullptr);
+}
+
+void UB74PresentationSubsystem::Deinitialize()
+{
+    PlayerControllerChanged(nullptr);
+    Super::Deinitialize();
+}
+
+void UB74PresentationSubsystem::OnPawnChanged(APawn* Previous, APawn* Current)
+{
+    if (Active.IsValid()) Active->DestroyComponent();
+    Active.Reset();
+    if (!Current || !Controller.IsValid()) return;
+    auto* Mesh = Cast<USkeletalMeshComponent>(Current->GetRootComponent());
+    if (!Mesh || !Mesh->GetSkeletalMeshAsset() ||
+        Mesh->GetSkeletalMeshAsset()->GetPathName() != TEXT("/Game/ClubCircuit/B74/SK_B74.SK_B74")) return;
+    auto* Presentation = NewObject<UB74PresentationComponent>(Current);
+    Presentation->Player = Controller;
+    Active = Presentation;
+    Presentation->RegisterComponent();
+}
+
+UB74PresentationComponent::UB74PresentationComponent()
+{
+    PrimaryComponentTick.bCanEverTick = true;
+    PrimaryComponentTick.bTickEvenWhenPaused = true;
+    PrimaryComponentTick.TickGroup = TG_PostPhysics;
+
+    // Explicit soft references keep the pieces available to the cooker while
+    // allowing the template car and the editor to start without loading them.
+    auto Reference = [this](const FString& Group)
+    {
+        FSoftObjectPath Path(FString::Printf(
+            TEXT("/Game/ClubCircuit/B74/Hero/Meshes/SM_B74_%s.SM_B74_%s"), *Group, *Group));
+        if (HasAnyFlags(RF_ClassDefaultObject)) Path.PostLoadPath(nullptr);
+        Catalog.Add(FName(*Group), TSoftObjectPtr<UStaticMesh>(Path));
+    };
+    for (const TCHAR* Name : { TEXT("Chassis"), TEXT("Electronics"), TEXT("ShellCustom"),
+            TEXT("WingCustom"), TEXT("ShellStock"), TEXT("WingStock"), TEXT("Tie_FL"), TEXT("Tie_FR") })
+        Reference(Name);
+    for (const TCHAR* Corner : CornersByAxle)
+        for (const TCHAR* Group : { TEXT("Wheel"), TEXT("Arm"), TEXT("Hub"), TEXT("Link"),
+                TEXT("Shaft"), TEXT("Spring"), TEXT("Shock"), TEXT("Rod") })
+            Reference(FString::Printf(TEXT("%s_%s"), Group, Corner));
+}
+
+void UB74PresentationComponent::BeginPlay()
+{
+    Super::BeginPlay();
+    auto* Driver = Cast<USkeletalMeshComponent>(GetOwner()->GetRootComponent());
+    if (!Driver || !Player.IsValid()) return;
+
+    // Never hide the original mesh unless all pieces have been imported.
+    for (const auto& Entry : Catalog)
+    {
+        if (!FPackageName::DoesPackageExist(Entry.Value.GetLongPackageName()) || !Entry.Value.LoadSynchronous())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("B74 missing %s. Keeping the original mesh."), *Entry.Key.ToString());
+            SetComponentTickEnabled(false);
+            return;
+        }
+    }
+    Source = Driver;
+    bSourceHidden = Driver->bHiddenInGame;
+    bSourceShadow = Driver->bCastHiddenShadow;
+    PreviousAnimationTick = Driver->VisibilityBasedAnimTickOption;
+    Driver->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    Driver->SetCastHiddenShadow(false);
+    Driver->SetHiddenInGame(true, false);
+    AddTickPrerequisiteComponent(Driver);
+
+    for (const auto& Entry : Catalog)
+    {
+        FName Name(*(TEXT("B74_") + Entry.Key.ToString()));
+        if (FindObjectFast<UObject>(GetOwner(), Name))
+            Name = MakeUniqueObjectName(GetOwner(), UStaticMeshComponent::StaticClass(), Name);
+        auto* Part = NewObject<UStaticMeshComponent>(GetOwner(), Name);
+        Part->SetupAttachment(Driver, ChassisSocket);
+        Part->SetMobility(EComponentMobility::Movable);
+        Part->SetStaticMesh(Entry.Value.Get());
+        Part->SetCanEverAffectNavigation(false);
+        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Part->SetGenerateOverlapEvents(false);
+        if (Entry.Key == TEXT("Electronics")) Part->SetCullDistance(210.f);
+        Part->RegisterComponent();
+        Parts.Add(Entry.Key, Part);
+    }
+    for (int32 i = 0; i < 4; ++i)
+    {
+        const FString Suffix = FString(TEXT("_")) + CornersByAxle[i];
+        auto Part = [&](const TCHAR* Group) { return Parts.FindChecked(FName(*(Group + Suffix))).Get(); };
+        Corners[i] = { FName(*(TEXT("Phys_Wheel") + Suffix)), Part(TEXT("Wheel")), Part(TEXT("Arm")),
+            Part(TEXT("Hub")), Part(TEXT("Link")), Part(TEXT("Shaft")), Part(TEXT("Spring")),
+            Part(TEXT("Shock")), Part(TEXT("Rod")), i < 2 ? Part(TEXT("Tie")) : nullptr };
+    }
+    UpdateRig();
+    FitBodywork();
+
+    Controls = NewObject<UEnhancedInputComponent>(Player.Get());
+    Controls->Priority = 120;
+    Controls->RegisterComponent();
+    Keys = NewObject<UInputMappingContext>(this);
+    auto Bind = [this](FKey Key, void (UB74PresentationComponent::*Callback)())
+    {
+        UInputAction* Action = NewObject<UInputAction>(Keys);
+        Action->bTriggerWhenPaused = true;
+        Keys->MapKey(Action, Key);
+        Controls->BindAction(Action, ETriggerEvent::Started, this, Callback);
+    };
+    Bind(EKeys::I, &UB74PresentationComponent::ToggleInspection);
+    Bind(EKeys::B, &UB74PresentationComponent::ToggleShell);
+    Bind(EKeys::V, &UB74PresentationComponent::ToggleAero);
+    Bind(EKeys::MouseScrollUp, &UB74PresentationComponent::ZoomIn);
+    Bind(EKeys::MouseScrollDown, &UB74PresentationComponent::ZoomOut);
+    Player->PushInputComponent(Controls);
+    if (auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer()))
+        Input->AddMappingContext(Keys, 120);
+#if WITH_EDITOR
+    // Offscreen PIE defaults to the desktop work area, even with -ResX/-ResY.
+    if (FParse::Param(FCommandLine::Get(), TEXT("B74Benchmark")))
+        if (auto* Client = GetWorld()->GetGameViewport())
+            if (FSceneViewport* Viewport = Client->GetGameViewport())
+                Viewport->SetFixedViewportSize(2560, 1440);
+#endif
+}
+
+void UB74PresentationComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+    ExitInspection();
+    if (IsValid(Controls))
+    {
+        if (Player.IsValid())
+        {
+            Player->PopInputComponent(Controls);
+            if (auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer()))
+                Input->RemoveMappingContext(Keys);
+        }
+        Controls->DestroyComponent();
+    }
+    if (Source.IsValid())
+    {
+        Source->VisibilityBasedAnimTickOption = PreviousAnimationTick;
+        Source->SetCastHiddenShadow(bSourceShadow);
+        Source->SetHiddenInGame(bSourceHidden, false);
+    }
+    for (auto& Entry : Parts)
+        if (IsValid(Entry.Value)) Entry.Value->DestroyComponent();
+    Parts.Reset();
+    Super::EndPlay(Reason);
+}
+
+void UB74PresentationComponent::FitBodywork()
+{
+    for (const auto& Piece : Parts)
+    {
+        const FName Name = Piece.Key;
+        const bool bShow = Name == TEXT("ShellCustom") ? bShellOn && bCustomAero :
+            Name == TEXT("ShellStock") ? bShellOn && !bCustomAero :
+            Name == TEXT("WingCustom") ? bCustomAero :
+            Name == TEXT("WingStock") ? !bCustomAero : true;
+        Piece.Value->SetHiddenInGame(!bShow);
+        Piece.Value->SetForcedLodModel(bInspecting ? 1 : 0);
+    }
+}
+
+void UB74PresentationComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* Tick)
+{
+    Super::TickComponent(DeltaTime, TickType, Tick);
+    if (!Source.IsValid() || !Player.IsValid()) return;
+    if (!bInspecting)
+    {
+        UpdateRig();
+        return;
+    }
+    if (!GetWorld()->IsPaused() || Player->GetViewTarget() != Camera.Get())
+    {
+        ExitInspection();
+        return;
+    }
+    if (Player->IsInputKeyDown(EKeys::LeftMouseButton))
+    {
+        float DX, DY;
+        Player->GetInputMouseDelta(DX, DY);
+        if (DX || DY) Orbit(-DX * 3.f, DY * 3.f, 0);
+    }
+}
+
+void UB74PresentationComponent::UpdateRig()
+{
+    const FTransform Chassis = Source->GetSocketTransform(ChassisSocket);
+    for (int32 i = 0; i < 4; ++i)
+    {
+        const FTransform Pose = Source->GetSocketTransform(Corners[i].Socket).GetRelativeTransform(Chassis);
+        Corners[i].Update(Pose, i < 2, i % 2 ? 1. : -1.);
+    }
+}
+
+void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, bool bFront, double Side) const
+{
+    // CAD coordinates in mm. +Y is forward in the assembly. Use the measured
+    // pivots on the reference chassis and animate only the presentation layer.
+    auto CAD = [Side](double X, double Y, double Z)
+    {
+        return FVector(Y - 172.565, X * Side, Z + 8.5) * .1;
+    };
+    const FVector Center(bFront ? 14.15 : -14.15, (bFront ? 11.715 : 10.43) * Side, 3.25);
+    const FVector Travel = WheelPose.GetTranslation() - Center;
+    const FQuat Spin = WheelPose.GetRotation();
+    Wheel->SetRelativeTransform(Pivot(Center, Center + Travel, Spin));
+
+    // The lateral axis is invariant under wheel spin. A steering knuckle
+    // follows steering and vertical travel but does not revolve with the tire.
+    const FVector Axis = Spin.GetAxisY();
+    const FQuat Steer(FVector::UpVector, bFront ? FMath::Atan2(-Axis.X, Axis.Y) : 0.);
+    const FVector Knuckle = bFront ? CAD(100.36, 314.05, 24.77) : CAD(92.42, 30.46, 23.23);
+    const FTransform Upright = Pivot(Knuckle, Knuckle + Travel, Steer);
+    Hub->SetRelativeTransform(Upright);
+
+    const FVector Inner = bFront ? CAD(22.4, 318.08, 8.41) : CAD(22.23, 26.52, 7.61);
+    const FVector Outer = bFront ? CAD(94.4, 318.26, 11.) : CAD(95.1, 30.97, 12.74);
+    const FVector Pin = (bFront ? FVector(1, 0, .1405) : FVector(1, -.052 * Side, .035)).GetSafeNormal();
+    const FVector Lever = FVector::VectorPlaneProject(Outer - Inner, Pin);
+    const FVector MovedLever = FVector::VectorPlaneProject(Outer + Travel - Inner, Pin);
+    const FQuat Swing = FQuat::FindBetweenVectors(Lever, MovedLever);
+    const FTransform ArmPose = Pivot(Inner, Inner, Swing);
+    Arm->SetRelativeTransform(ArmPose);
+
+    const FVector Outdrive = bFront ? CAD(26.4, 316., 21.8) : CAD(26.6, 25.8, 19.);
+    const double Roll = (Steer.Inverse() * Spin).GetTwistAngle(FVector::RightVector);
+    Shaft->SetRelativeTransform(LinkPose(Outdrive, Knuckle, Knuckle + Travel, Roll * Side));
+    const FVector LinkTip = bFront ? CAD(88.1, 304.4, 42.05) : CAD(87.55, 29.7, 41.3);
+    Link->SetRelativeTransform(LinkPose(bFront ? CAD(23.72, 301., 31.) : CAD(22.51, 33.3, 22.8),
+        LinkTip, LinkTip + Travel));
+    if (Tie)
+    {
+        const FVector Ball = CAD(94.52, 298.96, 21.64);
+        Tie->SetRelativeTransform(LinkPose(CAD(28.05, 286.83, 31.65), Ball, Upright.TransformPosition(Ball)));
+    }
+
+    const FVector Top = bFront ? CAD(26., 316.65, 60.83) : CAD(33.60, 51.98, 62.74);
+    const FVector Bottom = bFront ? CAD(60.9, 333.65, 9.66) : CAD(72.05, 46.44, 8.42);
+    const FVector Foot = ArmPose.TransformPosition(Bottom);
+    const FQuat Lean = FQuat::FindBetweenVectors(Bottom - Top, Foot - Top);
+    const FTransform Barrel = Pivot(Top, Top, Lean);
+    const FTransform Plunger = Pivot(Bottom, Foot, Lean);
+    Shock->SetRelativeTransform(Barrel);
+    Rod->SetRelativeTransform(Plunger);
+
+    // Springs are exported on local Z about their midpoints. Only the coil
+    // pitch changes between the fixed preload collar and the moving cup.
+    const FVector Upper = bFront ? CAD(37.62, 322.36, 43.76) : CAD(45.91, 50.26, 45.35);
+    const FVector Lower = bFront ? CAD(46.79, 326.86, 30.35) : CAD(64.71, 47.62, 18.79);
+    const FVector A = Barrel.TransformPosition(Upper);
+    const FVector B = Plunger.TransformPosition(Lower);
+    const FVector Scale(1., 1., (A-B).Size() / (bFront ? 1.686 : 3.264));
+    Spring->SetRelativeTransform(FTransform(FQuat::FindBetweenVectors(FVector::UpVector, A-B), (A+B)*.5, Scale));
+}
+
+void UB74PresentationComponent::ToggleInspection()
+{
+    if (bInspecting)
+    {
+        ExitInspection();
+        return;
+    }
+    if (!Player.IsValid() || !Source.IsValid() || GetWorld()->IsPaused() ||
+        Source->GetComponentVelocity().SizeSquared() > 9.) return;
+
+    // The orbit camera is independent of the vehicle camera and the stand.
+    // Pause the solo simulation so inspection cannot affect the next pass.
+    Camera = GetWorld()->SpawnActor<ACameraActor>();
+    if (!Camera.IsValid()) return;
+    if (!Player->SetPause(true))
+    {
+        Camera->Destroy();
+        return;
+    }
+    bInspecting = true;
+    bPreviousMoveableCamera = GetWorld()->bIsCameraMoveableWhenPaused;
+    GetWorld()->bIsCameraMoveableWhenPaused = true;
+    PreviousView = Player->GetViewTarget();
+    Controls->bBlockInput = true;
+    auto* Lens = Camera->GetCameraComponent();
+    Lens->SetConstraintAspectRatio(false);
+    Lens->bOverrideAspectRatioAxisConstraint = true;
+    Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
+    Player->SetViewTarget(Camera.Get());
+    Orbit(0, 0, 0);
+    FitBodywork();
+
+    if (auto* Viewport = GetWorld()->GetGameViewport())
+    {
+        const TWeakObjectPtr<UB74PresentationComponent> Vehicle(this);
+        SAssignNew(Overlay, SVerticalBox)
+        .Visibility(EVisibility::HitTestInvisible)
+        + SVerticalBox::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0, 0, 0, 28)
+        [
+            SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+            .BorderBackgroundColor(FLinearColor(.012f, .019f, .027f, .93f))
+            .Padding(FMargin(20, 11))
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 22, 0)
+                [
+                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+                    .ColorAndOpacity(FLinearColor(.31f, .84f, 1.f))
+                    .Text_Lambda([Vehicle]
+                    {
+                        if (!Vehicle.IsValid()) return FText();
+                        return FText::FromString(Vehicle->bCustomAero ? TEXT("B74.2   /   SWITCHBACK")
+                                                                      : TEXT("B74.2   /   STOCK"));
+                    })
+                ]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                [
+                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
+                    .Text_Lambda([Vehicle]
+                    {
+                        const bool bFitted = Vehicle.IsValid() && Vehicle->bShellOn;
+                        return FText::FromString(FString::Printf(
+                            TEXT("Drag   Orbit      Scroll   Zoom      B   %s      V   Swap kit      I   Resume"),
+                            bFitted ? TEXT("Remove shell") : TEXT("Fit shell")));
+                    })
+                ]
+            ]
+        ];
+        Viewport->AddViewportWidgetContent(Overlay.ToSharedRef(), 20);
+    }
+}
+
+void UB74PresentationComponent::Orbit(float YawDelta, float PitchDelta, float ZoomSteps)
+{
+    if (!bInspecting || !Camera.IsValid() || !Source.IsValid() || !Player.IsValid()) return;
+    Azimuth = FRotator::NormalizeAxis(Azimuth + YawDelta);
+    Elevation = FMath::Clamp(Elevation + PitchDelta, 3.f, 89.f);
+    Distance = FMath::Clamp(Distance * FMath::Pow(.88f, ZoomSteps), 22.f, 125.f);
+
+    const FTransform Chassis = Source->GetSocketTransform(ChassisSocket);
+    const FVector Target = Chassis.TransformPosition(FVector(-.8, 0., 2.8));
+    const FVector Direction = Chassis.TransformVectorNoScale(FRotator(Elevation, Azimuth, 0).Vector());
+    // Keep the near plane clear of the closest tire. Use optical zoom for
+    // the final few steps so close-ups do not slice through the car.
+    // Allow for the full wheelbase in overhead views and ultrawide windows.
+    int32 Width, Height;
+    Player->GetViewportSize(Width, Height);
+    const float Aspect = FMath::Max(1.f, (9.f * Width) / (16.f * FMath::Max(1, Height)));
+    const float Lift = FMath::Sin(FMath::DegreesToRadians(Elevation));
+    const float FramedDistance = Distance * Aspect * (1.f + .4f * Lift * Lift * Lift);
+    const float Radius = FMath::Max(39.f, FramedDistance);
+    Camera->GetCameraComponent()->SetFieldOfView(40.f * FramedDistance / Radius);
+    Camera->SetActorLocationAndRotation(Target + Direction * Radius, (-Direction).Rotation());
+    if (!Player->ShouldPerformFullTickWhenPaused()) Player->UpdateCameraManager(0);
+}
+
+void UB74PresentationComponent::ToggleAero()
+{
+    if (!bInspecting) return;
+    bCustomAero = !bCustomAero;
+    FitBodywork();
+}
+
+void UB74PresentationComponent::ToggleShell()
+{
+    if (!bInspecting) return;
+    bShellOn = !bShellOn;
+    FitBodywork();
+}
+
+void UB74PresentationComponent::ExitInspection()
+{
+    if (!bInspecting) return;
+    bInspecting = false;
+    bShellOn = true;
+    if (IsValid(Controls)) Controls->bBlockInput = false;
+    if (Overlay && GetWorld()->GetGameViewport())
+        GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Overlay.ToSharedRef());
+    Overlay.Reset();
+    GetWorld()->bIsCameraMoveableWhenPaused = bPreviousMoveableCamera;
+    if (Player.IsValid())
+    {
+        if (Player->GetViewTarget() == Camera.Get())
+            Player->SetViewTarget(PreviousView.IsValid() ? PreviousView.Get() : GetOwner());
+        Player->SetPause(false);
+    }
+    if (Camera.IsValid()) Camera->Destroy();
+    Camera.Reset();
+    PreviousView.Reset();
+    FitBodywork();
+}

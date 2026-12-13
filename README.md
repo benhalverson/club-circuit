@@ -89,6 +89,10 @@ Play starts on the stand. The loaded buggy setup appears in the upper left. The 
 
 WASD and existing controller bindings remain active during adjustment. Press **F2** again to hide the outline and restore arrow-key driving. The game saves changes on key release or slider release in the local `DriverStand` SaveGame. Each map has its own entry. To author another stand, place one `/Game/ClubCircuit/Stand/BP_DriverStand` at floor height, point it toward the course, and set its defaults and travel limits in Details.
 
+### Inspect the buggy
+
+While stopped in either view, press **I** to inspect the B74.2. Drag with the left mouse button to orbit and scroll to zoom. **B** removes the shell, **V** swaps the body and wing, and **I** resumes driving. See the [B74.2 asset guide](Docs/B74/README.md) for the Blender source, in-game views and performance tests.
+
 ### Stand framing at the brake marker
 
 ![B74.2 crossing the orange 7 m brake marker from the driver’s stand](Docs/DriverStand.png)
