@@ -269,6 +269,10 @@ void SCarpetOverlay::Show(EDialog Mode)
         [ Button(TEXT("Demo    ·    Carpet club    ·    85 × 40 ft    Closed"), [this] {
             Confirm([this] { Editor->LoadDemo(); return true; });
         }) ];
+        Form->AddSlot().AutoHeight().Padding(0, 3)
+        [ Button(TEXT("Preset    ·    Nor-Cal Hobbies CCW    ·    85 × 40 ft    Closed"), [this] {
+            Confirm([this] { Editor->LoadNorCalCCW(); return true; });
+        }) ];
         const auto* Library = UCarpetLibrary::Read(Editor->LibrarySlot());
         if (!Library) Error = TEXT("Could not read saved layouts.");
         else for (const auto& Item : Library->Layouts)

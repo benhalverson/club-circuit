@@ -101,6 +101,20 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
     S.Center = {{-400,-300},{400,300},{400,-300},{-400,300}};
     Build();
     TestFalse(TEXT("Self-intersection"), G.CanDrive());
+    L = FCarpetLayout::NorCalCCW();
+    Build();
+    TestTrue(TEXT("Nor-Cal opens as a fresh editable copy"), L.IsReadable() && L.Id != FCarpetLayout::NorCalCCW().Id);
+    TestTrue(*FString::Printf(TEXT("Nor-Cal is drivable %s"), *G.Problem), G.CanDrive());
+    TestTrue(TEXT("Nor-Cal has three closed splines"), Center->IsClosedLoop() && Left->IsClosedLoop() && Right->IsClosedLoop());
+    TestTrue(TEXT("Nor-Cal starts facing left on the back straight"),
+        S.Start.Equals(FVector2D(21.5, -16) * CmPerFoot, .01) && S.Yaw == 180);
+    // The overhead editor draws positive Y down, so counterclockwise has negative area.
+    const auto& Route = G.Path(ECarpetPath::Center).Points;
+    double TwiceArea = 0;
+    for (int32 I = 1; I < Route.Num(); ++I)
+        TwiceArea += Route[I - 1] ^ Route[I];
+    TestTrue(TEXT("Nor-Cal runs counterclockwise"), TwiceArea < 0);
+
     L = FCarpetLayout::Demo();
     Build();
     TestTrue(*FString::Printf(TEXT("Demo hairpins and right angles %s"), *G.Problem), G.CanDrive());

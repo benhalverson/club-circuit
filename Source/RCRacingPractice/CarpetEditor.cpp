@@ -166,6 +166,11 @@ void ACarpetEditor::LoadDemo()
     if (!Stand) Install(FCarpetLayout::Demo(), true);
 }
 
+void ACarpetEditor::LoadNorCalCCW()
+{
+    if (!Stand) Install(FCarpetLayout::NorCalCCW(), true);
+}
+
 FString ACarpetEditor::LibrarySlot() const
 {
     return FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")) ? TEXT("CarpetTest") : TEXT("CarpetLayouts");
