@@ -45,8 +45,11 @@ def check():
     for i in range(4):
         assert tool.change_board(i//2, i%2+1, 0, 0., False)
     assert tool.change_board(0, 1, 0, .5, False)
-    assert tool.change_board(1, 0, 3, -2, False)
     assert tool.change_board(0, 0, 2, 13.5, False)
+    assert tool.change_board(1, 0, 3, -2, False)
+    # Camber changes the effective contact height. Recheck both targets.
+    assert tool.change_board(0, 0, 2, 13.5, False)
+    assert tool.change_board(1, 0, 3, -2, False)
     target = list(tool.board_readings())
     assert abs(target[2]-13.5)<.01 and abs(target[15]+2)<.01, target
     assert not tool.change_board(1, 0, 2, 250., False)
