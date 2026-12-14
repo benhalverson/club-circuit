@@ -412,7 +412,12 @@ void ACarpetEditor::DeleteHandle(ECarpetPath Path, int32 Index)
 
 bool ACarpetEditor::CanDrive() const
 {
-    return !Stand && !Preview && Geometry.CanDrive() && DriveCheck.Problem.IsEmpty() &&
+    return !Stand && StartReady();
+}
+
+bool ACarpetEditor::StartReady() const
+{
+    return !Preview && Geometry.CanDrive() && DriveCheck.Problem.IsEmpty() &&
         JumpCheck.Problem.IsEmpty() && !JumpCheck.bStartBlocked && BuggyClass && VehicleInput;
 }
 

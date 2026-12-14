@@ -19,10 +19,10 @@
 
 namespace
 {
-const FLinearColor Ink(.012f,.021f,.035f,.98f), Mint(.22f,.93f,.66f), Amber(1,.63f,.2f);
+const FLinearColor BoardInk(.012f,.021f,.035f,.98f), BoardMint(.22f,.93f,.66f), Amber(1,.63f,.2f);
 const TCHAR* CornerNames[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
 const FVector Bench(0,0,800);
-FText Label(const FString& S) { return FText::FromString(S); }
+FText BoardLabel(const FString& S) { return FText::FromString(S); }
 }
 
 class SB74Board final : public SCompoundWidget
@@ -109,17 +109,17 @@ public:
             Column->AddSlot().AutoHeight().Padding(0,Gap)[Widget];
         };
         auto Text=[&](TFunction<FString()> Get,FLinearColor Color,int Size=10) {
-            Add(SNew(STextBlock).Text_Lambda([Get]{return Label(Get());})
+            Add(SNew(STextBlock).Text_Lambda([Get]{return BoardLabel(Get());})
                 .Font(FCoreStyle::GetDefaultFontStyle("Bold",Size)).ColorAndOpacity(Color));
         };
         auto Row=[&]() { auto Box=SNew(SHorizontalBox); Add(Box); return Box; };
         auto Button=[](TSharedRef<SHorizontalBox> Box,FString Name,TFunction<void()> Act,TFunction<bool()> Selected={}) {
-            Box->AddSlot().FillWidth(1).Padding(1,0)[SNew(SButton).Text(Label(Name))
+            Box->AddSlot().FillWidth(1).Padding(1,0)[SNew(SButton).Text(BoardLabel(Name))
                 .HAlign(HAlign_Center).ContentPadding(FMargin(3,5))
-                .ButtonColorAndOpacity_Lambda([Selected]{return FSlateColor(Selected && Selected()?Mint:FLinearColor::White);})
+                .ButtonColorAndOpacity_Lambda([Selected]{return FSlateColor(Selected && Selected()?BoardMint:FLinearColor::White);})
                 .OnClicked_Lambda([Act]{Act();return FReply::Handled();})];
         };
-        Text([] {return TEXT("B74.2    /    SETUP BOARD");},Mint,14);
+        Text([] {return TEXT("B74.2    /    SETUP BOARD");},BoardMint,14);
         auto Views=Row();
         const TCHAR* Names[]={TEXT("Orbit"),TEXT("Front"),TEXT("Rear"),TEXT("Side"),TEXT("Top")};
         for (int I=0;I<5;++I) Button(Views,Names[I],[this,I]{Preset(I);});
@@ -132,12 +132,12 @@ public:
         for (int I=0;I<2;++I) Button(Axles,I?TEXT("Rear"):TEXT("Front"),[this,I]{Axle=I;},[this,I]{return Axle==I;});
         const TCHAR* Options[]={TEXT("Both"),TEXT("Left"),TEXT("Right")};
         for (int I=0;I<3;++I) Button(Sides,Options[I],[this,I]{Side=I;},[this,I]{return Side==I;});
-        Text([] {return TEXT("ENTER A TARGET  /  TURN AN ADJUSTER");},Mint);
+        Text([] {return TEXT("ENTER A TARGET  /  TURN AN ADJUSTER");},BoardMint);
         const TCHAR* Fields[]={TEXT("Collar  mm"),TEXT("Link  mm"),TEXT("Height  mm"),TEXT("Camber  °")};
         for (int I:{2,3,0,1})
         {
             auto Box=Row();
-            Box->AddSlot().VAlign(VAlign_Center).FillWidth(2.3)[SNew(STextBlock).Text(Label(Fields[I]))
+            Box->AddSlot().VAlign(VAlign_Center).FillWidth(2.3)[SNew(STextBlock).Text(BoardLabel(Fields[I]))
                 .ColorAndOpacity_Lambda([this,I]{return FSlateColor(I==Tool?Amber:FLinearColor::White);})];
             Box->AddSlot().FillWidth(1.7)[SNew(SEditableTextBox).Text_Lambda([this,I]{
                 int Index=Axle*2+(Side==2);
@@ -145,8 +145,8 @@ public:
                     const auto& A=Draft.suspension.corner[J];
                     return I==0?A.collar:I==1?A.length:I==2?Current.height[J]:Current.camber[J];
                 };
-                if (!Side && FMath::Abs(Value(Index)-Value(Index+1))>.005) return Label(TEXT("Mixed"));
-                return Label(FString::Printf(TEXT("%.2f"),Value(Index)));
+                if (!Side && FMath::Abs(Value(Index)-Value(Index+1))>.005) return BoardLabel(TEXT("Mixed"));
+                return BoardLabel(FString::Printf(TEXT("%.2f"),Value(Index)));
             })
                 .SelectAllTextWhenFocused(true).OnTextCommitted_Lambda([this,I](const FText& T,ETextCommit::Type How){
                     if (How!=ETextCommit::OnEnter) return;
@@ -159,7 +159,7 @@ public:
                 Change(Axle,Side,I,Sign*(I==1?.05:.1),true);
             });
         }
-        Text([] {return TEXT("BEFORE → SETTLED    /    HEIGHT & CAMBER");},Mint);
+        Text([] {return TEXT("BEFORE → SETTLED    /    HEIGHT & CAMBER");},BoardMint);
         for (int I=0;I<4;++I) Text([this,I]{return Readout(I);},FLinearColor::White);
         Text([this]{return Notice.IsEmpty()?FString(TEXT("Body-on mass   /   1.62 kg")):Notice;},Amber);
         auto Reset=Row();
@@ -175,7 +175,7 @@ public:
         Button(Exit,TEXT("Cancel"),[this]{if (Editor.IsValid()) Editor->CloseBoard(false);});
         Button(Exit,TEXT("Save & Drive"),[this]{if (Editor.IsValid()) Editor->CloseBoard(true);},[]{return true;});
         ChildSlot.HAlign(HAlign_Left)[SNew(SBox).WidthOverride(340)
-            [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(Ink).Padding(15)
+            [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(BoardInk).Padding(15)
                 [SNew(SScrollBox)+SScrollBox::Slot()[Column]]]];
     }
 
@@ -219,7 +219,7 @@ public:
         for (auto M:Markers(G))
         {
             bool Active=Axle==M.Corner/2 && (!Side || Side==1+M.Corner%2) && Tool==M.Kind;
-            FLinearColor C=Active?Amber:M.Kind?Mint:FLinearColor(.27f,.74f,1);
+            FLinearColor C=Active?Amber:M.Kind?BoardMint:FLinearColor(.27f,.74f,1);
             float R=Active?12:9;
             auto Square=[&](int L,float Size,FLinearColor Color){
                 FVector2f Half(Size,Size);
@@ -227,7 +227,7 @@ public:
                     FCoreStyle::Get().GetBrush("WhiteBrush"),ESlateDrawEffect::None,Color);
             };
             Square(Layer,R,C);
-            Square(Layer+1,R-2,Ink);
+            Square(Layer+1,R-2,BoardInk);
             FSlateDrawElement::MakeText(Out,Layer+2,G.ToPaintGeometry(FVector2f(16,16),
                 FSlateLayoutTransform(M.Screen-FVector2f(4,7))),FString(M.Kind?TEXT("L"):TEXT("C")),
                 FCoreStyle::GetDefaultFontStyle("Bold",9),ESlateDrawEffect::None,C);
@@ -345,7 +345,7 @@ bool ACarpetEditor::CloseBoard(bool bDrive)
     if (!Board) return false;
     if (bDrive)
     {
-        if (!Geometry.CanDrive() || !DriveCheck.Problem.IsEmpty() || !JumpCheck.Problem.IsEmpty() || JumpCheck.bStartBlocked)
+        if (!StartReady())
         {
             Board->Notice=TEXT("A clear track start is required to drive");
             return false;

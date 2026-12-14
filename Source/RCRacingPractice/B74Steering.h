@@ -154,13 +154,18 @@ inline bool Close(Rotation& rot,Point ball,Point fixed,double length,double& err
     return error<.1;
 }
 
+inline bool Swing(const Geometry& g,double mm,Rotation& arm)
+{
+    arm={g.hinge,g.pin};
+    Point v=g.lower-g.hinge;
+    Point r=v-g.pin*g.pin.Dot(v);
+    return Intersection(r.z,g.pin.Cross(r).z,r.z+mm,arm);
+}
+
 inline bool Carrier(Upright& u,const SuspensionSetup& setup,int i,double mm,double& error)
 {
     auto g=Suspension(i);
-    u.arm={g.hinge,g.pin};
-    Point v=g.lower-g.hinge;
-    Point r=v-g.pin*g.pin.Dot(v);
-    if (!Intersection(r.z,g.pin.Cross(r).z,r.z+mm,u.arm)) return false;
+    if (!Swing(g,mm,u.arm)) return false;
     u.travel=u.arm.Move(g.lower)-g.lower;
     u.camber={g.lower,g.pin};
     if (!Close(u.camber,g.upper,setup.Mount(i)-u.travel,setup.corner[i].length,error)) return false;

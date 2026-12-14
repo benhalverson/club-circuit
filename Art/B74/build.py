@@ -211,14 +211,15 @@ for lod in (3,2,1,0):
     create_wheels(add,lod)
     create_electronics(add,lod)
     for g,pieces in sorted(by_group.items()):
+        if '--collars' in sys.argv and not g.startswith(('Collar_', 'Shock_')):continue
         if '--steering' in sys.argv and g not in steering:continue
         if '--horn-only' in sys.argv and g!='Horn':continue
         if '--master-only' not in sys.argv:export(g,lod,pieces)
     print('LOD',lod,len(by_group),flush=True)
 if report:
     report={g:v[::-1] for g,v in report.items()}
-    if '--steering' in sys.argv or '--horn-only' in sys.argv:
+    if any(flag in sys.argv for flag in ('--steering','--horn-only','--collars')):
         report={**json.loads((root/'triangles.json').read_text()),**report}
     (root/'triangles.json').write_text(json.dumps(report,indent=2),newline='\n')
     print('ACTIVE CUSTOM TRIANGLES', [sum(v[l] for g,v in report.items() if 'Stock' not in g and len(v)>l) for l in range(4)])
-master()
+if '--collars' not in sys.argv:master()

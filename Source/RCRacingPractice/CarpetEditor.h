@@ -91,6 +91,7 @@ public:
 private:
     friend class SCarpetOverlay;
     TSharedPtr<class SB74Board> Board;
+    bool StartReady() const;
     void RemoveBoard();
     void OpenDrivingBoard() { OpenBoard(); }
     friend class FCarpetInteractionTest;

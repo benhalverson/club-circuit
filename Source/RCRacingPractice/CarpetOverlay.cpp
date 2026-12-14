@@ -23,7 +23,7 @@ namespace
         virtual FReply OnMouseButtonDoubleClick(const FGeometry&, const FPointerEvent&) override { return FReply::Handled(); }
     };
 
-    const FLinearColor Panel(.013f, .022f, .034f, .96f);
+    const FLinearColor PanelColor(.013f, .022f, .034f, .96f);
     const FLinearColor Mint(.24f, .92f, .62f);
 
     FText Text(const FString& Value) { return FText::FromString(Value); }
@@ -160,7 +160,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     // Child buttons receive clicks first. Stop unhandled panel clicks here
     // before they bubble up to the drawing surface.
     auto EditorPanel = [this, Brush](FName WidgetTag) {
-        return SNew(SCarpetPanel).Tag(WidgetTag).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(7)
+        return SNew(SCarpetPanel).Tag(WidgetTag).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(7)
             .Visibility_Lambda([this] { return Editor.IsValid() && !Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed; });
     };
     auto Toolbar = EditorPanel(TEXT("CarpetToolbar"));
@@ -205,7 +205,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             .Visibility_Lambda([this] { return Dialog == EDialog::None ? EVisibility::Collapsed : EVisibility::Visible; })
             .HAlign(HAlign_Center).VAlign(VAlign_Center)
             [
-                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(18)
+                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(18)
                 [
                     SNew(SBox).WidthOverride_Lambda([this] { return FOptionalSize(Dialog == EDialog::Profile ? 740 : 430); })
                     .MaxDesiredHeight_Lambda([this] { return FOptionalSize(Dialog == EDialog::Profile ? 640 : 430); })

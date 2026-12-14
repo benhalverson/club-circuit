@@ -56,7 +56,7 @@ private:
     struct FCorner
     {
         FName Socket;
-        UStaticMeshComponent *Wheel, *Arm, *Hub, *Link, *Shaft, *Spring, *Shock, *Rod, *Tie;
+        UStaticMeshComponent *Wheel, *Arm, *Hub, *Link, *Shaft, *Spring, *Shock, *Rod, *Collar, *Tie;
         void Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved,const B74::SuspensionSetup& Settings) const;
     };
 

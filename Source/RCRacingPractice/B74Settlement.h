@@ -16,16 +16,10 @@ inline double Ratio(const Geometry& g,const Rotation& arm)
 inline double Spring(int i,double travel,double collar)
 {
     auto g=Suspension(i);
-    auto arm=[&](double mm) {
-        Rotation a{g.hinge,g.pin};
-        Point v=g.lower-g.hinge;
-        Point r=v-g.pin*g.pin.Dot(v);
-        Intersection(r.z,g.pin.Cross(r).z,r.z+mm,a);
-        return a;
-    };
-    auto current=arm(travel);
-    double compression=(g.top-arm(-Droop).Move(g.foot)).Length()-(g.top-current.Move(g.foot)).Length();
-    double nominal=Ratio(g,arm(-4));
+    Rotation current,freeSeat,reference;
+    if (!Swing(g,travel,current) || !Swing(g,-Droop,freeSeat) || !Swing(g,-4,reference)) return 0;
+    double compression=(g.top-freeSeat.Move(g.foot)).Length()-(g.top-current.Move(g.foot)).Length();
+    double nominal=Ratio(g,reference);
     return std::max(0.,compression+collar)*WheelRate*Ratio(g,current)/(nominal*nominal);
 }
 
@@ -117,29 +111,63 @@ inline bool Adjust(Setup& s,Reading& out,int axle,int side,Field field,double va
     Setup draft=s;
     Reading r;
     if (!Settle(s,r)) return false;
-    double goal[4]{};
-    for (int pass=0;pass<24;++pass)
+    const int first=axle*2+(side==2), count=side?1:2;
+    bool height=field==Field::Height;
+    auto adjuster=[&](Setup& model,int j)->double& {
+        auto& a=model.suspension.corner[first+j];
+        return height || field==Field::Collar?a.collar:a.length;
+    };
+    if (field==Field::Collar || field==Field::Length)
     {
-        bool done=true;
-        for (int i=axle*2;i<axle*2+2;++i)
-        {
-            if (side && side!=1+i%2) continue;
-            auto& a=draft.suspension.corner[i];
-            bool height=field==Field::Height;
-            double measurement=height?r.height[i]:r.camber[i];
-            if (!pass) goal[i]=value+(relative?measurement:0);
-            double error=goal[i]-measurement;
-            if (field==Field::Collar) a.collar=value+(relative?a.collar:0);
-            else if (field==Field::Length) a.length=value+(relative?a.length:0);
-            else if (std::abs(error)>.002)
-            {
-                if (height) a.collar+=error*Ratio(Suspension(i),r.pose.Wheel(i).arm)*(side?1.45:.8);
-                else a.length+=error*.46;
-                done=false;
-            }
-        }
+        for (int j=0;j<count;++j)
+            adjuster(draft,j)=value+(relative?adjuster(s,j):0);
         if (!Settle(draft,r)) return false;
-        if (done) { s=draft; out=r; return true; }
+        s=draft;
+        out=r;
+        return true;
+    }
+    auto measured=[&](const Reading& state,int j){
+        return height?state.height[first+j]:state.camber[first+j];
+    };
+    double goal[2]{};
+    for (int j=0;j<count;++j) goal[j]=value+(relative?measured(r,j):0);
+    // Solve both targets together. A one-sided preload changes the opposite
+    // reading through chassis roll, even with its adjuster held still.
+    for (int pass=0;pass<12;++pass)
+    {
+        double error[2]{},slope[2][2]={{1,0},{0,1}};
+        for (int j=0;j<count;++j) error[j]=goal[j]-measured(r,j);
+        if (std::max(std::abs(error[0]),std::abs(error[1]))<.002)
+        {
+            s=draft;
+            out=r;
+            return true;
+        }
+        for (int j=0;j<count;++j)
+        {
+            Reading sample;
+            Setup probe=draft;
+            double step=.005;
+            adjuster(probe,j)+=step;
+            if (!Settle(probe,sample))
+            {
+                step=-step;
+                adjuster(probe,j)=adjuster(draft,j)+step;
+                if (!Settle(probe,sample)) return false;
+            }
+            for (int k=0;k<count;++k) slope[k][j]=(measured(sample,k)-measured(r,k))/step;
+        }
+        double determinant=slope[0][0]*slope[1][1]-slope[1][0]*slope[0][1];
+        if (std::abs(determinant)<1e-8) return false;
+        bool moved=false;
+        for (double fraction=1;fraction>=.03125;fraction*=.5)
+        {
+            Setup next=draft;
+            adjuster(next,0)+=fraction*(error[0]*slope[1][1]-error[1]*slope[0][1])/determinant;
+            if (count==2) adjuster(next,1)+=fraction*(error[1]*slope[0][0]-error[0]*slope[1][0])/determinant;
+            if (Settle(next,r)) { draft=next; moved=true; break; }
+        }
+        if (!moved) return false;
     }
     return false;
 }

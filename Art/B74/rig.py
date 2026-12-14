@@ -83,6 +83,9 @@ def setup(buggy, spring_pose):
         foot.parent=arm
         cap=empty('Cap '+corner,top)
         barrel=along('Shock',top,bottom,foot)
+        ring=group('Collar')
+        ring.parent=barrel
+        ring.matrix_parent_inverse=barrel.matrix_world.inverted()
         rod=along('Rod',bottom,top,cap)
         rod.parent=arm
         rod.location=bottom-base

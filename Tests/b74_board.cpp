@@ -38,5 +38,16 @@ int main()
             assert(std::abs(Contact(u,normal).Dot(normal)+r.heave)<.01);
         }
     }
+    for (int axle:{0,1})
+    {
+        Reading r;
+        Setup s;
+        assert(Adjust(s,r,axle,1,Field::Collar,.5));
+        assert(Adjust(s,r,axle,0,Field::Height,13));
+        for(int i=2*axle;i<2*axle+2;++i) assert(std::abs(r.height[i]-13)<.003);
+    }
+    Reading close;
+    Setup s;
+    assert(Adjust(s,close,0,1,Field::Camber,-5.79));
     std::cout<<"B74 BOARD MECHANICS PASSED\n";
 }

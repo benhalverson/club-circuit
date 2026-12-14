@@ -113,7 +113,7 @@ UB74PresentationComponent::UB74PresentationComponent()
         Reference(Name);
     for (const TCHAR* Corner : CornersByAxle)
         for (const TCHAR* Group : { TEXT("Wheel"), TEXT("Arm"), TEXT("Hub"), TEXT("Link"),
-                TEXT("Shaft"), TEXT("Spring"), TEXT("Shock"), TEXT("Rod") })
+                TEXT("Shaft"), TEXT("Spring"), TEXT("Shock"), TEXT("Rod"), TEXT("Collar") })
             Reference(FString::Printf(TEXT("%s_%s"), Group, Corner));
 }
 
@@ -151,7 +151,7 @@ bool UB74PresentationComponent::BuildParts(USceneComponent* Parent,FName Socket)
         auto Part = [&](const TCHAR* Group) { return Parts.FindChecked(FName(*(Group + Suffix))).Get(); };
         Corners[i] = { FName(*(TEXT("Phys_Wheel") + Suffix)), Part(TEXT("Wheel")), Part(TEXT("Arm")),
             Part(TEXT("Hub")), Part(TEXT("Link")), Part(TEXT("Shaft")), Part(TEXT("Spring")),
-            Part(TEXT("Shock")), Part(TEXT("Rod")), i < 2 ? Part(TEXT("Tie")) : nullptr };
+            Part(TEXT("Shock")), Part(TEXT("Rod")), Part(TEXT("Collar")), i < 2 ? Part(TEXT("Tie")) : nullptr };
     }
     return true;
 }
@@ -365,7 +365,10 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     // pitch changes between the fixed preload collar and the moving cup.
     const FVector Upper = bFront ? CAD(37.62, 322.36, 43.76) : CAD(45.91, 50.26, 45.35);
     const FVector Lower = bFront ? CAD(46.79, 326.86, 30.35) : CAD(64.71, 47.62, 18.79);
-    const FVector A = Barrel.TransformPosition(Upper)+(Foot-Top).GetSafeNormal()*(.1*Settings.corner[Index].collar);
+    FTransform Seat=Barrel;
+    Seat.AddToTranslation((Foot-Top).GetSafeNormal()*(.1*Settings.corner[Index].collar));
+    Collar->SetRelativeTransform(Seat);
+    const FVector A = Seat.TransformPosition(Upper);
     const FVector B = Plunger.TransformPosition(Lower);
     const FVector Scale(1., 1., (A-B).Size() / (bFront ? 1.686 : 3.264));
     Spring->SetRelativeTransform(FTransform(FQuat::FindBetweenVectors(FVector::UpVector, A-B), (A+B)*.5, Scale));
