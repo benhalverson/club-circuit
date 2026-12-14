@@ -15,13 +15,15 @@ B74::Setup LoadB74Setup(FString* Identity)
     if (UseSlot() && UGameplayStatics::DoesSaveGameExist(Slot(),0))
     {
         auto* Data=Cast<UB74BoardSave>(UGameplayStatics::LoadGameFromSlot(Slot(),0));
-        if (Data && (Data->Version==1 || (Data->Version==2 && Data->Holes.Num()==2 && Data->Spacers.Num()==2)) && Data->Revision.IsValid() &&
+        const bool HasMounts=Data && Data->Holes.Num()==2 && Data->Spacers.Num()==2;
+        const bool Legacy=Data && Data->Version==1 && Data->Holes.IsEmpty() && Data->Spacers.IsEmpty();
+        if (Data && (Legacy || (HasMounts && (Data->Version==1 || Data->Version==2))) && Data->Revision.IsValid() &&
             Data->Links.Num()==4 && Data->Collars.Num()==4 &&
             Data->Left>=0 && Data->Left<=108 && Data->Right>=0 && Data->Right<=107)
         {
             B74::Setup Candidate{Data->Left,Data->Right,Data->Inner};
             for (int I=0;I<4;++I) Candidate.suspension.corner[I]={Data->Collars[I],Data->Links[I]};
-            if (Data->Version==2)
+            if (HasMounts)
                 for (int I=0;I<2;++I) Candidate.suspension.front[I]={Data->Holes[I],Data->Spacers[I]};
             B74::Reading Reading;
             if (B74::Settle(Candidate,Reading))
@@ -66,6 +68,7 @@ bool SaveB74Setup(const B74::Setup& Setup)
     B74::Reading Reading;
     if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
     auto* Data=NewObject<UB74BoardSave>();
+    Data->Version=2;
     Data->Revision=FGuid::NewGuid();
     Data->Left=Setup.leftEPA;
     Data->Right=Setup.rightEPA;

@@ -8,7 +8,9 @@ class UB74BoardSave : public USaveGame
 {
     GENERATED_BODY()
 public:
-    UPROPERTY() int32 Version=2;
+    // UE omits values equal to the class default. Original saves have
+    // no version tag, so keep their read default stable across upgrades.
+    UPROPERTY() int32 Version=1;
     UPROPERTY() TArray<int32> Holes;
     UPROPERTY() TArray<int32> Spacers;
     UPROPERTY() FGuid Revision;
