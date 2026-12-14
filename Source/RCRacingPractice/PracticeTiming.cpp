@@ -85,7 +85,7 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
     LastTime = S.Time;
     if (!Lane.OnCourse(S.Position))
     {
-        if (Previous)
+        if (Previous && !BeforeExit)
         {
             BeforeExit = Previous;
             ExitStart = LapStart;
@@ -94,7 +94,8 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
         Invalidate();
         return;
     }
-    BeforeExit.Reset();
+    // A crash can bounce back into the lane while the driver reaches
+    // for Marshal. Preserve its original exit until a fresh lap begins.
     const double Current = Station(Lane.Paths[0], S.Position);
     const double Side = (S.Position - Gate.Center) | Gate.Forward;
     if (Previous)
@@ -133,6 +134,7 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
                         if (LapStart >= 0)
                             Run.Laps.Add(FPracticeLap{Run.Laps.Num()+1, LapStart, Crossing-LapStart});
                         LapStart = Crossing;
+                        BeforeExit.Reset();
                         Travel = Advance*(1.-Alpha);
                     }
                 }
@@ -146,8 +148,8 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
 
 TOptional<FVector2D> FPracticeClock::LastOnCourse() const
 {
-    if (Previous) return Previous->Position;
     if (BeforeExit) return BeforeExit->Position;
+    if (Previous) return Previous->Position;
     return {};
 }
 
@@ -167,9 +169,12 @@ void FPracticeClock::MarshalAt(FVector2D Position, const FCarpetGeometry& Lane, 
         if (Delta < -Arc.Last()*.5) Delta += Arc.Last();
         Travel += FMath::Min(0., Delta);
     }
-    Previous.Reset();
+    // Seed the new segment at the actual recovery pose. The reset itself
+    // never crosses the gate. A short remaining run-up still counts.
+    Previous = FPracticeSample{LastTime,Position,0.};
+    PreviousArc = Station(Lane.Paths[0], Position);
     BeforeExit.Reset();
-    bArmed = false;
+    bArmed = ((Position-Gate.Center)|Gate.Forward) < 0.;
 }
 
 FString FPracticeClock::Status(double Elapsed, const UPracticeRun& Run) const

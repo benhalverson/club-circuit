@@ -103,9 +103,13 @@ void ACarpetEditor::Tick(float DeltaSeconds)
         auto* PC = GetWorld()->GetFirstPlayerController();
         if (!PC || !PC->PlayerInput || !PC->GetLocalPlayer() || !GetWorld()->GetGameViewport()) return;
         Player = PC;
-        if (const auto* Settings = Cast<UPracticePreferences>(UGameplayStatics::LoadGameFromSlot(LibrarySlot()+TEXT("_Practice"), 0)))
-            if (FMath::IsFinite(Settings->MarshalDelay))
+        const auto SettingsSlot = LibrarySlot()+TEXT("_Practice");
+        if (UGameplayStatics::DoesSaveGameExist(SettingsSlot,0))
+        {
+            const auto* Settings = Cast<UPracticePreferences>(UGameplayStatics::LoadGameFromSlot(SettingsSlot, 0));
+            if (Settings && FMath::IsFinite(Settings->MarshalDelay))
                 Delay = FMath::RoundToDouble(FMath::Clamp(Settings->MarshalDelay,0.,30.)*2.)*.5;
+        }
         Carpet->SetMaterial(0, CarpetSurface);
         Carpet->SetPhysMaterialOverride(CarpetGrip);
         Paint->SetMaterial(0, StripeSurface);

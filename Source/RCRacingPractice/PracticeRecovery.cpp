@@ -149,7 +149,8 @@ bool ACarpetEditor::RestartAt(const FCarpetSketch& Pose)
     if (ActiveRun) Current->StartTiming();
     Player->UnPossess();
     Old->Destroy();
-    Player->FlushPressedKeys();
+    // Preserve button edges through possession. Flushing inputs here invents
+    // a release while the driver is still holding the retry button.
     Player->Possess(Buggy);
     return true;
 }
@@ -163,7 +164,7 @@ bool ACarpetEditor::Marshal()
     UpdateTiming();
     const auto From = FVector2D(Buggy->GetActorLocation());
     const auto Anchor = Clock.LastOnCourse();
-    RecoveryPose=PracticeRecovery::FindPose(Layout,Geometry,*TimingLoop,Anchor ? Anchor.GetValue() : Layout.Sketch.Start);
+    RecoveryPose=PracticeRecovery::FindPose(Layout,Geometry,*TimingLoop,Anchor ? Anchor.GetValue() : From);
     if (!RecoveryPose)
     {
         RecoveryNotice=TEXT("   No clear marshal position");
