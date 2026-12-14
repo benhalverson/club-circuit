@@ -104,6 +104,12 @@ if '-MeshOnly' in cmd:
     mats={key:assets.load_asset(hero+'/Materials/M_B74_'+key) for key in ['Shell','Parts']}
 else:
     mats={key:material(key) for key in ['Shell','Parts']}
+# The setup board and vehicle use a single instanced washer mesh.
+parts=mats['Parts']
+if not parts.get_editor_property('used_with_instanced_static_meshes'):
+    parts.set_editor_property('used_with_instanced_static_meshes',True)
+    edit.recompile_material(parts)
+    assert assets.save_loaded_asset(parts,False)
 if '-TexturesOnly' not in cmd:
     files=sorted((art/'FBX'/'LOD0').glob('SM_B74_*.fbx'))
     assert len(files)==57
