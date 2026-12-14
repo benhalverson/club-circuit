@@ -60,14 +60,14 @@ namespace
                 return FReply::Handled();
             FProfileView View(G.GetLocalSize(), Jump->Profile);
             const Point Mouse = G.AbsoluteToLocal(E.GetScreenSpacePosition());
-            double Radius = 12;
+            double GrabRadius = 12;
             for (const auto& Candidate : Handles())
             {
                 const double D = Point::Distance(View.Pixel(Candidate.Position), Mouse);
-                if (D > Radius) continue;
+                if (D > GrabRadius) continue;
                 Handle = Candidate.Kind;
                 Offset = Candidate.Position - (Mouse - View.Origin)/View.Scale;
-                Radius = D;
+                GrabRadius = D;
             }
             if (Handle == EHandle::None) return FReply::Handled();
             Frozen = View;

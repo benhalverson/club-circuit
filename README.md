@@ -120,6 +120,14 @@ Press **N** for [Flysky NB4 and NB4 Pro+ USB setup](Docs/B74/Flysky.md). In setu
 
 Press **K** while driving the B74.2 for a live body-off steering view. Use **1 / 2** for left EPA, **3 / 4** for right EPA, **5** to switch horn holes and **0** to reset. Press **K** again to restore the driving camera. Xbox and keyboard share these settings.
 
+### Setup board
+
+Choose **Setup board** in the layout editor or press **F3** while driving a layout. The run pauses. Drag the view to orbit, right-drag to pan, scroll to zoom or pick a camera preset. **Body off** exposes the adjusters while retaining body-on mass. Drag a C marker to move one spring collar or L for a turnbuckle. Choose Both to edit an axle together. Type a value and press Enter, or use the step buttons. Height and camber solve for the same collars and ball-to-ball lengths as the manual controls. Positive camber means top out.
+
+Every edit rebalances the four corners. Heights are in millimetres at the underside of the plate at the axle stations, 32 mm either side of centre. A positive collar reading is travel toward the spring cup from Fusion zero. **Cancel** discards edits. **Save & Drive** saves the adjusters with the steering settings in `B74Board.sav` and starts at the layout start on the stand. A clear start is required.
+
+The Fusion pivots, shock motion ratios, tire inclination and a force balance at 1.62 kg determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The suspension model keeps the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
+
 The [mechanical steering model](Docs/B74/Steering.md) drives the front wheels through a ProTek 160T at 7.4 V, the PTK-7819-BK horn, both bellcranks, rack and fixed-length rods. The shaft travel and servo motion are provisional pending measurements on the assembled car.
 
 ### Driver’s stand

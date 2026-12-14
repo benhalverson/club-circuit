@@ -51,6 +51,7 @@ public:
 
 private:
     friend class SStandOverlay;
+    friend class ACarpetEditor;
     void AttachPlayer(APlayerController* Player);
     void ChangePawn(APawn* Pawn);
     void Track(const FVector& Chassis, float DeltaSeconds);

@@ -11,7 +11,7 @@ While driving, press **K** to remove the shell and view the steering from above.
 | 5 | Move the linkage ball between the outer 20 mm and inner 16.5 mm holes |
 | 0 | Restore both endpoints to 100% and select the outer hole |
 
-The game saves this B74 setup in the local GameUserSettings.ini under B74.Steering. Automated runs with `-CarpetTest` bypass that file. Each EPA scales the requested shaft excursion before servo motion. Changing holes keeps the connecting rod length fixed, which may shift neutral. The [Flysky input](Flysky.md) selects `B74::Source::Radio` to bypass local EPA. Both paths enforce the same stops.
+The game reads legacy `GameUserSettings.ini` values under `B74.Steering` until the first save. The board and steering panel share `B74Board.sav`. Automated runs with `-CarpetTest` bypass both user files. Each EPA scales the requested shaft excursion before servo motion. Changing holes keeps the connecting rod length fixed, which may shift neutral. The [Flysky input](Flysky.md) selects `B74::Source::Radio` to bypass local EPA. Both paths enforce the same stops.
 
 ## Current calibration status
 

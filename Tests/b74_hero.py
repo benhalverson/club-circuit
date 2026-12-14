@@ -102,8 +102,7 @@ def wheel_check(parts, car):
     # offset or an incorrect rotation pivot is visible in the socket error.
     for corner, pivot in centers.items():
         pose = parts["Wheel_" + corner].get_world_transform()
-        target = (parts["Hub_" + corner].get_world_transform().transform_location(pivot)
-                  if corner.startswith("F") else car.mesh.get_socket_location("Phys_Wheel_" + corner))
+        target = parts["Hub_" + corner].get_world_transform().transform_location(pivot)
         error = (pose.transform_location(pivot) - target).length()
         assert error < .01, f"{corner} wheel offset {error * 10:.4f} mm"
     pose = parts["Wheel_FL"].get_world_transform()
@@ -144,7 +143,7 @@ def check():
     expected = {"Chassis", "Electronics", "ShellCustom", "WingCustom", "ShellStock", "WingStock", "Tie_FL", "Tie_FR"}
     expected.update({"Horn", "HornBall", "ServoLink", "CrankL", "CrankR", "Rack", "Caster_FL", "Caster_FR"})
     for corner in centers:
-        for group in ("Wheel", "Arm", "Hub", "Link", "Shaft", "Spring", "Shock", "Rod"):
+        for group in ("Wheel", "Arm", "Hub", "Link", "Shaft", "Spring", "Shock", "Rod", "Collar"):
             expected.add(group + "_" + corner)
     assert expected == set(parts), f"Unexpected or missing meshes {expected.symmetric_difference(parts)}"
     # Validate imported geometry itself as well as the animated transforms.

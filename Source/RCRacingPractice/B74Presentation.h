@@ -4,7 +4,7 @@
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "B74Presentation.generated.h"
 
-namespace B74 { struct Upright; }
+namespace B74 { struct Upright; struct Pose; struct SuspensionSetup; }
 class ACameraActor;
 class UEnhancedInputComponent;
 class UInputMappingContext;
@@ -39,6 +39,9 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* Tick) override;
 
+    bool BuildParts(USceneComponent* Parent,FName Socket);
+    void ShowPose(const B74::Pose& Pose,const B74::SuspensionSetup& Settings,bool Shell);
+
     UFUNCTION(BlueprintCallable, Category="B74") void ToggleInspection();
     UFUNCTION(BlueprintCallable, Category="B74") void ToggleShell();
     UFUNCTION(BlueprintCallable, Category="B74") void ToggleAero();
@@ -53,13 +56,14 @@ private:
     struct FCorner
     {
         FName Socket;
-        UStaticMeshComponent *Wheel, *Arm, *Hub, *Link, *Shaft, *Spring, *Shock, *Rod, *Tie;
-        void Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved) const;
+        UStaticMeshComponent *Wheel, *Arm, *Hub, *Link, *Shaft, *Spring, *Shock, *Rod, *Collar, *Tie;
+        void Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved,const B74::SuspensionSetup& Settings) const;
     };
 
     void ToggleSteering();
     void UpdateSetup();
     void UpdateRig();
+    void PoseRig(const B74::Pose& Pose,const B74::SuspensionSetup& Settings,bool bSolved);
     TSharedPtr<SWidget> SteeringPanel;
     bool bSetupKeyHeld=false;
     TWeakObjectPtr<class UBuggyDrive> Drive;

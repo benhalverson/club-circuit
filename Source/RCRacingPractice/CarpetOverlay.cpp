@@ -23,7 +23,7 @@ namespace
         virtual FReply OnMouseButtonDoubleClick(const FGeometry&, const FPointerEvent&) override { return FReply::Handled(); }
     };
 
-    const FLinearColor Panel(.013f, .022f, .034f, .96f);
+    const FLinearColor PanelColor(.013f, .022f, .034f, .96f);
     const FLinearColor Mint(.24f, .92f, .62f);
 
     FText Text(const FString& Value) { return FText::FromString(Value); }
@@ -70,6 +70,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             return Editor.IsValid() ? Text(Editor->Layout.Name + (Editor->bDirty ? TEXT(" *") : TEXT(""))) : FText();
         }).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
     ];
+    Add(Button(TEXT("Setup board"), [this] { Editor->OpenBoard(); }, LayoutEnabled));
     Add(Button(TEXT("Help  (?)"), [this] { Show(EDialog::Help); }), TEXT("CarpetHelp"));
     Add(Button(TEXT("Drive"), [this] { Editor->Drive(); },
         TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && Editor->CanDrive(); }), FSlateColor(Mint)), TEXT("CarpetDrive"));
@@ -159,7 +160,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     // Child buttons receive clicks first. Stop unhandled panel clicks here
     // before they bubble up to the drawing surface.
     auto EditorPanel = [this, Brush](FName WidgetTag) {
-        return SNew(SCarpetPanel).Tag(WidgetTag).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(7)
+        return SNew(SCarpetPanel).Tag(WidgetTag).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(7)
             .Visibility_Lambda([this] { return Editor.IsValid() && !Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed; });
     };
     auto Toolbar = EditorPanel(TEXT("CarpetToolbar"));
@@ -204,7 +205,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             .Visibility_Lambda([this] { return Dialog == EDialog::None ? EVisibility::Collapsed : EVisibility::Visible; })
             .HAlign(HAlign_Center).VAlign(VAlign_Center)
             [
-                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Panel).Padding(18)
+                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(18)
                 [
                     SNew(SBox).WidthOverride_Lambda([this] { return FOptionalSize(Dialog == EDialog::Profile ? 740 : 430); })
                     .MaxDesiredHeight_Lambda([this] { return FOptionalSize(Dialog == EDialog::Profile ? 640 : 430); })
@@ -284,6 +285,8 @@ void SCarpetOverlay::DrawingGuide()
         TEXT("Choose Jumps and click at the takeoff lip. Drag to move. Attach snaps to the centerline and follows edits. ")
         TEXT("Enter absolute yaw when free or an offset when attached. Detach keeps the current pose. Duplicate creates a free copy. ")
         TEXT("Double-click for the side view. Drag handles or type dimensions. Apply commits one edit. Red shapes show conflicts."));
+    Section(TEXT("Setup board"),
+        TEXT("Select a spring collar or upper link, or enter height and camber targets. F3 opens the board while driving."));
     Section(TEXT("Practice a jump"),
         TEXT("Select a double, choose Set approach and drag from the buggy position toward the jump. Test jump starts manual driving. ")
         TEXT("W adds throttle, S brakes. In flight these pitch up and down. T retries, Tab changes camera, F2 adjusts the stand and E returns."));

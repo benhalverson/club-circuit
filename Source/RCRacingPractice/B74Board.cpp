@@ -1,0 +1,64 @@
+#include "B74Board.h"
+#include "Kismet/GameplayStatics.h"
+
+namespace
+{
+bool TestSession() { return FParse::Param(FCommandLine::Get(),TEXT("CarpetTest")); }
+FString Slot() { return TestSession()?TEXT("B74BoardTest"):TEXT("B74Board"); }
+bool UseSlot() { return !TestSession() || FParse::Param(FCommandLine::Get(),TEXT("BoardFixture")); }
+}
+
+B74::Setup LoadB74Setup(FString* Identity)
+{
+    B74::Setup Setup;
+    if (Identity) *Identity=TEXT("B74.2 / Fusion");
+    if (UseSlot() && UGameplayStatics::DoesSaveGameExist(Slot(),0))
+    {
+        auto* Data=Cast<UB74BoardSave>(UGameplayStatics::LoadGameFromSlot(Slot(),0));
+        if (Data && Data->Version==1 && Data->Revision.IsValid() &&
+            Data->Links.Num()==4 && Data->Collars.Num()==4 &&
+            Data->Left>=0 && Data->Left<=108 && Data->Right>=0 && Data->Right<=107)
+        {
+            B74::Setup Candidate{Data->Left,Data->Right,Data->Inner};
+            for (int I=0;I<4;++I) Candidate.suspension.corner[I]={Data->Collars[I],Data->Links[I]};
+            B74::Reading Reading;
+            if (B74::Settle(Candidate,Reading))
+            {
+                if (Identity) *Identity=TEXT("B74.2 / ")+Data->Revision.ToString();
+                return Candidate;
+            }
+        }
+        UE_LOG(LogTemp,Warning,TEXT("Invalid B74 board save. Restoring Fusion geometry."));
+    }
+    if (!TestSession())
+    {
+        GConfig->GetDouble(TEXT("B74.Steering"),TEXT("LeftEPA"),Setup.leftEPA,GGameUserSettingsIni);
+        GConfig->GetDouble(TEXT("B74.Steering"),TEXT("RightEPA"),Setup.rightEPA,GGameUserSettingsIni);
+        GConfig->GetBool(TEXT("B74.Steering"),TEXT("InnerHole"),Setup.innerHole,GGameUserSettingsIni);
+    }
+    return Setup;
+}
+
+FString B74SetupIdentity()
+{
+    FString Identity;
+    LoadB74Setup(&Identity);
+    return Identity;
+}
+
+bool SaveB74Setup(const B74::Setup& Setup)
+{
+    B74::Reading Reading;
+    if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
+    auto* Data=NewObject<UB74BoardSave>();
+    Data->Revision=FGuid::NewGuid();
+    Data->Left=Setup.leftEPA;
+    Data->Right=Setup.rightEPA;
+    Data->Inner=Setup.innerHole;
+    for (auto& A:Setup.suspension.corner)
+    {
+        Data->Collars.Add(A.collar);
+        Data->Links.Add(A.length);
+    }
+    return UGameplayStatics::SaveGameToSlot(Data,Slot(),0);
+}
