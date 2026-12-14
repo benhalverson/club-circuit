@@ -1,0 +1,216 @@
+#pragma once
+
+// Independent of the engine so the same mechanism can be exercised on the bench.
+// Millimetres in chassis space (+X forward, +Y right, +Z up), angles in degrees.
+#include <algorithm>
+#include <cmath>
+#include <array>
+
+namespace B74
+{
+constexpr double Rad = 0.017453292519943295;
+struct Point
+{
+    double x=0, y=0, z=0;
+    Point operator+(Point p) const { return {x+p.x,y+p.y,z+p.z}; }
+    Point operator-(Point p) const { return {x-p.x,y-p.y,z-p.z}; }
+    Point operator*(double s) const { return {x*s,y*s,z*s}; }
+    double Dot(Point p) const { return x*p.x+y*p.y+z*p.z; }
+    Point Cross(Point p) const { return {y*p.z-z*p.y,z*p.x-x*p.z,x*p.y-y*p.x}; }
+    double Length() const { return std::sqrt(Dot(*this)); }
+    Point Unit() const { return *this*(1/Length()); }
+};
+
+constexpr Point CAD(double right, double forward, double height)
+{
+    return {forward-172.565,right,height+8.5};
+}
+constexpr Point X{1,0,0}, Y{0,1,0}, Z{0,0,1};
+
+struct Rotation
+{
+    Point origin, axis=Z;
+    double degrees=0;
+    Point Vector(Point v) const
+    {
+        double c=std::cos(degrees*Rad), s=std::sin(degrees*Rad);
+        return v*c + axis.Cross(v)*s + axis*(axis.Dot(v)*(1-c));
+    }
+    Point Move(Point p) const { return origin+Vector(p-origin); }
+};
+
+// Reference ball cup and pivot origins from B74_cad.npz, straight assembly.
+// Keep mesh references fixed even when tuning rod lengths or changing holes.
+constexpr Point Shaft=CAD(38.07,247.37,9.40), Ball=CAD(38.05,240.72,29.40);
+constexpr Point InputBall=CAD(-19.89,251.84,29.20);
+struct Side
+{
+    Point post, bushing, inner, outer, hinge, lower, upperBase, upper, kingpin, center;
+};
+constexpr Side Sides[2]={
+    {CAD(-20.06,265.99,15),CAD(-20.28,284.48,25.8),CAD(-28.25,286.49,21.75),
+     CAD(-94.67,295.95,30.79),CAD(-22.56,318.08,8.41),CAD(-94.56,318.26,11),
+     CAD(-23.75,300.83,31.09),CAD(-88.25,304.43,42.06),CAD(-100.96,318.26,11),{141.5,-117.15,32.5}},
+    {CAD(20.15,266.47,15),CAD(19.92,284.97,25.8),CAD(27.84,287.17,21.75),
+     CAD(94.36,295.95,30.79),CAD(22.25,318.08,8.41),CAD(94.25,318.26,11),
+     CAD(23.68,300.83,31.09),CAD(87.94,304.43,42.06),CAD(100.65,318.26,11),{141.5,117.15,32.5}}
+};
+
+struct Setup
+{
+    double leftEPA=100, rightEPA=100;
+    bool innerHole=false;
+};
+
+// Provisional until measured at 7.4 V. No load feedback in this model.
+struct Calibration
+{
+    double center=0, leftTravel=13, rightTravel=12.2, leftStop=14, rightStop=13;
+    double speed=1000, acceleration=200000, latency=0, deadband=0;
+    double outerRadius=20, innerRadius=16.5;
+    double servoRod=(Ball-InputBall).Length();
+    double tie[2]={(Sides[0].outer-Sides[0].inner).Length(),(Sides[1].outer-Sides[1].inner).Length()};
+};
+
+struct Upright
+{
+    Rotation arm, camber, steer;
+    Point travel, inner, center;
+    double yaw=0;
+    Point Carrier(Point p) const { return camber.Move(p)+travel; }
+    Point Hub(Point p) const { return steer.Move(Carrier(p)); }
+};
+
+struct Pose
+{
+    Rotation horn, crank[2], rack;
+    Point hornBall, inputBall, rackShift;
+    Upright front[2];
+    double error=0;
+    Point Rack(Point p) const { return rack.Move(p)+rackShift; }
+};
+
+// Intersection of a rotating ball's circle with a rod-length sphere.
+// Solve a cos(t)+b sin(t)=c on the branch containing the assembly pose.
+// Reject tangency and over-centre motion instead of jumping to the other root.
+inline bool Intersection(double a,double b,double c,Rotation& rot)
+{
+    double d=a*a+b*b-c*c;
+    if (!(d>1e-8) || std::abs(b)<1e-6) return false;
+    double root=std::copysign(std::sqrt(d),b);
+    rot.degrees=std::atan2(b*c-a*root,a*c+b*root)/Rad;
+    return std::abs(rot.degrees)<75;
+}
+
+inline bool Close(Rotation& rot,Point ball,Point fixed,double length,double& error)
+{
+    Point v=ball-rot.origin;
+    Point r=v-rot.axis*v.Dot(rot.axis);
+    Point delta=ball-r-fixed;
+    if (!(length>0) || !Intersection(delta.Dot(r),delta.Dot(rot.axis.Cross(r)),
+        (length*length-r.Dot(r)-delta.Dot(delta))*.5,rot)) return false;
+    error=std::max(error,std::abs((rot.Move(ball)-fixed).Length()-length));
+    return error<.1;
+}
+
+inline bool Solve(Pose& p,const Calibration& cal,bool inner,double angle,double leftMM,double rightMM)
+{
+    p.error=0;
+    p.horn={Shaft,X,-angle};
+    p.hornBall=p.horn.Move(Ball+Z*((inner?cal.innerRadius:cal.outerRadius)-20));
+    p.crank[0]={Sides[0].post,Z};
+    p.crank[1]={Sides[1].post,Z};
+    if (!Close(p.crank[0],InputBall,p.hornBall,cal.servoRod,p.error)) return false;
+    p.inputBall=p.crank[0].Move(InputBall);
+    Point left=p.crank[0].Move(Sides[0].bushing);
+    Point span=Sides[1].bushing-Sides[0].bushing;
+    if (!Close(p.crank[1],Sides[1].bushing,left,span.Length(),p.error)) return false;
+    Point moved=p.crank[1].Move(Sides[1].bushing)-left;
+    p.rack={Sides[0].bushing,Z,std::atan2(span.Cross(moved).z,span.Dot(moved))/Rad};
+    p.rackShift=left-Sides[0].bushing;
+
+    for (int i=0;i<2;++i)
+    {
+        const auto& s=Sides[i];
+        auto& u=p.front[i];
+        // Lower arm rotates around the kick-up axis. The upper camber link
+        // constrains the carrier independently of steering about the kingpin.
+        Point pin=Point{1,0,.1405}.Unit();
+        u.arm={s.hinge,pin};
+        Point v=s.lower-s.hinge;
+        Point r=v-pin*pin.Dot(v);
+        if (!Intersection(r.z,pin.Cross(r).z,r.z+(i?rightMM:leftMM),u.arm)) return false;
+        u.travel=u.arm.Move(s.lower)-s.lower;
+        u.camber={s.lower,pin};
+        if (!Close(u.camber,s.upper,s.upperBase-u.travel,(s.upper-s.upperBase).Length(),p.error)) return false;
+        u.inner=p.Rack(s.inner);
+        u.steer={u.Carrier(s.kingpin),u.camber.Vector(Point{-.30573,0,1}.Unit())};
+        if (!Close(u.steer,u.Carrier(s.outer),u.inner,cal.tie[i],p.error)) return false;
+        u.center=u.Hub(s.center);
+        Point axle=u.steer.Vector(u.camber.Vector(Y));
+        u.yaw=std::atan2(-axle.x,axle.y)/Rad;
+        if (!std::isfinite(u.yaw)) return false;
+    }
+    return true;
+}
+
+enum class Source { Local, Radio };
+struct Steering
+{
+    Calibration cal;
+    Pose pose;
+    double command=0,target=0,angle=0,velocity=0;
+    bool stopped=false,failed=false;
+    struct Sample { double time=0,value=0; };
+    std::array<Sample,128> history{};
+    unsigned head=0;
+    double time=0;
+
+    void Step(double dt,double input,const Setup& setup,double leftMM,double rightMM,Source source=Source::Local)
+    {
+        if (!(dt>0)) return;
+        command=std::clamp(input,-1.,1.);
+        double scale=source==Source::Radio?1.:(command<0?setup.leftEPA:setup.rightEPA)*.01;
+        double request=cal.center+(std::abs(command)<=cal.deadband?0:command*scale*
+            (command<0?cal.leftTravel:cal.rightTravel));
+        target=std::clamp(request,-cal.leftStop,cal.rightStop);
+        stopped=request!=target;
+        history[head++%history.size()]={time,target};
+        // Integrate in small increments so servo response does not depend on render FPS.
+        double next=angle, rate=velocity;
+        int count=static_cast<int>(std::ceil(dt*4000));
+        double h=dt/count;
+        for (int j=0;j<count;++j)
+        {
+            double goal=target;
+            if (cal.latency>0)
+            {
+                goal=cal.center;
+                for (unsigned k=1;k<=history.size();++k)
+                {
+                    auto sample=history[(head-k)%history.size()];
+                    if (sample.time<=time+j*h-cal.latency) { goal=sample.value; break; }
+                }
+            }
+            double distance=goal-next;
+            double desired=std::copysign(std::min(cal.speed,std::sqrt(2*cal.acceleration*std::abs(distance))),distance);
+            rate+=std::clamp(desired-rate,-cal.acceleration*h,cal.acceleration*h);
+            if (rate*distance>=0 && std::abs(rate*h)>=std::abs(distance)) { next=goal; rate=0; }
+            else next+=rate*h;
+            if (next<=-cal.leftStop || next>=cal.rightStop)
+            {
+                next=std::clamp(next,-cal.leftStop,cal.rightStop);
+                rate=0;
+                stopped=true;
+            }
+        }
+        time+=dt;
+        Pose candidate;
+        failed=!Solve(candidate,cal,setup.innerHole,next,leftMM,rightMM);
+        if (failed) { velocity=0; return; }
+        pose=candidate;
+        angle=next;
+        velocity=rate;
+    }
+};
+}

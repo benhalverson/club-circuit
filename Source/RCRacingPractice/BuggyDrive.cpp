@@ -11,6 +11,15 @@
 #include "InputMappingContext.h"
 #include "UObject/ConstructorHelpers.h"
 
+struct FSteeringBridge
+{
+    FCriticalSection Lock;
+    B74::Setup Settings;
+    // Published Chaos output can trail the physics thread by several substeps.
+    TStaticArray<FB74Frame,32> Frames{};
+    uint32 Head=0;
+};
+
 struct FJumpRecorder
 {
     FCriticalSection Lock;
@@ -30,43 +39,38 @@ namespace
     {
     public:
         TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
+        TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
+        B74::Steering SteeringModel;
+        float StepSeconds=0;
         bool bBaseline = false;
         double Clock = 0;
 
         virtual void ProcessSteering(const FControlInputs& Input) override
         {
-            auto& Steering = PVehicle->GetSteering();
-            const auto& Geometry = Steering.Setup();
-            if (Geometry.SteeringType != Chaos::ESteerType::Ackermann ||
-                Geometry.WheelBase <= 0 || Geometry.TrackWidth <= 0)
+            if (PVehicle->Wheels.Num()!=4 || !Bridge)
             {
                 UChaosWheeledVehicleSimulation::ProcessSteering(Input);
                 return;
             }
-
-            // UE's fixed 10 cm rack travel exceeds the B74 linkage range.
-            // Use the configured inside lock and one common rear-axle turn
-            // center. Keep full travel at parking and hairpin speeds.
-            const float Speed = FMath::Abs(VehicleState.ForwardSpeed);
-            const float Scale = Steering.GetSteeringFromVelocity(Chaos::CmSToMPH(FMath::Max(0.f, Speed - 200.f)));
-            const float Request = FMath::Clamp(Input.SteeringInput * Scale, -1.f, 1.f);
-            for (int32 I = 0; I < PVehicle->Wheels.Num(); ++I)
+            B74::Setup Settings;
             {
-                auto& Wheel = PVehicle->Wheels[I];
-                float Angle = Wheel.SteeringEnabled ? Request * Wheel.MaxSteeringAngle : 0.f;
-                if (Angle * PVehicle->GetSuspension(I).GetLocalRestingPosition().Y < 0)
-                {
-                    // cot(outside) = cot(inside) + track / wheelbase.
-                    const float Slope = FMath::Tan(FMath::DegreesToRadians(Angle));
-                    Angle = FMath::RadiansToDegrees(FMath::Atan(
-                        Slope / (1.f + FMath::Abs(Slope) * Geometry.TrackWidth / Geometry.WheelBase)));
-                }
-                Wheel.SetSteeringAngle(Angle);
+                FScopeLock Guard(&Bridge->Lock);
+                Settings=Bridge->Settings;
             }
+            auto& Model=SteeringModel;
+            Model.Step(StepSeconds,Input.SteeringInput,Settings,
+                10.*PVehicle->GetSuspension(0).GetSuspensionOffset(),
+                10.*PVehicle->GetSuspension(1).GetSuspensionOffset());
+            for (int32 I=0; I<4; ++I)
+                PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
+            FScopeLock Guard(&Bridge->Lock);
+            Bridge->Frames[Bridge->Head++ % Bridge->Frames.Num()]={Model.pose,Settings,Model.command,Model.target,Model.angle,
+                Model.stopped,Model.failed,true};
         }
 
         virtual void ApplyInput(const FControlInputs& Input, float Dt) override
         {
+            StepSeconds=Dt;
             UChaosWheeledVehicleSimulation::ApplyInput(Input, Dt);
             // UpdateState has already traced every wheel, but no forces or
             // wheel rotation for this step have been integrated yet.
@@ -101,6 +105,24 @@ namespace
 
         virtual void ApplyWheelFrictionForces(float Dt) override
         {
+            // Shift the friction application point and its tangential velocity
+            // together. Keep Chaos suspension traces at the spring anchors.
+            if (Bridge && PVehicle->Wheels.Num()==4)
+            {
+                const auto& BodyPose=VehicleState.VehicleWorldTransform;
+                for (int32 I=0;I<2;++I)
+                {
+                    if (!PVehicle->Wheels[I].InContact()) continue;
+                    auto& Hit=WheelState.TraceResult[I];
+                    auto Offset=SteeringModel.pose.front[I].center-B74::Sides[I].center;
+                    FVector Shift=BodyPose.TransformVectorNoScale(FVector(Offset.x,Offset.y,0)*.1);
+                    Shift=FVector::VectorPlaneProject(Shift,Hit.Normal);
+                    Hit.ImpactPoint+=Shift;
+                    WheelState.WheelWorldLocation[I]+=Shift;
+                    WheelState.LocalWheelVelocity[I]+=BodyPose.InverseTransformVectorNoScale(
+                        FVector::CrossProduct(VehicleState.VehicleWorldAngularVelocity,Shift));
+                }
+            }
             auto& Wheels = PVehicle->Wheels;
             if (bBaseline || Dt <= 0 || Wheels.Num() != 4 || !PVehicle->HasEngine() || !PVehicle->HasTransmission() ||
                 Wheels.ContainsByPredicate([](const auto& Wheel) { return Wheel.InContact(); }))
@@ -145,7 +167,8 @@ namespace
     // Use its protected member pointer without downcasting the component.
     struct FSimulationAccess : UChaosWheeledVehicleMovementComponent
     {
-        static void Install(UChaosVehicleMovementComponent& Component, const TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe>& Recorder)
+        static void Install(UChaosVehicleMovementComponent& Component, const TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe>& Recorder,
+            const TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe>& Bridge)
         {
             if (Component.GetClass() != UChaosWheeledVehicleMovementComponent::StaticClass()) return;
             auto* Body = Cast<UPrimitiveComponent>(Component.GetOwner()->GetRootComponent());
@@ -156,6 +179,7 @@ namespace
                 // Before the pawn's first simulation, retain the configured
                 // engine, transmission, tires, springs and constraint handles.
                 auto Replacement = MakeUnique<FBuggySimulation>();
+                Replacement->Bridge = Bridge;
                 Replacement->Recorder = Recorder;
                 Replacement->bBaseline = Recorder.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("JumpBaseline"));
                 Replacement->Init(Slot->PVehicle);
@@ -185,14 +209,16 @@ void UBuggyDrive::BeginPlay()
     if (FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")))
         Recorder = MakeShared<FJumpRecorder, ESPMode::ThreadSafe>();
 #endif
-    FSimulationAccess::Install(*Movement, Recorder);
+    Bridge=MakeShared<FSteeringBridge, ESPMode::ThreadSafe>();
+    LoadSteeringSetup();
+    FSimulationAccess::Install(*Movement, Recorder, Bridge);
     PhysicsCreated = GlobalCreatePhysicsDelegate.AddWeakLambda(this, [this](UActorComponent* Created) {
-        if (Created == Movement) FSimulationAccess::Install(*Movement, Recorder);
+        if (Created == Movement) FSimulationAccess::Install(*Movement, Recorder, Bridge);
     });
     AddTickPrerequisiteActor(GetOwner());
     DefaultSteering = Movement->SteeringInputRate;
     Movement->SteeringInputRate.InputCurveFunction = EInputFunctionType::LinearFunction;
-    Movement->SteeringInputRate.FallRate = 6.f;
+    Movement->SteeringInputRate.FallRate = 10000.f;
 
     // Chaos otherwise converts the held brake into reverse throttle below
     // WrongDirectionThreshold, even before the buggy has stopped.
@@ -211,12 +237,16 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
 
     const auto* Pawn = Cast<APawn>(GetOwner());
     const auto* Player = Pawn ? Pawn->GetController<APlayerController>() : nullptr;
-    // Both devices share the same linear travel and return. Only slow the
-    // digital ramp at speed so a tap remains a small correction.
     const bool bKeyboard = Player && (Player->IsInputKeyDown(EKeys::A) || Player->IsInputKeyDown(EKeys::D)
         || Player->IsInputKeyDown(EKeys::Left) || Player->IsInputKeyDown(EKeys::Right));
-    Movement->SteeringInputRate.RiseRate = bKeyboard ?
-        FMath::GetMappedRangeValueClamped(FVector2f(300, 500), FVector2f(4.f, 2.4f), Pawn->GetVelocity().Size2D()) : 6.f;
+    // Enhanced Input may still have one digital sample queued on key-up.
+    // Keep the keyboard return ramp until neutral or the first analog sample.
+    if (bKeyboard) DigitalRelease=.2f;
+    else if (FMath::Abs(GetRawSteering().Y)>.001) DigitalRelease=0;
+    else DigitalRelease=FMath::Max(0.f,DigitalRelease-DeltaTime);
+    Movement->SteeringInputRate.RiseRate = DigitalRelease>0 ?
+        FMath::GetMappedRangeValueClamped(FVector2f(300, 500), FVector2f(4.f, 2.7f), Pawn->GetVelocity().Size2D()) : 10000.f;
+    Movement->SteeringInputRate.FallRate = DigitalRelease>0 ? 6.f : 10000.f;
 
     // At rest the solver can put the chassis back to sleep between substeps,
     // before Chaos publishes the last wheel angles. Keep this body's servo
@@ -225,10 +255,74 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     if (Request != PreviousSteering)
     {
         PreviousSteering = Request;
-        SteeringAwakeTime = 1.f / Movement->SteeringInputRate.RiseRate + 1.f / Movement->SteeringInputRate.FallRate;
+        SteeringAwakeTime = 0.45f;
     }
     else SteeringAwakeTime = FMath::Max(0.f, SteeringAwakeTime - DeltaTime);
     SetSteeringAwake(SteeringAwakeTime > 0.f);
+}
+
+FB74Frame UBuggyDrive::SteeringFrame() const
+{
+    if (!Bridge) return {};
+    FScopeLock Guard(&Bridge->Lock);
+    auto* Vehicle=Cast<UChaosWheeledVehicleMovementComponent>(Movement);
+    const auto* Output=Vehicle?Vehicle->PhysicsVehicleOutput().Get():nullptr;
+    FB74Frame Result;
+    double Best=MAX_dbl;
+    for (int32 N=1; N<=Bridge->Frames.Num(); ++N)
+    {
+        const auto& Frame=Bridge->Frames[(Bridge->Head-N)%Bridge->Frames.Num()];
+        if (!Frame.bValid) break;
+        if (!Output || Output->Wheels.Num()<2) return Frame;
+        double Error=0;
+        for (int I=0; I<2; ++I)
+            Error+=FMath::Abs(Frame.Pose.front[I].yaw-Output->Wheels[I].SteeringAngle);
+        if (Error<Best) { Best=Error; Result=Frame; }
+        if (Best<1.e-5) break;
+    }
+    return Result;
+}
+
+TArray<double> UBuggyDrive::SteeringTelemetry() const
+{
+    const auto F=SteeringFrame();
+    return {F.Request,F.Target,F.Angle,F.Pose.front[0].yaw,F.Pose.front[1].yaw,F.Pose.error,
+        double(F.bFailed),double(F.bStopped),F.Setup.leftEPA,F.Setup.rightEPA,double(F.Setup.innerHole)};
+}
+
+void UBuggyDrive::LoadSteeringSetup()
+{
+    if (FParse::Param(FCommandLine::Get(),TEXT("CarpetTest"))) return;
+    double L=100,R=100;
+    bool bInner=false;
+    GConfig->GetDouble(TEXT("B74.Steering"),TEXT("LeftEPA"),L,GGameUserSettingsIni);
+    GConfig->GetDouble(TEXT("B74.Steering"),TEXT("RightEPA"),R,GGameUserSettingsIni);
+    GConfig->GetBool(TEXT("B74.Steering"),TEXT("InnerHole"),bInner,GGameUserSettingsIni);
+    ApplySettings(L,R,bInner,false);
+}
+
+void UBuggyDrive::SetSteeringSetup(double L,double R,bool bInner)
+{
+    ApplySettings(L,R,bInner,true);
+}
+
+void UBuggyDrive::ApplySettings(double L,double R,bool bInner,bool bSave)
+{
+    if (!Bridge || !FMath::IsFinite(L) || !FMath::IsFinite(R)) return;
+    const B74::Calibration C;
+    L=FMath::Clamp(L,0.,100*(C.leftStop+C.center)/C.leftTravel);
+    R=FMath::Clamp(R,0.,100*(C.rightStop-C.center)/C.rightTravel);
+    {
+        FScopeLock Guard(&Bridge->Lock);
+        Bridge->Settings={L,R,bInner};
+    }
+    SteeringAwakeTime=.45f;
+    SetSteeringAwake(true);
+    if (!bSave || FParse::Param(FCommandLine::Get(),TEXT("CarpetTest"))) return;
+    GConfig->SetDouble(TEXT("B74.Steering"),TEXT("LeftEPA"),L,GGameUserSettingsIni);
+    GConfig->SetDouble(TEXT("B74.Steering"),TEXT("RightEPA"),R,GGameUserSettingsIni);
+    GConfig->SetBool(TEXT("B74.Steering"),TEXT("InnerHole"),bInner,GGameUserSettingsIni);
+    GConfig->Flush(false,GGameUserSettingsIni);
 }
 
 void UBuggyDrive::SetSteeringAwake(bool bAwake)

@@ -106,8 +106,12 @@ else:
     mats={key:material(key) for key in ['Shell','Parts']}
 if '-TexturesOnly' not in cmd:
     files=sorted((art/'FBX'/'LOD0').glob('SM_B74_*.fbx'))
-    assert len(files)==40
+    assert len(files)==48
     for file in files:
+        if '-HornOnly' in cmd and file.stem!='SM_B74_Horn':continue
+        if '-SteeringOnly' in cmd and file.stem[7:] not in {
+                'Chassis','Hub_FL','Hub_FR','Caster_FL','Caster_FR','Horn','HornBall',
+                'ServoLink','CrankL','CrankR','Rack'}:continue
         part=mesh(file,mats['Shell' if '_Shell' in file.stem else 'Parts'])
         assert meshes.get_lod_count(part)==(2 if 'Electronics' in file.stem else 4)
         assert part.get_material(0) is not None

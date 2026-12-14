@@ -112,7 +112,9 @@ The B74.2 starts each drive in **Forward** on both carpet levels. Holding **S** 
 
 Tap **A/D** or **Left/Right** for corrections and hold for tight turns. Keyboard steering builds more gradually at speed. The Xbox left stick controls steering proportionally. Both inputs return smoothly to center.
 
-At up to 2 m/s the inside front wheel reaches the configured 28° lock. The outside wheel reaches 20.26° from the 283 mm wheelbase and 234.3 mm front track. These angles share a turn center on the rear axle. The B74 computes them directly because the stock Chaos steering rack travels too far for the small linkage. Above 2 m/s the existing steering curve progressively reduces travel. The lock is a simulation setting pending real-car measurement.
+Press **K** while driving the B74.2 for a live body-off steering view. Use **1 / 2** for left EPA, **3 / 4** for right EPA, **5** to switch horn holes and **0** to reset. Press **K** again to restore the driving camera. Xbox and keyboard share these settings.
+
+The [mechanical steering model](Docs/B74/Steering.md) drives the front wheels through a ProTek 160T at 7.4 V, the PTK-7819-BK horn, both bellcranks, rack and fixed-length rods. The shaft travel and servo motion are provisional pending measurements on the assembled car.
 
 ### Driver’s stand
 
