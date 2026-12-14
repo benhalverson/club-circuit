@@ -84,6 +84,7 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1):
     index=0
     snapshots=set()
     maxroll=0.
+    height=0.
     gaps=[0]*4
     down=0
     entry=None
@@ -98,12 +99,13 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1):
             last_time=s.time
             if entry is None and s.position.x/30.48+42.5<14:
                 entry=(s.position.y/30.48+20,s.speed)
-            writer.writerow([side,speed,brush,trial,s.time,s.position.x,s.position.y,s.speed,s.roll,
+            writer.writerow([side,speed,brush,trial,s.time,s.position.x,s.position.y,s.position.z,s.speed,s.roll,
                              s.steering,s.throttle,s.contacts,len(hits),*s.travel_mm,*s.load_n,
                              *s.camber_degrees,*s.roll_center_mm])
             if hits:
                 continue
             maxroll=max(maxroll,abs(s.roll))
+            height=max(height,s.position.z)
             if not (index in range(2,6) or index in range(9,16)):
                 continue
             # Reject trace chatter. A tire must stay off the surface for
@@ -130,14 +132,17 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1):
         target=(15,12) if brush else path[index]
         follow_line(pawn,x,y,target,speed if index>=2 else 185)
     release_controls()
+    # Match the flat route criterion in barriers.py. A bank excursion
+    # can unload a wheel before the first rail hit.
+    clean=passed90 and exited and not hits and height<2 and not brush
     ue.log(f"B74 EXIT trial={trial} side={side} speed={speed} brush={brush} quarter={passed90} hairpin={exited} "
-           f"lift={lifted} recovery={recovered} roll={rolled} peak={maxroll:.2f} hit={hits[:1]}")
+           f"clean={clean} height={height:.2f} lift={lifted} recovery={recovered} roll={rolled} peak={maxroll:.2f} hit={hits[:1]}")
     if brush:
         assert hits
     elif speed<=500:
         assert entry and abs(entry[0]-4)<.1 and 165<entry[1]<225, entry
-        assert not hits and (rolled or (passed90 and exited)), (hits,x,y)
-    elif hits or not (passed90 and exited):
+        assert clean or (rolled and not hits), (hits,x,y,height)
+    elif not clean:
         ue.log_warning("B74 Stress attempt excluded from clean exits")
     tool.return_to_editor()
     yield from frames(4)
@@ -167,7 +172,7 @@ def check():
     output=Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_saved_dir())) / "CornerExits.csv"
     with output.open("w",newline="") as f:
         writer=csv.writer(f)
-        writer.writerow(["side","speed_target","brush","trial","time","x","y","speed","roll","steering",
+        writer.writerow(["side","speed_target","brush","trial","time","x","y","z","speed","roll","steering",
                          "throttle","contacts","hits"]+
                         [key+"_"+c for key in ("travel_mm","load_n","camber_deg","center_mm")
                          for c in ("FL","FR","RL","RR")])
@@ -176,7 +181,8 @@ def check():
                 yield from lap(world,tool,side,speed,writer)
         for side in (-1,0):
             yield from lap(world,tool,side,500,writer,trial=2)
-            yield from lap(world,tool,side,700,writer)
+            for speed in (550,600,650,700):
+                yield from lap(world,tool,side,speed,writer)
         yield from lap(world,tool,-1,185,writer,True)
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()
