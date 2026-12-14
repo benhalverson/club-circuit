@@ -1,4 +1,5 @@
 #include "BuggyDrive.h"
+#include "B74Board.h"
 #include "FlyskyRadio.h"
 #include "DrivingHelp.h"
 #include "Engine/World.h"
@@ -63,10 +64,29 @@ namespace
                 Settings=Bridge->Settings;
             }
             auto& Model=SteeringModel;
+            double Trace[4],Travel[4];
+            for (int I=0;I<4;++I)
+                Trace[I]=FMath::Clamp(10.*PVehicle->GetSuspension(I).GetSuspensionOffset(),-B74::Droop,B74::Bump);
             Model.Step(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,Settings,
-                10.*PVehicle->GetSuspension(0).GetSuspensionOffset(),
-                10.*PVehicle->GetSuspension(1).GetSuspensionOffset(),
-                RadioStep.bOverride ? B74::Source::Radio : B74::Source::Local);
+                Trace[0],Trace[1],RadioStep.bOverride ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
+            B74::Pose Fitted;
+            if (B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel))
+            {
+                Model.pose=Fitted;
+                for (int I=0;I<4;++I)
+                {
+                    auto& Wheel=PVehicle->Wheels[I];
+                    if (!Wheel.InContact()) continue;
+                    // Replace only the elastic term of the force-based Chaos
+                    // spring, keeping its damper and anti-roll bar. N to cN.
+                    const auto& Spring=PVehicle->GetSuspension(I);
+                    double Delta=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar)
+                        - B74::WheelRate*(Trace[I]+B74::Droop));
+                    AddForceAtPosition(VehicleState.VehicleUpAxis*Delta,WheelState.WheelWorldLocation[I]);
+                    Wheel.SetWheelLoadForce(FMath::Max(0.,Wheel.GetWheelLoadForce()+Delta*Spring.Setup().WheelLoadRatio));
+                }
+            }
+            else Model.failed=true;
             for (int32 I=0; I<4; ++I)
                 PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
             FScopeLock Guard(&Bridge->Lock);
@@ -131,11 +151,11 @@ namespace
             if (Bridge && PVehicle->Wheels.Num()==4)
             {
                 const auto& BodyPose=VehicleState.VehicleWorldTransform;
-                for (int32 I=0;I<2;++I)
+                for (int32 I=0;I<4;++I)
                 {
                     if (!PVehicle->Wheels[I].InContact()) continue;
                     auto& Hit=WheelState.TraceResult[I];
-                    auto Offset=SteeringModel.pose.front[I].center-B74::Sides[I].center;
+                    auto Offset=B74::Contact(SteeringModel.pose.Wheel(I))-B74::Suspension(I).center;
                     FVector Shift=BodyPose.TransformVectorNoScale(FVector(Offset.x,Offset.y,0)*.1);
                     Shift=FVector::VectorPlaneProject(Shift,Hit.Normal);
                     Hit.ImpactPoint+=Shift;
@@ -353,13 +373,9 @@ TArray<double> UBuggyDrive::SteeringTelemetry() const
 
 void UBuggyDrive::LoadSteeringSetup()
 {
-    if (FParse::Param(FCommandLine::Get(),TEXT("CarpetTest"))) return;
-    double L=100,R=100;
-    bool bInner=false;
-    GConfig->GetDouble(TEXT("B74.Steering"),TEXT("LeftEPA"),L,GGameUserSettingsIni);
-    GConfig->GetDouble(TEXT("B74.Steering"),TEXT("RightEPA"),R,GGameUserSettingsIni);
-    GConfig->GetBool(TEXT("B74.Steering"),TEXT("InnerHole"),bInner,GGameUserSettingsIni);
-    ApplySettings(L,R,bInner,false);
+    Bridge->Settings=LoadB74Setup();
+    auto S=Bridge->Settings;
+    ApplySettings(S.leftEPA,S.rightEPA,S.innerHole,false);
 }
 
 void UBuggyDrive::SetSteeringSetup(double L,double R,bool bInner)
@@ -375,15 +391,13 @@ void UBuggyDrive::ApplySettings(double L,double R,bool bInner,bool bSave)
     R=FMath::Clamp(R,0.,100*(C.rightStop-C.center)/C.rightTravel);
     {
         FScopeLock Guard(&Bridge->Lock);
-        Bridge->Settings={L,R,bInner};
+        Bridge->Settings={L,R,bInner,Bridge->Settings.suspension};
     }
     SteeringAwakeTime=.45f;
     SetSteeringAwake(true);
     if (!bSave || FParse::Param(FCommandLine::Get(),TEXT("CarpetTest"))) return;
-    GConfig->SetDouble(TEXT("B74.Steering"),TEXT("LeftEPA"),L,GGameUserSettingsIni);
-    GConfig->SetDouble(TEXT("B74.Steering"),TEXT("RightEPA"),R,GGameUserSettingsIni);
-    GConfig->SetBool(TEXT("B74.Steering"),TEXT("InnerHole"),bInner,GGameUserSettingsIni);
-    GConfig->Flush(false,GGameUserSettingsIni);
+    if (!SaveB74Setup(Bridge->Settings))
+        UE_LOG(LogTemp,Warning,TEXT("Unable to save B74 steering settings."));
 }
 
 void UBuggyDrive::SetSteeringAwake(bool bAwake)

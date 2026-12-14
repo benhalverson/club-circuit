@@ -117,12 +117,8 @@ UB74PresentationComponent::UB74PresentationComponent()
             Reference(FString::Printf(TEXT("%s_%s"), Group, Corner));
 }
 
-void UB74PresentationComponent::BeginPlay()
+bool UB74PresentationComponent::BuildParts(USceneComponent* Parent,FName Socket)
 {
-    Super::BeginPlay();
-    auto* Driver = Cast<USkeletalMeshComponent>(GetOwner()->GetRootComponent());
-    if (!Driver || !Player.IsValid()) return;
-
     // Never hide the original mesh unless all pieces have been imported.
     for (const auto& Entry : Catalog)
     {
@@ -130,26 +126,16 @@ void UB74PresentationComponent::BeginPlay()
         {
             UE_LOG(LogTemp, Warning, TEXT("B74 missing %s. Keeping the original mesh."), *Entry.Key.ToString());
             SetComponentTickEnabled(false);
-            return;
+            return false;
         }
     }
-    Source = Driver;
-    Drive = GetOwner()->FindComponentByClass<UBuggyDrive>();
-    bSourceHidden = Driver->bHiddenInGame;
-    bSourceShadow = Driver->bCastHiddenShadow;
-    PreviousAnimationTick = Driver->VisibilityBasedAnimTickOption;
-    Driver->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-    Driver->SetCastHiddenShadow(false);
-    Driver->SetHiddenInGame(true, false);
-    AddTickPrerequisiteComponent(Driver);
-
     for (const auto& Entry : Catalog)
     {
         FName Name(*(TEXT("B74_") + Entry.Key.ToString()));
         if (FindObjectFast<UObject>(GetOwner(), Name))
             Name = MakeUniqueObjectName(GetOwner(), UStaticMeshComponent::StaticClass(), Name);
         auto* Part = NewObject<UStaticMeshComponent>(GetOwner(), Name);
-        Part->SetupAttachment(Driver, ChassisSocket);
+        Part->SetupAttachment(Parent, Socket);
         Part->SetMobility(EComponentMobility::Movable);
         Part->SetStaticMesh(Entry.Value.Get());
         Part->SetCanEverAffectNavigation(false);
@@ -167,6 +153,33 @@ void UB74PresentationComponent::BeginPlay()
             Part(TEXT("Hub")), Part(TEXT("Link")), Part(TEXT("Shaft")), Part(TEXT("Spring")),
             Part(TEXT("Shock")), Part(TEXT("Rod")), i < 2 ? Part(TEXT("Tie")) : nullptr };
     }
+    return true;
+}
+
+void UB74PresentationComponent::ShowPose(const B74::Pose& Pose,const B74::SuspensionSetup& Settings,bool Shell)
+{
+    bShellOn=Shell;
+    FitBodywork();
+    PoseRig(Pose,Settings,true);
+}
+
+void UB74PresentationComponent::BeginPlay()
+{
+    Super::BeginPlay();
+    auto* Driver = Cast<USkeletalMeshComponent>(GetOwner()->GetRootComponent());
+    if (!Driver || !Player.IsValid()) return;
+
+    if (!BuildParts(Driver,ChassisSocket)) return;
+    Source = Driver;
+    Drive = GetOwner()->FindComponentByClass<UBuggyDrive>();
+    bSourceHidden = Driver->bHiddenInGame;
+    bSourceShadow = Driver->bCastHiddenShadow;
+    PreviousAnimationTick = Driver->VisibilityBasedAnimTickOption;
+    Driver->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    Driver->SetCastHiddenShadow(false);
+    Driver->SetHiddenInGame(true, false);
+    AddTickPrerequisiteComponent(Driver);
+
     UpdateRig();
     FitBodywork();
 
@@ -264,10 +277,13 @@ void UB74PresentationComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 
 void UB74PresentationComponent::UpdateRig()
 {
-    const FTransform Chassis = Source->GetSocketTransform(ChassisSocket);
     const auto Frame=Drive.IsValid()?Drive->SteeringFrame():FB74Frame{};
-    const auto& P=Frame.Pose;
-    if (Frame.bValid)
+    PoseRig(Frame.Pose,Frame.Setup.suspension,Frame.bValid);
+}
+
+void UB74PresentationComponent::PoseRig(const B74::Pose& P,const B74::SuspensionSetup& Settings,bool bSolved)
+{
+    if (bSolved)
     {
         auto Set=[&](FName Name,const FTransform& Pose) { Parts.FindChecked(Name)->SetRelativeTransform(Pose); };
         Set(TEXT("Horn"),Rigid(P.horn));
@@ -281,12 +297,13 @@ void UB74PresentationComponent::UpdateRig()
     }
     for (int32 i = 0; i < 4; ++i)
     {
-        FTransform Pose = Source->GetSocketTransform(Corners[i].Socket).GetRelativeTransform(Chassis);
-        Corners[i].Update(Pose,i<2,i%2?1.:-1.,i<2 && Frame.bValid?&P.front[i]:nullptr);
+        FTransform Pose=FTransform::Identity;
+        if (Source.IsValid()) Pose=Source->GetSocketTransform(Corners[i].Socket).GetRelativeTransform(Source->GetSocketTransform(ChassisSocket));
+        Corners[i].Update(Pose,i<2,i%2?1.:-1.,bSolved?&P.Wheel(i):nullptr,Settings);
     }
 }
 
-void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved) const
+void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved,const B74::SuspensionSetup& Settings) const
 {
     // CAD coordinates in mm. +Y is forward in the assembly. Use the measured
     // pivots on the reference chassis and animate only the presentation layer.
@@ -317,12 +334,20 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     const FVector Outdrive = bFront ? CAD(26.4, 316., 21.8) : CAD(26.6, 25.8, 19.);
     const double Roll = (Steer.Inverse() * Spin).GetTwistAngle(FVector::RightVector);
     Shaft->SetRelativeTransform(LinkPose(Outdrive, Knuckle, Upright.TransformPosition(Knuckle), Roll * Side));
+    const int Index=(bFront?0:2)+(Side>0?1:0);
     const FVector LinkTip = bFront ? CAD(88.1, 304.4, 42.05) : CAD(87.55, 29.7, 41.3);
     if (Solved)
     {
-        const auto& S=B74::Sides[Side>0?1:0];
-        Link->SetRelativeTransform(RigidRod(S.upperBase,S.upper,S.upperBase,Solved->Carrier(S.upper)));
-        Tie->SetRelativeTransform(RigidRod(S.inner,S.outer,Solved->inner,Solved->Hub(S.outer)));
+        const auto G=B74::Suspension(Index);
+        FVector Shift=Cm(Settings.Mount(Index)-G.base);
+        auto LinkTransform=LinkPose(Cm(G.base),Cm(G.upper),Cm(Solved->Carrier(G.upper))-Shift);
+        LinkTransform.AddToTranslation(Shift);
+        Link->SetRelativeTransform(LinkTransform);
+        if (bFront)
+        {
+            const auto& S=B74::Sides[Index];
+            Tie->SetRelativeTransform(RigidRod(S.inner,S.outer,Solved->inner,Solved->Hub(S.outer)));
+        }
     }
     else Link->SetRelativeTransform(LinkPose(bFront ? CAD(23.72,301.,31.) : CAD(22.51,33.3,22.8),
         LinkTip,LinkTip+Travel));
@@ -340,7 +365,7 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     // pitch changes between the fixed preload collar and the moving cup.
     const FVector Upper = bFront ? CAD(37.62, 322.36, 43.76) : CAD(45.91, 50.26, 45.35);
     const FVector Lower = bFront ? CAD(46.79, 326.86, 30.35) : CAD(64.71, 47.62, 18.79);
-    const FVector A = Barrel.TransformPosition(Upper);
+    const FVector A = Barrel.TransformPosition(Upper)+(Foot-Top).GetSafeNormal()*(.1*Settings.corner[Index].collar);
     const FVector B = Plunger.TransformPosition(Lower);
     const FVector Scale(1., 1., (A-B).Size() / (bFront ? 1.686 : 3.264));
     Spring->SetRelativeTransform(FTransform(FQuat::FindBetweenVectors(FVector::UpVector, A-B), (A+B)*.5, Scale));

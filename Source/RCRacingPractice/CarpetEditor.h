@@ -80,11 +80,19 @@ public:
     UFUNCTION(BlueprintPure, Category="Layout") bool CanApplyRails() const;
     UFUNCTION(BlueprintPure, Category="Layout") bool CanDrive() const;
     UFUNCTION(BlueprintCallable, Category="Layout") void ApplyRails();
+    UFUNCTION(BlueprintCallable, Category="Setup") bool OpenBoard();
+    UFUNCTION(BlueprintCallable, Category="Setup") bool CloseBoard(bool bDrive);
+    UFUNCTION(BlueprintCallable, Category="Setup") bool ChangeBoard(int32 Axle,int32 Side,int32 Field,double Value,bool bRelative);
+    UFUNCTION(BlueprintPure, Category="Setup") TArray<double> BoardReadings() const;
+    UFUNCTION(BlueprintCallable, Category="Setup") void BoardView(int32 View,bool bShell);
     UFUNCTION(BlueprintCallable, Category="Layout") bool Drive();
     UFUNCTION(BlueprintCallable, Category="Layout") void ReturnToEditor();
 
 private:
     friend class SCarpetOverlay;
+    TSharedPtr<class SB74Board> Board;
+    void RemoveBoard();
+    void OpenDrivingBoard() { OpenBoard(); }
     friend class FCarpetInteractionTest;
     friend class FCarpetBarrierTest;
     friend class FCarpetJumpTest;

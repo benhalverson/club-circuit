@@ -70,6 +70,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             return Editor.IsValid() ? Text(Editor->Layout.Name + (Editor->bDirty ? TEXT(" *") : TEXT(""))) : FText();
         }).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
     ];
+    Add(Button(TEXT("Setup board"), [this] { Editor->OpenBoard(); }, LayoutEnabled));
     Add(Button(TEXT("Help  (?)"), [this] { Show(EDialog::Help); }), TEXT("CarpetHelp"));
     Add(Button(TEXT("Drive"), [this] { Editor->Drive(); },
         TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && Editor->CanDrive(); }), FSlateColor(Mint)), TEXT("CarpetDrive"));
@@ -289,7 +290,7 @@ void SCarpetOverlay::DrawingGuide()
         TEXT("W adds throttle, S brakes. In flight these pitch up and down. T retries, Tab changes camera, F2 adjusts the stand and E returns."));
     Section(TEXT("Try the track"),
         TEXT("Fix any red crosses. Select Start pose, then click inside the lane and drag to aim the buggy. ")
-        TEXT("Choose Drive for the driver’s stand, even on an open section. Press E to return and Ctrl+S to save."));
+        TEXT("Setup board sets ride height and camber. Choose Drive for the driver’s stand, even on an open section. Press E to return and Ctrl+S to save."));
 }
 
 FText SCarpetOverlay::Status() const

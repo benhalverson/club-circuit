@@ -37,7 +37,7 @@ void SStandOverlay::Construct(const FArguments& Args)
     FString Driving=DrivingHelp::Driving;
     if (Stand.IsValid() && Stand->StoreLayoutSettings)
     {
-        Driving+=TEXT("\nE   Return to editor");
+        Driving+=TEXT("\nE   Return to editor     F3   Setup board");
         if (Stand->bJumpPractice) Driving+=TEXT("     T   Retry jump");
     }
     Section(TEXT("DRIVING AND CAMERA"),Driving);

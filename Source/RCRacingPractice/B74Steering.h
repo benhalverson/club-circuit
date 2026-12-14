@@ -56,10 +56,50 @@ constexpr Side Sides[2]={
      CAD(23.68,300.83,31.09),CAD(87.94,304.43,42.06),CAD(100.65,318.26,11),{141.5,117.15,32.5}}
 };
 
+struct Geometry
+{
+    Point hinge,lower,base,upper,center,pin,top,foot;
+};
+
+inline Geometry Suspension(int i)
+{
+    double side=i%2?1.:-1.;
+    if (i<2)
+    {
+        const auto& f=Sides[i];
+        return {f.hinge,f.lower,f.upperBase,f.upper,f.center,Point{1,0,.1405}.Unit(),
+            CAD(side*26,316.65,60.83),CAD(side*60.9,333.65,9.66)};
+    }
+    return {CAD(side*22.23,26.52,7.61),CAD(side*95.1,30.97,12.74),
+        CAD(side*22.51,33.3,22.8),CAD(side*87.55,29.7,41.3),{-141.5,side*104.3,32.5},
+        Point{1,-.052*side,.035}.Unit(),CAD(side*33.60,51.98,62.74),CAD(side*72.05,46.44,8.42)};
+}
+
+struct Adjusters
+{
+    // Collar travel from the Fusion position, positive towards the spring cup.
+    double collar=0, length=0;
+};
+
+struct SuspensionSetup
+{
+    Adjusters corner[4];
+    SuspensionSetup()
+    {
+        for (int i=0;i<4;++i)
+        {
+            auto g=Suspension(i);
+            corner[i].length=(g.upper-g.base).Length();
+        }
+    }
+    Point Mount(int i) const { return Suspension(i).base; }
+};
+
 struct Setup
 {
     double leftEPA=100, rightEPA=100;
     bool innerHole=false;
+    SuspensionSetup suspension{};
 };
 
 // Provisional until measured at 7.4 V. No load feedback in this model.
@@ -85,7 +125,8 @@ struct Pose
 {
     Rotation horn, crank[2], rack;
     Point hornBall, inputBall, rackShift;
-    Upright front[2];
+    Upright front[2], rear[2];
+    const Upright& Wheel(int i) const { return i<2?front[i]:rear[i-2]; }
     double error=0;
     Point Rack(Point p) const { return rack.Move(p)+rackShift; }
 };
@@ -113,7 +154,22 @@ inline bool Close(Rotation& rot,Point ball,Point fixed,double length,double& err
     return error<.1;
 }
 
-inline bool Solve(Pose& p,const Calibration& cal,bool inner,double angle,double leftMM,double rightMM)
+inline bool Carrier(Upright& u,const SuspensionSetup& setup,int i,double mm,double& error)
+{
+    auto g=Suspension(i);
+    u.arm={g.hinge,g.pin};
+    Point v=g.lower-g.hinge;
+    Point r=v-g.pin*g.pin.Dot(v);
+    if (!Intersection(r.z,g.pin.Cross(r).z,r.z+mm,u.arm)) return false;
+    u.travel=u.arm.Move(g.lower)-g.lower;
+    u.camber={g.lower,g.pin};
+    if (!Close(u.camber,g.upper,setup.Mount(i)-u.travel,setup.corner[i].length,error)) return false;
+    u.center=u.Carrier(g.center);
+    return true;
+}
+
+inline bool Solve(Pose& p,const Calibration& cal,bool inner,double angle,double leftMM,double rightMM,
+    const SuspensionSetup& setup={},double rearLeft=0,double rearRight=0)
 {
     p.error=0;
     p.horn={Shaft,X,-angle};
@@ -133,16 +189,8 @@ inline bool Solve(Pose& p,const Calibration& cal,bool inner,double angle,double 
     {
         const auto& s=Sides[i];
         auto& u=p.front[i];
-        // Lower arm rotates around the kick-up axis. The upper camber link
-        // constrains the carrier independently of steering about the kingpin.
-        Point pin=Point{1,0,.1405}.Unit();
-        u.arm={s.hinge,pin};
-        Point v=s.lower-s.hinge;
-        Point r=v-pin*pin.Dot(v);
-        if (!Intersection(r.z,pin.Cross(r).z,r.z+(i?rightMM:leftMM),u.arm)) return false;
-        u.travel=u.arm.Move(s.lower)-s.lower;
-        u.camber={s.lower,pin};
-        if (!Close(u.camber,s.upper,s.upperBase-u.travel,(s.upper-s.upperBase).Length(),p.error)) return false;
+        if (!Carrier(u,setup,i,i?rightMM:leftMM,p.error) ||
+            !Carrier(p.rear[i],setup,i+2,i?rearRight:rearLeft,p.error)) return false;
         u.inner=p.Rack(s.inner);
         u.steer={u.Carrier(s.kingpin),u.camber.Vector(Point{-.30573,0,1}.Unit())};
         if (!Close(u.steer,u.Carrier(s.outer),u.inner,cal.tie[i],p.error)) return false;
@@ -166,7 +214,7 @@ struct Steering
     unsigned head=0;
     double time=0;
 
-    void Step(double dt,double input,const Setup& setup,double leftMM,double rightMM,Source source=Source::Local)
+    void Step(double dt,double input,const Setup& setup,double leftMM,double rightMM,Source source=Source::Local,double rearLeft=0,double rearRight=0)
     {
         if (!(dt>0)) return;
         command=std::clamp(input,-1.,1.);
@@ -206,7 +254,7 @@ struct Steering
         }
         time+=dt;
         Pose candidate;
-        failed=!Solve(candidate,cal,setup.innerHole,next,leftMM,rightMM);
+        failed=!Solve(candidate,cal,setup.innerHole,next,leftMM,rightMM,setup.suspension,rearLeft,rearRight);
         if (failed) { velocity=0; return; }
         pose=candidate;
         angle=next;

@@ -124,12 +124,17 @@ void ACarpetEditor::Tick(float DeltaSeconds)
         Shortcuts->MapKey(Retry, EKeys::T);
         CastChecked<UEnhancedInputComponent>(InputComponent)->BindAction(
             Retry, ETriggerEvent::Started, this, &ACarpetEditor::RetryJump);
+        auto* SetupKey=NewObject<UInputAction>(Shortcuts);
+        Shortcuts->MapKey(SetupKey,EKeys::F3);
+        CastChecked<UEnhancedInputComponent>(InputComponent)->BindAction(
+            SetupKey,ETriggerEvent::Started,this,&ACarpetEditor::OpenDrivingBoard);
         SAssignNew(Overlay, SCarpetOverlay).Editor(this);
         GetWorld()->GetGameViewport()->AddViewportWidgetContent(Overlay.ToSharedRef(), 20);
         NewLayout(TEXT("Untitled"), {85, 40}, 8);
         bDirty = false;
         SetEditView();
     }
+    if (Board) return;
     if (!Stand) UpdateCamera();
     else if (!IsValid(Buggy)) ReturnToEditor();
 }
@@ -413,7 +418,7 @@ bool ACarpetEditor::CanDrive() const
 
 bool ACarpetEditor::Drive()
 {
-    if (!CanDrive()) return false;
+    if (Board || !CanDrive()) return false;
     return BeginDrive(Layout.Sketch);
 }
 
@@ -471,6 +476,7 @@ void ACarpetEditor::ReturnToEditor()
 
 void ACarpetEditor::EndPlay(const EEndPlayReason::Type Reason)
 {
+    RemoveBoard();
     if (Stand)
     {
         if (auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer()))
