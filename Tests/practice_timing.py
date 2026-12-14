@@ -44,6 +44,11 @@ def check():
     assert tool.open_layout(layout) and tool.has_timing_loop()
     assert tool.drive()
     yield from frames(30)
+    drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
+    before = list(drive.steering_telemetry())[8:]
+    drive.set_steering_setup(70, 80, True)
+    yield from frames(5)
+    assert list(drive.steering_telemetry())[8:] == before
     assert "Out-lap" in tool.practice_status()
     cmd("Input.+key W")
     for _ in range(180):

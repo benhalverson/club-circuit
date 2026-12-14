@@ -9,6 +9,15 @@ namespace CarpetWallRide
     constexpr double BackRadius = 8 * CmPerFoot;
     constexpr double FrontRadius = 5 * CmPerFoot;
 
+    bool Contains(FVector2D P, FVector2D HalfRoom, double Width)
+    {
+        if (Width <= 0 || P.X < -HalfRoom.X-Width || P.X > -HalfRoom.X) return false;
+        // Same quarter ellipses as the rendered bank lip.
+        const double T = (-HalfRoom.X-P.X)/Width;
+        const double Offset = 1.-FMath::Sqrt(FMath::Max(0.,1.-T*T));
+        return P.Y >= -HalfRoom.Y+BackRadius*Offset && P.Y <= HalfRoom.Y-FrontRadius*Offset;
+    }
+
     struct FStrip
     {
         TArray<FVector> Vertices, Normals;

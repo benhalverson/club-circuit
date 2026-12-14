@@ -31,6 +31,9 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
         auto At = [&](double T, double Along) {
             Clock.Step({T, Loop->Center + Loop->Forward*Along, 1000.}, Lane, *Run);
         };
+        At(0, -2); At(.01, 2);
+        TestTrue(TEXT("Short run-up counts"), FMath::IsNearlyEqual(Clock.LapStart, .005, 1.e-6));
+        Clock.Start(*Loop, Lane);
         At(0, 10); At(.02, -5);
         TestTrue(TEXT("Reverse never starts"), Clock.LapStart < 0);
         At(.04, 15);
@@ -67,6 +70,10 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
             Saved->Duration == Run->Duration && Saved->EndedUtc == Run->EndedUtc);
         UGameplayStatics::DeleteGameInSlot(Slot, 0);
     }
+    auto NorCal = FCarpetLayout::NorCalCCW();
+    Lane.Build(NorCal, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());
+    TestTrue(TEXT("Bank counts"), Lane.OnCourse({-NorCal.Room.X*.5-4*CmPerFoot,0}));
+    TestFalse(TEXT("Beyond bank invalidates"), Lane.OnCourse({-NorCal.Room.X*.5-NorCal.Lane-1,0}));
     return true;
 }
 #endif

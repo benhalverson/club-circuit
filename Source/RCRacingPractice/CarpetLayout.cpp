@@ -55,7 +55,7 @@ bool FCarpetSketch::RemoveCenter(int32 Index, TArrayView<FCarpetJump> Jumps)
     };
     if (bTimingLoop)
     {
-        if (Center.Num() < 2 || LostSegment(LoopKey)) bTimingLoop = false;
+        if (Center.Num() < 2 || LostSegment(LoopKey)) ClearLoop();
         else Merge(LoopKey);
     }
     bool bDetached = false;

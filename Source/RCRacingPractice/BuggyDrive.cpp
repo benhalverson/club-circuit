@@ -27,6 +27,13 @@ struct FSteeringBridge
     uint32 Head=0;
 };
 
+bool UBuggyDrive::TimedRun() const
+{
+    if (!Bridge) return false;
+    FScopeLock Guard(&Bridge->Lock);
+    return Bridge->bTiming;
+}
+
 FString UBuggyDrive::StartTiming()
 {
     if (!Bridge) return {};
@@ -395,7 +402,7 @@ void UBuggyDrive::LoadSteeringSetup()
 
 void UBuggyDrive::SetSteeringSetup(double L,double R,bool bInner)
 {
-    ApplySettings(L,R,bInner,true);
+    if (!TimedRun()) ApplySettings(L,R,bInner,true);
 }
 
 void UBuggyDrive::ApplySettings(double L,double R,bool bInner,bool bSave)

@@ -460,9 +460,7 @@ void ACarpetEditor::DeleteTimingLoop()
 {
     if (Stand || Preview || !Layout.Sketch.bTimingLoop) return;
     BeginEdit();
-    Layout.Sketch.bTimingLoop = false;
-    Layout.Sketch.bReverseLoop = false;
-    Layout.Sketch.LoopKey = 0.;
+    Layout.Sketch.ClearLoop();
     Rebuild();
 }
 
@@ -473,7 +471,7 @@ void ACarpetEditor::UpdateTiming()
     if (!DriveComponent) return;
     for (auto Sample : DriveComponent->TakeTimingSamples())
     {
-        if (ActiveRun->EndedUtc.GetTicks()) break;
+        if (ActiveRun->IsEnded()) break;
         if (!PhysicsStart) PhysicsStart = Sample.Time;
         Sample.Time -= PhysicsStart.GetValue();
         Clock.Step(Sample, Geometry, *ActiveRun);
@@ -483,14 +481,14 @@ void ACarpetEditor::UpdateTiming()
 FString ACarpetEditor::PracticeStatus() const
 {
     if (!ActiveRun) return {};
-    if (!Notice.IsEmpty() && ActiveRun->EndedUtc.GetTicks()) return Notice;
+    if (!Notice.IsEmpty() && ActiveRun->IsEnded()) return Notice;
     return Clock.Status(GetWorld()->GetTimeSeconds()-WorldStart, *ActiveRun);
 }
 
 bool ACarpetEditor::EndRun()
 {
     if (!ActiveRun) return true;
-    if (!ActiveRun->EndedUtc.GetTicks())
+    if (!ActiveRun->IsEnded())
     {
         UpdateTiming();
         ActiveRun->EndedUtc = FDateTime::UtcNow();

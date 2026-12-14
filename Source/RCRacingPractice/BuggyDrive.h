@@ -46,6 +46,7 @@ class UBuggyDrive : public UActorComponent
 public:
     UBuggyDrive();
     FString StartTiming();
+    bool TimedRun() const;
     TArray<FPracticeSample> TakeTimingSamples();
     FString SourceLabel() const;
     bool RadioPanelOpen() const;
