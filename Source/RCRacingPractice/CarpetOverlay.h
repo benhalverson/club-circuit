@@ -16,6 +16,7 @@ public:
 
     void Construct(const FArguments& Args);
     void SetDriving(bool bDriving);
+    void ShowSummary();
     void SelectRails(int32 Index = INDEX_NONE);
     void ResetSelection(bool bResetTool = false);
     virtual bool SupportsKeyboardFocus() const override { return true; }
@@ -34,7 +35,7 @@ private:
     friend class FCarpetInteractionTest;
     friend class FCarpetJumpTest;
     enum class EBarrierMode { None, Rails, Dots };
-    enum class EDialog { None, New, Open, Copy, Discard, Help, Profile };
+    enum class EDialog { None, New, Open, Copy, Discard, Help, Profile, Summary };
     enum class EDrag { None, Pan, Handle, Heading, Approach };
     TSharedRef<SWidget> Button(FString Label, TFunction<void()> Action,
         TAttribute<bool> Enabled = true, TAttribute<FSlateColor> Tint = FSlateColor(FLinearColor::White));
@@ -52,6 +53,7 @@ private:
     EDialog Dialog = EDialog::None;
     ECarpetPath Path = ECarpetPath::Center;
     bool bStart = false;
+    bool bTiming = false;
     bool bJumps = false;
     bool bSettingApproach = false;
     int32 JumpAt(FVector2D P) const;

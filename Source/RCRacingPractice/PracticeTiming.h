@@ -1,0 +1,82 @@
+#pragma once
+
+#include "CarpetLayout.h"
+#include "PracticeTiming.generated.h"
+
+USTRUCT()
+struct FPracticeLap
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Number = 0;
+    UPROPERTY() double Start = 0;
+    UPROPERTY() double Duration = 0;
+};
+
+USTRUCT()
+struct FRecoveryEvent
+{
+    GENERATED_BODY()
+    UPROPERTY() FString Action;
+    UPROPERTY() double At = 0;
+    UPROPERTY() double Delay = 0;
+    UPROPERTY() FVector2D From = FVector2D::ZeroVector;
+    UPROPERTY() FVector2D To = FVector2D::ZeroVector;
+};
+
+UCLASS()
+class UPracticeRun : public USaveGame
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY() int32 Version = 1;
+    UPROPERTY() FGuid Id;
+    UPROPERTY() FGuid LayoutId;
+    UPROPERTY() FString LayoutName;
+    UPROPERTY() FString LayoutRevision;
+    UPROPERTY() bool bReverse = false;
+    UPROPERTY() FString Setup;
+    UPROPERTY() FDateTime StartedUtc;
+    UPROPERTY() FDateTime EndedUtc;
+    UPROPERTY() double Duration = 0;
+    UPROPERTY() TArray<FPracticeLap> Laps;
+    UPROPERTY() TArray<FRecoveryEvent> Recoveries;
+
+    void Begin(const FCarpetLayout& Layout, FString Identity);
+    bool IsEnded() const { return EndedUtc.GetTicks()!=0; }
+    FString Slot() const;
+    FString Summary() const;
+};
+
+struct FPracticeSample
+{
+    double Time;
+    FVector2D Position;
+    double Speed;
+};
+
+struct FTimingLoop
+{
+    FVector2D Center, Forward;
+    FCarpetSection Line;
+    static TOptional<FTimingLoop> Resolve(const FCarpetSketch& S, const FCarpetGeometry& G);
+};
+
+// All geometry and run object access stays on the game thread.
+class FPracticeClock
+{
+public:
+    void Start(const FTimingLoop& Loop, const FCarpetGeometry& Lane);
+    void Step(FPracticeSample Sample, const FCarpetGeometry& Lane, UPracticeRun& Run);
+    FString Status(double Elapsed, const UPracticeRun& Run) const;
+    double LastTime = 0;
+    double LapStart = -1;
+private:
+    FTimingLoop Gate;
+    TArray<double> Arc;
+    TOptional<FPracticeSample> Previous;
+    double PreviousArc = 0;
+    double Travel = 0;
+    bool bArmed = false;
+    double Station(const FCarpetPathSamples& Path, FVector2D P) const;
+    void Invalidate();
+};

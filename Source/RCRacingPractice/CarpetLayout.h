@@ -32,7 +32,11 @@ struct FCarpetSketch
     UPROPERTY() bool bHasStart = false;
     UPROPERTY() FVector2D Start = FVector2D::ZeroVector;
     UPROPERTY() double Yaw = 0;
+    UPROPERTY() bool bTimingLoop = false;
+    UPROPERTY() bool bReverseLoop = false;
+    UPROPERTY() double LoopKey = 0;
 
+    void ClearLoop() { bTimingLoop = bReverseLoop = false; LoopKey = 0; }
     TArray<FEdgeHandle>& Edge(ECarpetPath Path) { return Path == ECarpetPath::Left ? Left : Right; }
     void InsertCenter(int32 Index, FVector2D Position, double Width, double Split = .5,
         TArrayView<struct FCarpetJump> Jumps = {});
@@ -128,7 +132,7 @@ struct FCarpetLayout
 {
     GENERATED_BODY()
 
-    static constexpr int32 CurrentVersion = 3;
+    static constexpr int32 CurrentVersion = 4;
     UPROPERTY() int32 Version = CurrentVersion;
     UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
     UPROPERTY(VisibleAnywhere, Category="Layout") FString Name;
@@ -199,10 +203,13 @@ struct FCarpetGeometry
     FVector2D ToLocal(double CenterKey, FVector2D Position) const;
     void InsertEdge(FCarpetSketch& Sketch, ECarpetPath Which, double EdgeKey, FVector2D Position) const;
     FVector2D Frame(double Key, FVector2D& Forward) const;
+    bool OnCourse(FVector2D Point) const;
     bool InLane(FVector2D Point, bool bClosed) const;
 
 private:
     friend class FCarpetGeometryTest;
+    FVector2D HalfRoom = FVector2D::ZeroVector;
+    double BankWidth = 0;
     TWeakObjectPtr<USplineComponent> Spine;
     void Validate(const FCarpetLayout& Layout);
 };

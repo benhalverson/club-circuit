@@ -1,6 +1,7 @@
 #pragma once
 
 #include "JumpGeometry.h"
+#include "PracticeTiming.h"
 #include "GameFramework/GameModeBase.h"
 #include "CarpetEditor.generated.h"
 
@@ -86,6 +87,12 @@ public:
     UFUNCTION(BlueprintPure, Category="Setup") TArray<double> BoardReadings() const;
     UFUNCTION(BlueprintCallable, Category="Setup") void BoardView(int32 View,bool bShell);
     UFUNCTION(BlueprintCallable, Category="Layout") bool Drive();
+    UFUNCTION(BlueprintCallable, Category="Timing") bool PlaceTimingLoop(FVector2D Position, bool bReverse);
+    UFUNCTION(BlueprintCallable, Category="Timing") void DeleteTimingLoop();
+    UFUNCTION(BlueprintPure, Category="Timing") bool HasTimingLoop() const { return TimingLoop.IsSet(); }
+    UFUNCTION(BlueprintPure, Category="Timing") FString PracticeStatus() const;
+    UFUNCTION(BlueprintPure, Category="Timing") FString LastRunSlot() const { return SavedRun; }
+    UFUNCTION(BlueprintPure, Category="Timing") FString RunSummary() const { return Summary; }
     UFUNCTION(BlueprintCallable, Category="Layout") void ReturnToEditor();
 
 private:
@@ -104,6 +111,14 @@ private:
     void ToggleAttachment(int32 Index);
     void DeleteJump(int32 Index);
     void AimApproach(int32 Index, double Yaw);
+    void UpdateTiming();
+    bool EndRun();
+    TOptional<FTimingLoop> TimingLoop;
+    UPROPERTY() TObjectPtr<UPracticeRun> ActiveRun;
+    FPracticeClock Clock;
+    double WorldStart = 0;
+    TOptional<double> PhysicsStart;
+    FString Summary, SavedRun;
     FJumpValidation CheckProfile(int32 Index, const FCarpetJump& Draft) const;
     bool ApplyProfile(int32 Index, const FCarpetJump& Draft);
     bool BeginDrive(const FCarpetSketch& Pose);

@@ -1,3 +1,4 @@
+#include "CarpetWallRide.h"
 #include "CarpetLayout.h"
 #include "Components/SplineComponent.h"
 
@@ -186,6 +187,8 @@ void FCarpetGeometry::InsertEdge(FCarpetSketch& Sketch, ECarpetPath Which, doubl
 void FCarpetGeometry::Build(const FCarpetLayout& Layout, USplineComponent* Center, USplineComponent* Left, USplineComponent* Right)
 {
     Spine = Center;
+    HalfRoom = Layout.Room*.5;
+    BankWidth = Layout.bNorCalWallRides ? Layout.Lane : 0;
     const auto& S = Layout.Sketch;
     Paths[0].Handles = S.Center;
     Sample(Center, Paths[0], S.TangentScale.X, S.bClosed);
@@ -245,6 +248,11 @@ TOptional<FCarpetSection> FCarpetGeometry::Measure(double CenterKey) const
         (Side == 1 ? Section.Left : Section.Right) = Origin + Ray * Best;
     }
     return Section;
+}
+
+bool FCarpetGeometry::OnCourse(FVector2D P) const
+{
+    return InLane(P,true) || CarpetWallRide::Contains(P,HalfRoom,BankWidth);
 }
 
 bool FCarpetGeometry::InLane(V P, bool bClosed) const

@@ -148,7 +148,7 @@ bool FCarpetJumpTest::RunTest(const FString& Parameters)
     Tool->ApplyProfile(0, Draft);
     const FString Slot(TEXT("DoubleAutomation"));
     const auto* Library = UCarpetLibrary::Read(Slot);
-    TestTrue(TEXT("Write v3"), L.Version == 3 && Library && Library->Write(Slot, L));
+    TestTrue(TEXT("Write current layout"), L.Version == FCarpetLayout::CurrentVersion && Library && Library->Write(Slot, L));
     const auto* Read = UCarpetLibrary::Read(Slot);
     const auto* Saved = Read ? Read->Layouts.FindByPredicate([&](const auto& Item) { return Item.Id == L.Id; }) : nullptr;
     TestTrue(TEXT("All jump properties round trip"), Saved && Saved->Jumps.Num() == 1 &&
@@ -162,7 +162,7 @@ bool FCarpetJumpTest::RunTest(const FString& Parameters)
         Old.Version = Version;
         TestTrue(TEXT("Legacy layouts readable"), Old.IsReadable());
         Tool->Install(Old, false);
-        TestTrue(TEXT("Preserve preset and upgrade version"), L.Version == 3 && L.Id == Old.Id &&
+        TestTrue(TEXT("Preserve preset and upgrade version"), L.Version == FCarpetLayout::CurrentVersion && L.Id == Old.Id &&
             L.Jumps.IsEmpty() && L.Stand.EyeHeight == Old.Stand.EyeHeight && Tool->CanDrive());
     }
     Tool->Overlay.Reset();

@@ -83,6 +83,14 @@ On December 13, 2026 the stock simulation showed no directional separation above
 
 The test samples wheel speeds, suspension contacts, chassis motion and inputs together at the start of each physics step. It rejects takeoffs differing from the first coast by more than 1% in speed or any wheel speed, 0.25° in pitch or 1°/s in pitch rate. Keyboard changes arrive on game frames, so the delay between lift-off and the first changed input varies with FPS.
 
+### Time an open-practice run
+
+Close the circuit and place a start pose. Select **Timing loop** and click in the lane to place or move a stripe between the two edges. The pink arrow shows race direction. With that tool selected, press **R** to reverse the arrow or **Delete** to remove the stripe. Save the layout to remember it. Open tracks and layouts without a stripe remain untimed.
+
+Choose **Drive**. The first forward crossing starts lap one. The clock uses interpolated physics-step times and checks signed progress around the centerline. Backing over the stripe and immediately returning cannot complete a lap. Leaving the lane or teleporting invalidates the current lap. Complete another forward crossing to start again.
+
+**End Run** or **E** saves the session and shows numbered completed laps. Each local `Saved/SaveGames/PracticeRun_<id>.sav` contains start and end times in UTC, simulated duration, layout ID and revision, direction, starting setup and lap times. Steering settings are locked during timed runs. The unfinished lap is omitted. `-CarpetTest` uses separate run slots. `ClubCircuit.Carpet.PracticeTiming` covers directional crossings, shortcuts and saved results.
+
 ### Windows carpet checks
 
 The interaction test times 50 demo handle moves after five warmups. Add `"-CarpetBenchmark"` alongside `"-NullRHI"` below to enforce the local targets of 8 ms median and 16.67 ms at the 95th percentile. Search the log for `Demo drag ms` to see both timings.
