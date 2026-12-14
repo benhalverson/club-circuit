@@ -68,6 +68,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Keys;
     TStaticArray<FCorner, 4> Corners{};
     TWeakObjectPtr<USkeletalMeshComponent> Source;
+    TWeakObjectPtr<class UChaosWheeledVehicleMovementComponent> Movement;
     TWeakObjectPtr<APlayerController> Player;
     TWeakObjectPtr<AActor> PreviousView;
     TWeakObjectPtr<ACameraActor> Camera;

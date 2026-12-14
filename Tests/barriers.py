@@ -112,7 +112,7 @@ def hairpin(world, tool):
             speed = pawn.vehicle_movement_component.get_forward_speed()
             command("Input.+key W" if speed < 180 else "Input.-key W")
             if not turning and p.x >= 902:
-                command("Input.+key Gamepad_LeftX 0.6" if brush else "Input.+key Gamepad_LeftX 0.32")
+                command("Input.+key Gamepad_LeftX 1" if brush else "Input.+key Gamepad_LeftX 0.45")
                 turning = True
             if turning and not exiting and 172 <= yaw < 250:
                 command("Input.-key Gamepad_LeftX")
@@ -130,7 +130,28 @@ def hairpin(world, tool):
         yield from frames(5)
 
 
-def left_hairpin(world, tool, high):
+def follow_line(pawn, x, y, target, speed, keyboard, current):
+    dx, dy = target[0]-x, target[1]-y
+    yaw = math.radians(pawn.get_actor_rotation().yaw)
+    curvature = 2 * (dy*math.cos(yaw) - dx*math.sin(yaw)) / max(1, dx*dx + dy*dy)
+    # Pure pursuit in feet, with the inside wheel 0.384 ft from center.
+    steer = math.atan2(.929 * curvature, 1 - .384 * abs(curvature)) / math.radians(28)
+    if keyboard:
+        # Pulse the digital keys around the target using measured servo travel.
+        command("Input.+key D" if steer > max(.03, current) else "Input.-key D")
+        command("Input.+key A" if steer < min(-.03, current) else "Input.-key A")
+    else:
+        command(f"Input.+key Gamepad_LeftX {max(-1, min(1, steer)):.4f}")
+    gas = "W" if keyboard else "Gamepad_RightTriggerAxis"
+    command(f"Input.+key {gas} 1" if pawn.vehicle_movement_component.get_forward_speed() < speed else f"Input.-key {gas}")
+
+
+def release_controls():
+    for key in ("A", "D", "W", "Gamepad_LeftX", "Gamepad_RightTriggerAxis"):
+        command(f"Input.-key {key}")
+
+
+def left_hairpin(world, tool, high, keyboard=False):
     # Feet from the back left of the flat floor. Negative X is up the wall.
     if high:
         line = [(13, 4), (7, 4.4), (2, 5), (-1.6, 7), (-3.6, 10), (-4, 14),
@@ -143,6 +164,8 @@ def left_hairpin(world, tool, high):
     assert tool.drive()
     pawn = game.get_player_pawn(world, 0)
     drive = pawn.get_component_by_class(ue.BuggyDrive)
+    hits = watch(pawn, tool)
+    current = 0.
     yield from frames(60)
     drive.consume_jump_steps()
     index = 0
@@ -155,6 +178,7 @@ def left_hairpin(world, tool, high):
         p = pawn.get_actor_location()
         x, y = p.x / 30.48 + 42.5, p.y / 30.48 + 20
         for step in drive.consume_jump_steps():
+            current = step.steering
             if not high:
                 assert abs(step.position.z) < 2, step
             # Require a four-tire climb beyond the old 26.6 ft wall end.
@@ -170,18 +194,54 @@ def left_hairpin(world, tool, high):
         # Pure pursuit steering. Target a point a few feet ahead through the turn.
         while index < len(line)-1 and math.dist((x, y), line[index]) < 3.5:
             index += 1
-        dx, dy = line[index][0]-x, line[index][1]-y
-        yaw = math.radians(pawn.get_actor_rotation().yaw)
-        curvature = 2 * (dy*math.cos(yaw) - dx*math.sin(yaw)) / max(1, dx*dx + dy*dy)
-        steer = max(-1, min(1, 1.6 * curvature))
-        command(f"Input.+key Gamepad_LeftX {steer:.4f}")
-        speed = pawn.vehicle_movement_component.get_forward_speed()
         target = 310 if high and not rounded and y < 28 else 185
-        command("Input.+key W" if speed < target else "Input.-key W")
-    command("Input.-key W")
-    command("Input.-key Gamepad_LeftX")
-    ue.log(f"NORCAL high={high} four-wheel height={height:.2f} cm exit={exited} at {x:.2f},{y:.2f}")
+        follow_line(pawn, x, y, line[index], target, keyboard, current)
+    release_controls()
+    ue.log(f"NORCAL left keyboard={keyboard} high={high} height={height:.2f} cm exit={exited} at {x:.2f},{y:.2f} hits={hits[:3]}")
+    if not high:
+        assert not hits, hits[:3]
     assert exited and (height > 15 if high else height < 2)
+    tool.return_to_editor()
+    yield from frames(5)
+
+
+def right_hairpins(world, tool, keyboard):
+    # Four alternating divider tips in the unmodified CCW preset.
+    line = [(81, 26)]
+    gates = []
+    for x, y, radius, side in [(77.14, 24.15, 3.86, -1), (69.35, 24.48, 3.93, 1),
+                               (61.46, 24.17, 3.96, -1), (53.65, 24.45, 3.85, 1)]:
+        gates.append((x, y + side*radius))
+        for n in range(7):
+            a = side * math.pi * n/6
+            line.append((x + radius*math.cos(a), y + radius*math.sin(a)))
+    line += [(49.8, 20.8), (49.8, 17.22)]
+    tool.place_start(ue.Vector2D((81-42.5)*30.48, (30-20)*30.48), -90)
+    assert tool.drive()
+    pawn = game.get_player_pawn(world, 0)
+    drive = pawn.get_component_by_class(ue.BuggyDrive)
+    hits = watch(pawn, tool)
+    yield from frames(60)
+    index = passed = 0
+    current = 0.
+    for _ in range(900):
+        yield
+        p = pawn.get_actor_location()
+        x, y = p.x/30.48 + 42.5, p.y/30.48 + 20
+        for step in drive.consume_jump_steps():
+            current = step.steering
+            assert abs(step.position.z) < 2, step
+        if passed < len(gates) and math.dist((x, y), gates[passed]) < 2:
+            passed += 1
+        if hits or (passed == 4 and y < 20 and abs(x - 49.8) < 2):
+            break
+        while index < len(line)-1 and math.dist((x, y), line[index]) < 3.5:
+            index += 1
+        follow_line(pawn, x, y, line[index], 165, keyboard, current)
+    release_controls()
+    ue.log(f"NORCAL right keyboard={keyboard} gates={passed} exit={x:.2f},{y:.2f} hits={hits[:3]}")
+    assert not hits and passed == 4 and y < 20 and abs(x - 49.8) < 2
+    assert abs(pawn.get_actor_rotation().yaw + 90) < 30
     tool.return_to_editor()
     yield from frames(5)
 
@@ -216,8 +276,10 @@ def nor_cal(world, tool):
         command("Input.-key W")
         assert airborne, index
         tool.return_to_editor()
-    for high in (False, True):
-        yield from left_hairpin(world, tool, high)
+    for keyboard in (False, True):
+        yield from left_hairpin(world, tool, False, keyboard)
+        yield from right_hairpins(world, tool, keyboard)
+    yield from left_hairpin(world, tool, True)
     # The far right stays flat too.
     tool.place_start(ue.Vector2D((73-42.5)*30.48, (2-20)*30.48), 0)
     assert tool.drive()

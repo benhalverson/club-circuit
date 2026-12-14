@@ -110,7 +110,9 @@ Open **Content → ClubCircuit → Lvl_B74_NorCal_Test**, press **Play**, and fo
 
 The B74.2 starts each drive in **Forward** on both carpet levels. Holding **S** brakes through the stop. Press **R** to select **Reverse**, then use **S** to back up and **W** to brake. Press **R** again for **Forward**. The setup panel shows the selected direction in both camera views.
 
-Tap **A/D** for small corrections or hold for a tighter turn. Steering builds more gradually at speed than in slow corners. The arrow keys and analog controls keep the original response.
+Tap **A/D** or **Left/Right** for corrections and hold for tight turns. Keyboard steering builds more gradually at speed. The Xbox left stick controls steering proportionally. Both inputs return smoothly to center.
+
+At up to 2 m/s the inside front wheel reaches the configured 28° lock. The outside wheel reaches 20.26° from the 283 mm wheelbase and 234.3 mm front track. These angles share a turn center on the rear axle. The B74 computes them directly because the stock Chaos steering rack travels too far for the small linkage. Above 2 m/s the existing steering curve progressively reduces travel. The lock is a simulation setting pending real-car measurement.
 
 ### Driver’s stand
 
@@ -167,15 +169,16 @@ With `$editor` set to the full path to UnrealEditor.exe, run these checks from a
 
 - `buggy_rest` checks braking at 24, 30, 60 and 120 fps, both camera views, holding S at rest and changing direction with R.
 - `chase_rest` checks for body roll and wheel bounce after braking through a turn, including movement on screen once the chase camera settles.
-- `keyboard_steering` replays short A/D taps, compares a held D turn with the original right-arrow response and checks the handoff to analog steering.
+- `keyboard_steering` replays short A/D taps, compares D with Right at speed and checks the handoff to analog steering.
+- `b74_steering` measures raw keys and stick, mapped and physics inputs, both front wheel angles, skeletal and visible wheel and hub angles, release, and matched turning circles at 30, 60 and 120 fps. Add `-SteeringCapture` to the offscreen launch for rear and overhead views of both directions in `Saved/B74Steering`. The scripted inputs exercise Enhanced Input. Confirm stick centering and feel with a physical controller.
 
 ```powershell
 $project = (Resolve-Path .\RCRacingPractice.uproject).Path
-foreach ($name in "buggy_rest", "chase_rest", "keyboard_steering") {
+foreach ($name in "buggy_rest", "chase_rest", "keyboard_steering", "b74_steering") {
   $test = (Resolve-Path ".\Tests\$name.py").Path
   Start-Process -Wait $editor -ArgumentList @("`"$project`"", "-EnablePlugins=PythonScriptPlugin",
     "-ExecutePythonScript=`"$test`"", "-CarpetTest", "-RenderOffscreen", "-NoSound", "-Unattended")
-  Select-String -Path .\Saved\Logs\RCRacingPractice.log -Pattern "B74 REST|CHASE REST|B74 STEERING"
+  Select-String -Path .\Saved\Logs\RCRacingPractice.log -Pattern "B74 REST|CHASE REST|B74 STEERING|B74 TURN|B74 RESPONSE|B74 PER-WHEEL"
 }
 ```
 
@@ -223,7 +226,9 @@ containment construction, explicit refitting, and saved barrier identities.
 
 ### Barrier validation
 
-`Tests/barriers.py` runs the Nor-Cal fitting workflow, drives two lines through the
+`Tests/barriers.py` drives the flat left hairpin and all four alternating right-side turns
+on the Nor-Cal preset with keyboard and simulated Xbox input, rejecting barrier hits.
+It also runs the Nor-Cal fitting workflow, drives two lines through the
 demo hairpin, checks contact with specific rail instances and a green dot, and
 tests containment on ten approaches. Run it with the offscreen carpet test
 options above, then repeat with `-CarpetBarrierReopen` to check barrier IDs,

@@ -1,6 +1,7 @@
 #include "B74Presentation.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "ChaosWheeledVehicleMovementComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -121,6 +122,7 @@ void UB74PresentationComponent::BeginPlay()
         }
     }
     Source = Driver;
+    Movement = GetOwner()->FindComponentByClass<UChaosWheeledVehicleMovementComponent>();
     bSourceHidden = Driver->bHiddenInGame;
     bSourceShadow = Driver->bCastHiddenShadow;
     PreviousAnimationTick = Driver->VisibilityBasedAnimTickOption;
@@ -248,9 +250,21 @@ void UB74PresentationComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 void UB74PresentationComponent::UpdateRig()
 {
     const FTransform Chassis = Source->GetSocketTransform(ChassisSocket);
+    auto* Vehicle = Movement.Get();
     for (int32 i = 0; i < 4; ++i)
     {
-        const FTransform Pose = Source->GetSocketTransform(Corners[i].Socket).GetRelativeTransform(Chassis);
+        FTransform Pose = Source->GetSocketTransform(Corners[i].Socket).GetRelativeTransform(Chassis);
+        // The animation proxy samples before the latest Chaos output. Replace
+        // just that yaw after physics, preserving bone travel and tire spin.
+        if (i < 2 && Vehicle && Vehicle->PhysicsVehicleOutput() &&
+            Vehicle->PhysicsVehicleOutput()->Wheels.IsValidIndex(i) &&
+            Vehicle->WheelSetups.IsValidIndex(i) && Vehicle->WheelSetups[i].BoneName == Corners[i].Socket)
+        {
+            const FVector Axis = Pose.GetRotation().GetAxisY();
+            const double Yaw = FMath::DegreesToRadians(Vehicle->PhysicsVehicleOutput()->Wheels[i].SteeringAngle);
+            const FQuat Correction(FVector::UpVector, Yaw - FMath::Atan2(-Axis.X, Axis.Y));
+            Pose.SetRotation(Correction * Pose.GetRotation());
+        }
         Corners[i].Update(Pose, i < 2, i % 2 ? 1. : -1.);
     }
 }

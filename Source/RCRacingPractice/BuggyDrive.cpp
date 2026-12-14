@@ -2,9 +2,11 @@
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "PhysicsEngine/BodyInstance.h"
+#include "PhysicsProxy/SingleParticlePhysicsProxy.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "UObject/ConstructorHelpers.h"
@@ -31,6 +33,38 @@ namespace
         bool bBaseline = false;
         double Clock = 0;
 
+        virtual void ProcessSteering(const FControlInputs& Input) override
+        {
+            auto& Steering = PVehicle->GetSteering();
+            const auto& Geometry = Steering.Setup();
+            if (Geometry.SteeringType != Chaos::ESteerType::Ackermann ||
+                Geometry.WheelBase <= 0 || Geometry.TrackWidth <= 0)
+            {
+                UChaosWheeledVehicleSimulation::ProcessSteering(Input);
+                return;
+            }
+
+            // UE's fixed 10 cm rack travel exceeds the B74 linkage range.
+            // Use the configured inside lock and one common rear-axle turn
+            // center. Keep full travel at parking and hairpin speeds.
+            const float Speed = FMath::Abs(VehicleState.ForwardSpeed);
+            const float Scale = Steering.GetSteeringFromVelocity(Chaos::CmSToMPH(FMath::Max(0.f, Speed - 200.f)));
+            const float Request = FMath::Clamp(Input.SteeringInput * Scale, -1.f, 1.f);
+            for (int32 I = 0; I < PVehicle->Wheels.Num(); ++I)
+            {
+                auto& Wheel = PVehicle->Wheels[I];
+                float Angle = Wheel.SteeringEnabled ? Request * Wheel.MaxSteeringAngle : 0.f;
+                if (Angle * PVehicle->GetSuspension(I).GetLocalRestingPosition().Y < 0)
+                {
+                    // cot(outside) = cot(inside) + track / wheelbase.
+                    const float Slope = FMath::Tan(FMath::DegreesToRadians(Angle));
+                    Angle = FMath::RadiansToDegrees(FMath::Atan(
+                        Slope / (1.f + FMath::Abs(Slope) * Geometry.TrackWidth / Geometry.WheelBase)));
+                }
+                Wheel.SetSteeringAngle(Angle);
+            }
+        }
+
         virtual void ApplyInput(const FControlInputs& Input, float Dt) override
         {
             UChaosWheeledVehicleSimulation::ApplyInput(Input, Dt);
@@ -49,6 +83,7 @@ namespace
                 Step.PitchRate = -FMath::RadiansToDegrees(VehicleState.VehicleWorldAngularVelocity | VehicleState.VehicleRightAxis);
                 Step.Throttle = Input.ThrottleInput;
                 Step.Brake = Input.BrakeInput;
+                Step.Steering = Input.SteeringInput;
                 for (int32 I = 0; I < PVehicle->Wheels.Num(); ++I)
                 {
                     const auto& Wheel = PVehicle->Wheels[I];
@@ -156,6 +191,8 @@ void UBuggyDrive::BeginPlay()
     });
     AddTickPrerequisiteActor(GetOwner());
     DefaultSteering = Movement->SteeringInputRate;
+    Movement->SteeringInputRate.InputCurveFunction = EInputFunctionType::LinearFunction;
+    Movement->SteeringInputRate.FallRate = 6.f;
 
     // Chaos otherwise converts the held brake into reverse throttle below
     // WrongDirectionThreshold, even before the buggy has stopped.
@@ -174,28 +211,47 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
 
     const auto* Pawn = Cast<APawn>(GetOwner());
     const auto* Player = Pawn ? Pawn->GetController<APlayerController>() : nullptr;
-    auto& Rate = Movement->SteeringInputRate;
-    if (Player && (Player->IsInputKeyDown(EKeys::A) || Player->IsInputKeyDown(EKeys::D)))
+    // Both devices share the same linear travel and return. Only slow the
+    // digital ramp at speed so a tap remains a small correction.
+    const bool bKeyboard = Player && (Player->IsInputKeyDown(EKeys::A) || Player->IsInputKeyDown(EKeys::D)
+        || Player->IsInputKeyDown(EKeys::Left) || Player->IsInputKeyDown(EKeys::Right));
+    Movement->SteeringInputRate.RiseRate = bKeyboard ?
+        FMath::GetMappedRangeValueClamped(FVector2f(300, 500), FVector2f(4.f, 2.4f), Pawn->GetVelocity().Size2D()) : 6.f;
+
+    // At rest the solver can put the chassis back to sleep between substeps,
+    // before Chaos publishes the last wheel angles. Keep this body's servo
+    // awake through steering changes, including the full return to center.
+    const float Request = Movement->GetSteeringInput();
+    if (Request != PreviousSteering)
     {
-        // A digital key requests full lock. Ramp the wheel angle directly so
-        // taps register early without the squared curve's late surge.
-        const float Speed = Pawn->GetVelocity().Size2D(); // cm/s, including slides
-        Rate.InputCurveFunction = EInputFunctionType::LinearFunction;
-        Rate.RiseRate = FMath::GetMappedRangeValueClamped(FVector2f(300, 500), FVector2f(1.6f, .85f), Speed);
-        Rate.FallRate = 6.f;
-        KeyboardReturnTime = 1.f / Rate.FallRate;
+        PreviousSteering = Request;
+        SteeringAwakeTime = 1.f / Movement->SteeringInputRate.RiseRate + 1.f / Movement->SteeringInputRate.FallRate;
     }
-    else if (KeyboardReturnTime > 0.f)
-    {
-        // Keep the linear response until Chaos has centered the wheels.
-        // A different input device takes back its normal curve immediately.
-        KeyboardReturnTime -= DeltaTime;
-        if (KeyboardReturnTime <= 0.f || !FMath::IsNearlyZero(Movement->GetSteeringInput()))
-        {
-            Rate = DefaultSteering;
-            KeyboardReturnTime = 0.f;
-        }
-    }
+    else SteeringAwakeTime = FMath::Max(0.f, SteeringAwakeTime - DeltaTime);
+    SetSteeringAwake(SteeringAwakeTime > 0.f);
+}
+
+void UBuggyDrive::SetSteeringAwake(bool bAwake)
+{
+    if (bAwake == bHoldingAwake) return;
+    auto* Mesh = Cast<UPrimitiveComponent>(GetOwner()->GetRootComponent());
+    if (!Mesh || !Mesh->GetBodyInstance()) return;
+    FPhysicsCommand::ExecuteWrite(Mesh->GetBodyInstance()->GetPhysicsActor(), [&](const FPhysicsActorHandle& Handle) {
+        auto& Body = Handle->GetGameThreadAPI();
+        if (bAwake && Body.SleepType() == Chaos::ESleepType::NeverSleep) return;
+        Body.SetSleepType(bAwake ? Chaos::ESleepType::NeverSleep : Chaos::ESleepType::MaterialSleep);
+        bHoldingAwake = bAwake;
+    });
+}
+
+FVector2D UBuggyDrive::GetRawSteering() const
+{
+    const auto* Pawn = Cast<APawn>(GetOwner());
+    const auto* Player = Pawn ? Pawn->GetController<APlayerController>() : nullptr;
+    const UPlayerInput* Input = Player ? Player->PlayerInput.Get() : nullptr;
+    if (!Input) return FVector2D::ZeroVector;
+    return FVector2D(Input->GetRawKeyValue(EKeys::D) - Input->GetRawKeyValue(EKeys::A),
+        Input->GetRawKeyValue(EKeys::Gamepad_LeftX));
 }
 
 void UBuggyDrive::ToggleReverse(UEnhancedInputLocalPlayerSubsystem* Input)
@@ -218,7 +274,8 @@ void UBuggyDrive::ToggleReverse(UEnhancedInputLocalPlayerSubsystem* Input)
 void UBuggyDrive::EndPlay(const EEndPlayReason::Type Reason)
 {
     GlobalCreatePhysicsDelegate.Remove(PhysicsCreated);
-    if (IsValid(Movement) && KeyboardReturnTime > 0.f) Movement->SteeringInputRate = DefaultSteering;
+    SetSteeringAwake(false);
+    if (IsValid(Movement)) Movement->SteeringInputRate = DefaultSteering;
     if (ActiveInput.IsValid()) ActiveInput->RemoveMappingContext(ReverseKeys);
     Super::EndPlay(Reason);
 }
