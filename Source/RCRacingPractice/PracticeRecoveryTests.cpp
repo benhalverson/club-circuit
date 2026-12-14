@@ -69,6 +69,17 @@ bool FPracticeRecoveryTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Lap includes the recovery delay"), Run->Laps.Num()==1 &&
             FMath::IsNearlyEqual(Run->Laps[0].Duration, N*.02+3., 1.e-6));
     }
+    auto NorCal = FCarpetLayout::NorCalCCW();
+    Lane.Build(NorCal, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());
+    NorCal.Sketch.bTimingLoop = true;
+    NorCal.Sketch.LoopKey = Lane.Paths[0].NearestKey(NorCal.Sketch.Start,Distance);
+    const auto Gate = FTimingLoop::Resolve(NorCal.Sketch,Lane);
+    if (!TestTrue(TEXT("Nor-Cal timing loop"),Gate.IsSet())) return false;
+    const FVector2D High(-NorCal.Room.X*.5-4*CmPerFoot,0);
+    const auto Flat = PracticeRecovery::FindPose(NorCal,Lane,*Gate,High);
+    TestTrue(TEXT("Traverse the apron from bank to the adjacent flat"), Flat &&
+        Flat->Start.X > -NorCal.Room.X*.5 && Flat->Start.X < -NorCal.Room.X*.5+NorCal.Lane &&
+        FMath::Abs(Flat->Start.Y) < 10. && FJumpValidation::PoseError(NorCal,*Flat).IsEmpty());
     return true;
 }
 #endif

@@ -12,6 +12,8 @@ Build the [project](../../README.md) and press **Play** on the default **Lvl_Car
 | --- | --- |
 | W / S, A / D | Accelerate and brake, steer |
 | N | [Flysky USB radio setup](Flysky.md) |
+| H or G in radio setup | Assign Marshal or Retry to a transmitter button |
+| T | Retry a [section or jump](../../README.md#retry-a-section-or-marshal-a-timed-run) from the marked approach |
 | K | [Live steering setup and calibration](Steering.md) |
 | Tab | Switch between the driver’s stand and chase view |
 | I while stopped | Pause the simulation and inspect the buggy |
