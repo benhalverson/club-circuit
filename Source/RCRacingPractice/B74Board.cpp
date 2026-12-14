@@ -44,7 +44,20 @@ B74::Setup LoadB74Setup(FString* Identity)
 FString B74SetupIdentity()
 {
     FString Identity;
-    LoadB74Setup(&Identity);
+    auto Setup=LoadB74Setup(&Identity);
+    // The local slot may be overwritten after End Run. Preserve enough
+    // information to identify the actual hardware positions in that run.
+    const TCHAR* Names[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
+    for (int I=0;I<4;++I)
+    {
+        const auto& A=Setup.suspension.corner[I];
+        Identity+=FString::Printf(TEXT(" / %s collar %.6f mm link %.6f mm"),Names[I],A.collar,A.length);
+        if (I<2)
+        {
+            const auto& M=Setup.suspension.front[I];
+            Identity+=FString::Printf(TEXT(" H%d +%d mm"),M.hole+1,M.washers);
+        }
+    }
     return Identity;
 }
 

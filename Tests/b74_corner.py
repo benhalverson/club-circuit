@@ -51,7 +51,7 @@ def release_controls():
         command(f"Input.-key {key}")
 
 
-def lap(world, tool, side, speed, writer, brush=False):
+def lap(world, tool, side, speed, writer, brush=False, trial=1):
     # Feet from the back-left corner. Both turns use the flat line.
     path = [(13,4),(10,4),(7,5),(5,7),(4,11),(4,16),(4,21),(4,26),
             (4,31),(4.8,34),(6,35.5),(8.15,36),(10.5,35.3),(12,33),
@@ -82,7 +82,7 @@ def lap(world, tool, side, speed, writer, brush=False):
     drive.consume_jump_steps()
     passed90=exited=lifted=recovered=rolled=False
     index=0
-    ue.log(f"B74 COM world {pawn.mesh.get_center_of_mass()} chassis {pawn.get_actor_location()}")
+    snapshots=set()
     maxroll=0.
     gaps=[0]*4
     down=0
@@ -98,7 +98,7 @@ def lap(world, tool, side, speed, writer, brush=False):
             last_time=s.time
             if entry is None and s.position.x/30.48+42.5<14:
                 entry=(s.position.y/30.48+20,s.speed)
-            writer.writerow([side,speed,brush,s.time,s.position.x,s.position.y,s.speed,s.roll,
+            writer.writerow([side,speed,brush,trial,s.time,s.position.x,s.position.y,s.speed,s.roll,
                              s.steering,s.throttle,s.contacts,len(hits),*s.travel_mm,*s.load_n,
                              *s.camber_degrees,*s.roll_center_mm])
             if hits:
@@ -118,8 +118,11 @@ def lap(world, tool, side, speed, writer, brush=False):
             recovered |= lifted and down>=6 and not rolled
         passed90 |= 2<x<6 and 11<y<20
         exited |= passed90 and 10<x<15 and y<19
-        if tick%30==0 and speed==500 and side in (-1,0) and index in (3,11):
-            command("Shot ShowUI")
+        if speed>=500 and trial==1:
+            for stage,ready in (("Quarter",y>=8),("Hairpin",y>=33),("Exit",y>24 and x>11)):
+                if ready and stage not in snapshots:
+                    snapshots.add(stage)
+                    command("Shot ShowUI")
         if hits or exited or rolled:
             break
         while index<len(path)-1 and math.dist((x,y),path[index])<3.5:
@@ -127,13 +130,15 @@ def lap(world, tool, side, speed, writer, brush=False):
         target=(15,12) if brush else path[index]
         follow_line(pawn,x,y,target,speed if index>=2 else 185)
     release_controls()
-    ue.log(f"B74 EXIT side={side} speed={speed} brush={brush} quarter={passed90} hairpin={exited} "
+    ue.log(f"B74 EXIT trial={trial} side={side} speed={speed} brush={brush} quarter={passed90} hairpin={exited} "
            f"lift={lifted} recovery={recovered} roll={rolled} peak={maxroll:.2f} hit={hits[:1]}")
     if brush:
         assert hits
-    else:
+    elif speed<=500:
         assert entry and abs(entry[0]-4)<.1 and 165<entry[1]<225, entry
         assert not hits and (rolled or (passed90 and exited)), (hits,x,y)
+    elif hits or not (passed90 and exited):
+        ue.log_warning("B74 Stress attempt excluded from clean exits")
     tool.return_to_editor()
     yield from frames(4)
 
@@ -162,13 +167,16 @@ def check():
     output=Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_saved_dir())) / "CornerExits.csv"
     with output.open("w",newline="") as f:
         writer=csv.writer(f)
-        writer.writerow(["side","speed_target","brush","time","x","y","speed","roll","steering",
+        writer.writerow(["side","speed_target","brush","trial","time","x","y","speed","roll","steering",
                          "throttle","contacts","hits"]+
                         [key+"_"+c for key in ("travel_mm","load_n","camber_deg","center_mm")
                          for c in ("FL","FR","RL","RR")])
         for speed in (185,310,500):
             for side in ((-1,0,1,2) if speed==185 else (-1,0)):
                 yield from lap(world,tool,side,speed,writer)
+        for side in (-1,0):
+            yield from lap(world,tool,side,500,writer,trial=2)
+            yield from lap(world,tool,side,700,writer)
         yield from lap(world,tool,-1,185,writer,True)
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()

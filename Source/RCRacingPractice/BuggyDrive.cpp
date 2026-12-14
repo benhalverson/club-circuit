@@ -346,8 +346,10 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     if (bKeyboard) DigitalRelease=.2f;
     else if (FMath::Abs(GetRawSteering().Y)>.001) DigitalRelease=0;
     else DigitalRelease=FMath::Max(0.f,DigitalRelease-DeltaTime);
+    // Keep short digital corrections effective as ground-level tire forces
+    // unload the front axle under acceleration. Analog inputs stay direct.
     Movement->SteeringInputRate.RiseRate = DigitalRelease>0 ?
-        FMath::GetMappedRangeValueClamped(FVector2f(300, 500), FVector2f(4.f, 2.7f), Pawn->GetVelocity().Size2D()) : 10000.f;
+        FMath::GetMappedRangeValueClamped(FVector2f(300, 500), FVector2f(4.f, 3.25f), Pawn->GetVelocity().Size2D()) : 10000.f;
     Movement->SteeringInputRate.FallRate = DigitalRelease>0 ? 6.f : 10000.f;
 
     // At rest the solver can put the chassis back to sleep between substeps,
