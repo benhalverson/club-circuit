@@ -104,10 +104,17 @@ if '-MeshOnly' in cmd:
     mats={key:assets.load_asset(hero+'/Materials/M_B74_'+key) for key in ['Shell','Parts']}
 else:
     mats={key:material(key) for key in ['Shell','Parts']}
+# The setup board and vehicle use a single instanced washer mesh.
+parts=mats['Parts']
+if not parts.get_editor_property('used_with_instanced_static_meshes'):
+    parts.set_editor_property('used_with_instanced_static_meshes',True)
+    edit.recompile_material(parts)
+    assert assets.save_loaded_asset(parts,False)
 if '-TexturesOnly' not in cmd:
     files=sorted((art/'FBX'/'LOD0').glob('SM_B74_*.fbx'))
-    assert len(files)==52
+    assert len(files)==57
     for file in files:
+        if '-StudsOnly' in cmd and file.stem[7:] not in {'Chassis','Stud_FL','Stud_FR','Nut_FL','Nut_FR','Spacer'}:continue
         if '-CollarsOnly' in cmd and not file.stem.startswith(('SM_B74_Collar_', 'SM_B74_Shock_')):continue
         if '-HornOnly' in cmd and file.stem!='SM_B74_Horn':continue
         if '-SteeringOnly' in cmd and file.stem[7:] not in {

@@ -81,8 +81,21 @@ struct Adjusters
     double collar=0, length=0;
 };
 
+// 92314 tower, installed inner column. The three overlapping bores
+// are measured in the tower plane. A washer follows the stud axis.
+constexpr Point StudAxis{-.995228525,0,-.097571424};
+constexpr Point DownTower{.097571424,0,-.995228525};
+struct Mounting
+{
+    int hole=0, washers=0;
+    Point Bore() const { return DownTower*(hole==0?0.:hole==1?2.6284:5.1426); }
+    Point Offset() const { return Bore()+StudAxis*washers; }
+    bool Valid() const { return hole>=0 && hole<3 && washers>=0 && washers<=3; }
+};
+
 struct SuspensionSetup
 {
+    Mounting front[2];
     Adjusters corner[4];
     SuspensionSetup()
     {
@@ -92,7 +105,7 @@ struct SuspensionSetup
             corner[i].length=(g.upper-g.base).Length();
         }
     }
-    Point Mount(int i) const { return Suspension(i).base; }
+    Point Mount(int i) const { return Suspension(i).base+(i<2?front[i].Offset():Point{}); }
 };
 
 struct Setup

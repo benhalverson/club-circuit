@@ -38,6 +38,7 @@ public:
     bool WasMovable=false, Shell=true;
     B74::Setup Draft;
     B74::Reading Current,Previous;
+    B74::SuspensionSetup Prior;
     FString Notice;
     int Axle=0,Side=0,Tool=0;
     double Azimuth=-55,Elevation=31,Zoom=1;
@@ -76,13 +77,15 @@ public:
 
     bool Change(int A,int S,int Field,double Value,bool Relative)
     {
-        if (Field<0 || Field>3) return false;
+        if (Field<0 || Field>5) return false;
         auto Next=Current;
+        auto Before=Draft.suspension;
         if (!B74::Adjust(Draft,Next,A,S,B74::Field(Field),Value,Relative))
         {
             Notice=TEXT("Outside travel or adjustment limits");
             return false;
         }
+        Prior=Before;
         Previous=Current;
         Current=Next;
         Notice=TEXT("Settled   /   4 tires on board");
@@ -102,6 +105,7 @@ public:
         Editor=Owner;
         PC=Controller;
         Draft=LoadB74Setup();
+        Prior=Draft.suspension;
         B74::Settle(Draft,Current);
         Previous=Current;
         auto Column=SNew(SVerticalBox);
@@ -132,6 +136,25 @@ public:
         for (int I=0;I<2;++I) Button(Axles,I?TEXT("Rear"):TEXT("Front"),[this,I]{Axle=I;},[this,I]{return Axle==I;});
         const TCHAR* Options[]={TEXT("Both"),TEXT("Left"),TEXT("Right")};
         for (int I=0;I<3;++I) Button(Sides,Options[I],[this,I]{Side=I;},[this,I]{return Side==I;});
+        Text([]{return TEXT("FRONT INNER STUDS    /    S");},BoardMint);
+        auto Holes=Row();
+        const TCHAR* HoleNames[]={TEXT("Top"),TEXT("Middle"),TEXT("Bottom")};
+        for (int I=0;I<3;++I)
+            Button(Holes,HoleNames[I],[this,I]{Axle=0;Tool=2;Change(0,Side,4,I,false);},[this,I]{
+                const auto* M=Draft.suspension.front;
+                return (Side==2 || M[0].hole==I) && (Side==1 || M[1].hole==I);
+            });
+        auto Washers=Row();
+        for (int Sign:{-1,1}) Button(Washers,Sign<0?TEXT("− 1 mm spacer"):TEXT("+ 1 mm spacer"),[this,Sign]{
+            Axle=0;Tool=2;Change(0,Side,5,Sign,true);
+        });
+        Text([this]{
+            auto SideText=[&](int I){
+                auto A=Prior.front[I],B=Draft.suspension.front[I];
+                return FString::Printf(TEXT("%s   H%d → H%d   %d → %d mm"),CornerNames[I],A.hole+1,B.hole+1,A.washers,B.washers);
+            };
+            return SideText(0)+TEXT("     ")+SideText(1);
+        },FLinearColor::White,9);
         Text([] {return TEXT("ENTER A TARGET  /  TURN AN ADJUSTER");},BoardMint);
         const TCHAR* Fields[]={TEXT("Collar  mm"),TEXT("Link  mm"),TEXT("Height  mm"),TEXT("Camber  °")};
         for (int I:{2,3,0,1})
@@ -166,6 +189,7 @@ public:
         Button(Reset,TEXT("Settle"),[this]{B74::Settle(Draft,Current);Refresh();});
         Button(Reset,TEXT("Fusion reset"),[this]{
             Previous=Current;
+            Prior=Draft.suspension;
             Draft.suspension={};
             B74::Settle(Draft,Current);
             Notice.Reset();
@@ -201,9 +225,9 @@ public:
             auto Collar=Geo.top+(Wheel.arm.Move(Geo.foot)-Geo.top).Unit()*
                 ((I<2?21.4:21.3)+Draft.suspension.corner[I].collar);
             auto Rod=(Draft.suspension.Mount(I)+Wheel.Carrier(Geo.upper))*.5;
-            for (int K=0;K<2;++K)
+            for (int K=0;K<(I<2?3:2);++K)
             {
-                auto P=K?Rod:Collar;
+                auto P=K==2?Draft.suspension.Mount(I):K?Rod:Collar;
                 FVector2D Pixel;
                 if (!PC->ProjectWorldLocationToScreen(Stage->GetActorTransform().TransformPosition(FVector(P.x,P.y,P.z)*.1),Pixel)) continue;
                 FVector2f Screen=FVector2f(Pixel/FVector2D(W,H))*G.GetLocalSize();
@@ -229,7 +253,7 @@ public:
             Square(Layer,R,C);
             Square(Layer+1,R-2,BoardInk);
             FSlateDrawElement::MakeText(Out,Layer+2,G.ToPaintGeometry(FVector2f(16,16),
-                FSlateLayoutTransform(M.Screen-FVector2f(4,7))),FString(M.Kind?TEXT("L"):TEXT("C")),
+                FSlateLayoutTransform(M.Screen-FVector2f(4,7))),FString(M.Kind==2?TEXT("S"):M.Kind?TEXT("L"):TEXT("C")),
                 FCoreStyle::GetDefaultFontStyle("Bold",9),ESlateDrawEffect::None,C);
         }
         return SCompoundWidget::OnPaint(Args,G,Clip,Out,Layer+3,Style,Enabled);
@@ -264,8 +288,9 @@ public:
         if (Turning)
         {
             Drag-=Delta.Y;
-            int Steps=int(Drag/9);
-            if (Steps) { Change(Axle,Side,Tool,Steps*(Tool?.05:.1),true); Drag-=Steps*9; }
+            double Pitch=Tool==2?28.:9.;
+            int Steps=int(Drag/Pitch);
+            if (Steps) { Change(Axle,Side,Tool==2?5:Tool,Steps*(Tool==2?1.:Tool?.05:.1),true); Drag-=Steps*Pitch; }
         }
         else if (Event.IsMouseButtonDown(EKeys::RightMouseButton) && Camera.IsValid())
             Pan+=Camera->GetActorRotation().RotateVector(FVector(0,-Delta.X,Delta.Y))*.04*Zoom;
@@ -386,6 +411,8 @@ TArray<double> ACarpetEditor::BoardReadings() const
                 Board->Previous.height[I],Board->Previous.camber[I]});
         }
     }
+    if (Board)
+        for (const auto& M:Board->Draft.suspension.front) Result.Append({double(M.hole),double(M.washers)});
     return Result;
 }
 

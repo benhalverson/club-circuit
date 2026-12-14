@@ -61,6 +61,7 @@ struct Reading
 
 inline bool Settle(const Setup& s,Reading& r)
 {
+    for (const auto& m:s.suspension.front) if (!m.Valid()) return false;
     r=Reading{};
     const SuspensionSetup stock;
     for (int i=0;i<4;++i)
@@ -103,7 +104,29 @@ inline bool Settle(const Setup& s,Reading& r)
     return false;
 }
 
-enum class Field { Collar, Length, Height, Camber };
+// Project the upper and lower links into the front view. Homogeneous
+// intersection keeps parallel arms (an instant centre at infinity) finite.
+// The contact-to-instant-centre slope converts tire side force into the
+// vertical reaction carried through the links, positive on the outside.
+struct LoadPath
+{
+    double slope=0,centerHeight=0;
+};
+inline LoadPath Reaction(int i,const SuspensionSetup& setup,const Upright& wheel)
+{
+    auto g=Suspension(i);
+    auto line=[](Point a,Point b) {
+        return Point{a.y,a.z,1}.Cross({b.y,b.z,1});
+    };
+    Point ic=line(g.hinge,wheel.arm.Move(g.lower)).Cross(line(setup.Mount(i),wheel.Carrier(g.upper)));
+    Point patch=Contact(wheel);
+    double span=ic.x-patch.y*ic.z;
+    if (std::abs(span)<1.e-6) return {};
+    double slope=(ic.y-patch.z*ic.z)/span;
+    return {slope,-patch.y*slope};
+}
+
+enum class Field { Collar, Length, Height, Camber, Hole, Washers };
 
 inline bool Adjust(Setup& s,Reading& out,int axle,int side,Field field,double value,bool relative=false)
 {
@@ -111,6 +134,21 @@ inline bool Adjust(Setup& s,Reading& out,int axle,int side,Field field,double va
     Setup draft=s;
     Reading r;
     if (!Settle(s,r)) return false;
+    if (field==Field::Hole || field==Field::Washers)
+    {
+        if (axle || value!=std::round(value) || std::abs(value)>3) return false;
+        for (int i=0;i<2;++i)
+        {
+            if (side && side!=i+1) continue;
+            auto& mount=draft.suspension.front[i];
+            auto& parameter=field==Field::Hole?mount.hole:mount.washers;
+            parameter=int(value)+(relative?parameter:0);
+        }
+        if (!Settle(draft,r)) return false;
+        s=draft;
+        out=r;
+        return true;
+    }
     const int first=axle*2+(side==2), count=side?1:2;
     bool height=field==Field::Height;
     auto adjuster=[&](Setup& model,int j)->double& {

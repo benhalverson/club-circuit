@@ -47,6 +47,8 @@ namespace
         TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
         B74::Steering SteeringModel;
         FFlyskySample RadioStep;
+        double Lateral[4]{};
+        FJumpStep InProgress;
         float StepSeconds=0;
         bool bBaseline = false;
         double Clock = 0;
@@ -80,15 +82,38 @@ namespace
                     // Replace only the elastic term of the force-based Chaos
                     // spring, keeping its damper and anti-roll bar. N to cN.
                     const auto& Spring=PVehicle->GetSuspension(I);
+                    const auto Path=B74::Reaction(I,Settings.suspension,Fitted.Wheel(I));
                     double Delta=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar)
                         - B74::WheelRate*(Trace[I]+B74::Droop));
-                    AddForceAtPosition(VehicleState.VehicleUpAxis*Delta,WheelState.WheelWorldLocation[I]);
-                    Wheel.SetWheelLoadForce(FMath::Max(0.,Wheel.GetWheelLoadForce()+Delta*Spring.Setup().WheelLoadRatio));
+                    // The previous substep's tire force closes the load path
+                    // through the wishbones. Unloaded tires cannot pull down.
+                    double Normal=FMath::Max(0.,Spring.GetSuspensionForce()+Delta+Lateral[I]*Path.slope);
+                    AddForceAtPosition(VehicleState.VehicleUpAxis*(Normal-Spring.GetSuspensionForce()),
+                        WheelState.WheelWorldLocation[I]);
+                    Wheel.SetWheelLoadForce(Normal);
                 }
             }
             else Model.failed=true;
             for (int32 I=0; I<4; ++I)
                 PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
+            if (Recorder)
+            {
+                // Publish a complete substep atomically. The game thread
+                // may drain Pending between ApplyInput and ProcessSteering.
+                auto& Sample=InProgress;
+                Sample.Roll=VehicleState.VehicleWorldTransform.Rotator().Roll;
+                for (int I=0;I<4;++I)
+                {
+                    const auto& W=Model.pose.Wheel(I);
+                    Sample.TravelMM.Add(W.travel.z);
+                    Sample.LoadN.Add(.01*PVehicle->Wheels[I].GetWheelLoadForce());
+                    Sample.CamberDegrees.Add((I%2?-1:1)*FMath::Asin(B74::Axle(W).z)/B74::Rad);
+                    Sample.RollCenterMM.Add(B74::Reaction(I,Settings.suspension,W).centerHeight);
+                }
+                FScopeLock SampleLock(&Recorder->Lock);
+                if (Recorder->Pending.Num()>=256) Recorder->Pending.Reset();
+                Recorder->Pending.Add(MoveTemp(InProgress));
+            }
             FScopeLock Guard(&Bridge->Lock);
             Bridge->Frames[Bridge->Head++ % Bridge->Frames.Num()]={Model.pose,Settings,Model.command,Model.target,Model.angle,
                 Model.stopped,Model.failed,true};
@@ -116,9 +141,8 @@ namespace
             // wheel rotation for this step have been integrated yet.
             if (Recorder)
             {
-                FScopeLock Guard(&Recorder->Lock);
-                if (Recorder->Pending.Num() >= 256) Recorder->Pending.Reset();
-                auto& Step = Recorder->Pending.AddDefaulted_GetRef();
+                InProgress=FJumpStep{};
+                auto& Step=InProgress;
                 Step.Time = Clock;
                 Clock += Dt;
                 Step.Position = VehicleState.VehicleWorldTransform.GetLocation();
@@ -169,12 +193,19 @@ namespace
                 Wheels.ContainsByPredicate([](const auto& Wheel) { return Wheel.InContact(); }))
             {
                 UChaosWheeledVehicleSimulation::ApplyWheelFrictionForces(Dt);
+                if (Wheels.Num()==4)
+                    for (int I=0;I<4;++I)
+                    {
+                        auto& W=Wheels[I];
+                        Lateral[I]=W.InContact()?FRotator(0,W.SteeringAngle,0).RotateVector(W.GetForceFromFriction()).Y:0;
+                    }
                 return;
             }
 
             // Chaos 5.9 integrates unloaded drive only up to MaxSpinRotation
             // and skips unloaded braking. Keep its zero-load bookkeeping,
             // then replace just that spin increment with the net axle impulse.
+            for (auto& Force:Lateral) Force=0;
             float Before[4];
             for (int32 I = 0; I < 4; ++I) Before[I] = Wheels[I].Omega;
             UChaosWheeledVehicleSimulation::ApplyWheelFrictionForces(Dt);
@@ -223,6 +254,11 @@ namespace
                 Replacement->Bridge = Bridge;
                 Replacement->Recorder = Recorder;
                 Replacement->bBaseline = Recorder.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("JumpBaseline"));
+                // The inherited vehicle may request legacy forces at hub
+                // height. Apply tire force at the moving ground patch.
+                if (Recorder) UE_LOG(LogTemp,Display,TEXT("B74 contact patch, inherited legacy position %d"),
+                    int32(Slot->PVehicle->bLegacyWheelFrictionPosition));
+                Slot->PVehicle->bLegacyWheelFrictionPosition=false;
                 Replacement->Init(Slot->PVehicle);
                 Replacement->UpdateConstraintHandles(static_cast<UChaosWheeledVehicleSimulation&>(*Slot).ConstraintHandles);
                 Slot = MoveTemp(Replacement);
@@ -310,8 +346,10 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     if (bKeyboard) DigitalRelease=.2f;
     else if (FMath::Abs(GetRawSteering().Y)>.001) DigitalRelease=0;
     else DigitalRelease=FMath::Max(0.f,DigitalRelease-DeltaTime);
+    // Keep short digital corrections effective as ground-level tire forces
+    // unload the front axle under acceleration. Analog inputs stay direct.
     Movement->SteeringInputRate.RiseRate = DigitalRelease>0 ?
-        FMath::GetMappedRangeValueClamped(FVector2f(300, 500), FVector2f(4.f, 2.7f), Pawn->GetVelocity().Size2D()) : 10000.f;
+        FMath::GetMappedRangeValueClamped(FVector2f(300, 500), FVector2f(4.f, 3.25f), Pawn->GetVelocity().Size2D()) : 10000.f;
     Movement->SteeringInputRate.FallRate = DigitalRelease>0 ? 6.f : 10000.f;
 
     // At rest the solver can put the chassis back to sleep between substeps,

@@ -12,6 +12,7 @@
 #endif
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
@@ -108,6 +109,7 @@ UB74PresentationComponent::UB74PresentationComponent()
         Catalog.Add(FName(*Group), TSoftObjectPtr<UStaticMesh>(Path));
     };
     for (const TCHAR* Name : { TEXT("Chassis"), TEXT("Electronics"), TEXT("ShellCustom"),
+            TEXT("Stud_FL"), TEXT("Stud_FR"), TEXT("Nut_FL"), TEXT("Nut_FR"), TEXT("Spacer"),
             TEXT("Horn"), TEXT("HornBall"), TEXT("ServoLink"), TEXT("CrankL"), TEXT("CrankR"),
             TEXT("Rack"), TEXT("Caster_FL"), TEXT("Caster_FR"), TEXT("WingCustom"), TEXT("ShellStock"), TEXT("WingStock"), TEXT("Tie_FL"), TEXT("Tie_FR") })
         Reference(Name);
@@ -134,7 +136,8 @@ bool UB74PresentationComponent::BuildParts(USceneComponent* Parent,FName Socket)
         FName Name(*(TEXT("B74_") + Entry.Key.ToString()));
         if (FindObjectFast<UObject>(GetOwner(), Name))
             Name = MakeUniqueObjectName(GetOwner(), UStaticMeshComponent::StaticClass(), Name);
-        auto* Part = NewObject<UStaticMeshComponent>(GetOwner(), Name);
+        UStaticMeshComponent* Part = Entry.Key==TEXT("Spacer") ?
+            NewObject<UInstancedStaticMeshComponent>(GetOwner(),Name) : NewObject<UStaticMeshComponent>(GetOwner(), Name);
         Part->SetupAttachment(Parent, Socket);
         Part->SetMobility(EComponentMobility::Movable);
         Part->SetStaticMesh(Entry.Value.Get());
@@ -292,8 +295,25 @@ void UB74PresentationComponent::PoseRig(const B74::Pose& P,const B74::Suspension
         Set(TEXT("CrankL"),Rigid(P.crank[0]));
         Set(TEXT("CrankR"),Rigid(P.crank[1]));
         Set(TEXT("Rack"),Rigid(P.rack,P.rackShift));
+        auto* Rings=CastChecked<UInstancedStaticMeshComponent>(Parts.FindChecked(TEXT("Spacer")).Get());
+        int Index=0;
         for (int I=0; I<2; ++I)
+        {
             Set(I?TEXT("Caster_FR"):TEXT("Caster_FL"),Rigid(P.front[I].camber,P.front[I].travel));
+            auto M=Settings.front[I];
+            auto Hole=M.Bore();
+            Set(I?TEXT("Stud_FR"):TEXT("Stud_FL"),FTransform(Cm(M.Offset())));
+            Set(I?TEXT("Nut_FR"):TEXT("Nut_FL"),FTransform(Cm(Hole)));
+            for (int K=0;K<M.washers;++K,++Index)
+            {
+                auto Base=B74::Sides[I].upperBase+Hole+B74::StudAxis*(K-4.46);
+                FTransform Ring(FQuat::FindBetweenNormals(FVector::UpVector,Cm(B74::StudAxis)*10),Cm(Base));
+                FTransform Old;
+                if (!Rings->GetInstanceTransform(Index,Old,false)) Rings->AddInstance(Ring);
+                else if (!Ring.Equals(Old)) Rings->UpdateInstanceTransform(Index,Ring,false,true);
+            }
+        }
+        while (Rings->GetInstanceCount()>Index) Rings->RemoveInstance(Rings->GetInstanceCount()-1);
     }
     for (int32 i = 0; i < 4; ++i)
     {

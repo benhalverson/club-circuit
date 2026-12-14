@@ -20,6 +20,11 @@ struct FJumpStep
     UPROPERTY(BlueprintReadOnly, Category="Jump") double Pitch = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") double PitchRate = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") TArray<float> Omega;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") double Roll = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> TravelMM;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> LoadN;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> CamberDegrees;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> RollCenterMM;
     UPROPERTY(BlueprintReadOnly, Category="Jump") int32 Contacts = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") float Throttle = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") float Brake = 0;
