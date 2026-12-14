@@ -285,12 +285,14 @@ void SCarpetOverlay::DrawingGuide()
         TEXT("Choose Jumps and click at the takeoff lip. Drag to move. Attach snaps to the centerline and follows edits. ")
         TEXT("Enter absolute yaw when free or an offset when attached. Detach keeps the current pose. Duplicate creates a free copy. ")
         TEXT("Double-click for the side view. Drag handles or type dimensions. Apply commits one edit. Red shapes show conflicts."));
+    Section(TEXT("Setup board"),
+        TEXT("Select a spring collar or upper link, or enter height and camber targets. F3 opens the board while driving."));
     Section(TEXT("Practice a jump"),
         TEXT("Select a double, choose Set approach and drag from the buggy position toward the jump. Test jump starts manual driving. ")
         TEXT("W adds throttle, S brakes. In flight these pitch up and down. T retries, Tab changes camera, F2 adjusts the stand and E returns."));
     Section(TEXT("Try the track"),
         TEXT("Fix any red crosses. Select Start pose, then click inside the lane and drag to aim the buggy. ")
-        TEXT("Setup board sets ride height and camber. Choose Drive for the driver’s stand, even on an open section. Press E to return and Ctrl+S to save."));
+        TEXT("Choose Drive for the driver’s stand, even on an open section. Press E to return and Ctrl+S to save."));
 }
 
 FText SCarpetOverlay::Status() const

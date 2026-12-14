@@ -37,10 +37,11 @@ void SStandOverlay::Construct(const FArguments& Args)
     FString Driving=DrivingHelp::Driving;
     if (Stand.IsValid() && Stand->StoreLayoutSettings)
     {
-        Driving+=TEXT("\nE   Return to editor     F3   Setup board");
+        Driving+=TEXT("\nE   Return to editor");
         if (Stand->bJumpPractice) Driving+=TEXT("     T   Retry jump");
     }
     Section(TEXT("DRIVING AND CAMERA"),Driving);
+    if (Stand.IsValid() && Stand->StoreLayoutSettings) Section(TEXT("SETUP BOARD"),TEXT("F3   Ride height and camber"));
     Section(TEXT("STEERING SETUP"),DrivingHelp::Steering);
     Section(TEXT("FLYSKY RADIO"),DrivingHelp::RadioKeys());
     Section(TEXT("CALIBRATION"),DrivingHelp::CalibrationGuide());

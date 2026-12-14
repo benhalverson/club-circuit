@@ -412,7 +412,7 @@ void ACarpetEditor::DeleteHandle(ECarpetPath Path, int32 Index)
 
 bool ACarpetEditor::CanDrive() const
 {
-    return !Stand && StartReady();
+    return !Board && !Stand && StartReady();
 }
 
 bool ACarpetEditor::StartReady() const
@@ -423,7 +423,7 @@ bool ACarpetEditor::StartReady() const
 
 bool ACarpetEditor::Drive()
 {
-    if (Board || !CanDrive()) return false;
+    if (!CanDrive()) return false;
     return BeginDrive(Layout.Sketch);
 }
 
