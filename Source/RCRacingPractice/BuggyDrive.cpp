@@ -48,6 +48,7 @@ namespace
         B74::Steering SteeringModel;
         FFlyskySample RadioStep;
         double Lateral[4]{};
+        FJumpStep InProgress;
         float StepSeconds=0;
         bool bBaseline = false;
         double Clock = 0;
@@ -97,20 +98,21 @@ namespace
                 PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
             if (Recorder)
             {
-                FScopeLock SampleLock(&Recorder->Lock);
-                if (!Recorder->Pending.IsEmpty())
+                // Publish a complete substep atomically. The game thread
+                // may drain Pending between ApplyInput and ProcessSteering.
+                auto& Sample=InProgress;
+                Sample.Roll=VehicleState.VehicleWorldTransform.Rotator().Roll;
+                for (int I=0;I<4;++I)
                 {
-                    auto& Sample=Recorder->Pending.Last();
-                    Sample.Roll=VehicleState.VehicleWorldTransform.Rotator().Roll;
-                    for (int I=0;I<4;++I)
-                    {
-                        const auto& W=Model.pose.Wheel(I);
-                        Sample.TravelMM.Add(W.travel.z);
-                        Sample.LoadN.Add(.01*PVehicle->Wheels[I].GetWheelLoadForce());
-                        Sample.CamberDegrees.Add((I%2?-1:1)*FMath::Asin(B74::Axle(W).z)/B74::Rad);
-                        Sample.RollCenterMM.Add(B74::Reaction(I,Settings.suspension,W).centerHeight);
-                    }
+                    const auto& W=Model.pose.Wheel(I);
+                    Sample.TravelMM.Add(W.travel.z);
+                    Sample.LoadN.Add(.01*PVehicle->Wheels[I].GetWheelLoadForce());
+                    Sample.CamberDegrees.Add((I%2?-1:1)*FMath::Asin(B74::Axle(W).z)/B74::Rad);
+                    Sample.RollCenterMM.Add(B74::Reaction(I,Settings.suspension,W).centerHeight);
                 }
+                FScopeLock SampleLock(&Recorder->Lock);
+                if (Recorder->Pending.Num()>=256) Recorder->Pending.Reset();
+                Recorder->Pending.Add(MoveTemp(InProgress));
             }
             FScopeLock Guard(&Bridge->Lock);
             Bridge->Frames[Bridge->Head++ % Bridge->Frames.Num()]={Model.pose,Settings,Model.command,Model.target,Model.angle,
@@ -139,9 +141,8 @@ namespace
             // wheel rotation for this step have been integrated yet.
             if (Recorder)
             {
-                FScopeLock Guard(&Recorder->Lock);
-                if (Recorder->Pending.Num() >= 256) Recorder->Pending.Reset();
-                auto& Step = Recorder->Pending.AddDefaulted_GetRef();
+                InProgress=FJumpStep{};
+                auto& Step=InProgress;
                 Step.Time = Clock;
                 Clock += Dt;
                 Step.Position = VehicleState.VehicleWorldTransform.GetLocation();
@@ -253,6 +254,11 @@ namespace
                 Replacement->Bridge = Bridge;
                 Replacement->Recorder = Recorder;
                 Replacement->bBaseline = Recorder.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("JumpBaseline"));
+                // The inherited vehicle may request legacy forces at hub
+                // height. Apply tire force at the moving ground patch.
+                if (Recorder) UE_LOG(LogTemp,Display,TEXT("B74 contact patch, inherited legacy position %d"),
+                    int32(Slot->PVehicle->bLegacyWheelFrictionPosition));
+                Slot->PVehicle->bLegacyWheelFrictionPosition=false;
                 Replacement->Init(Slot->PVehicle);
                 Replacement->UpdateConstraintHandles(static_cast<UChaosWheeledVehicleSimulation&>(*Slot).ConstraintHandles);
                 Slot = MoveTemp(Replacement);

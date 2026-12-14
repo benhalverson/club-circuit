@@ -223,5 +223,5 @@ if report:
     if any(flag in sys.argv for flag in ('--steering','--horn-only','--collars','--studs')):
         report={**json.loads((root/'triangles.json').read_text()),**report}
     (root/'triangles.json').write_text(json.dumps(report,indent=2),newline='\n')
-    print('ACTIVE CUSTOM TRIANGLES', [sum(v[l] for g,v in report.items() if 'Stock' not in g and len(v)>l) for l in range(4)])
+    print('ACTIVE CUSTOM TRIANGLES', [sum(v[l] for g,v in report.items() if 'Stock' not in g and g!='Spacer' and len(v)>l) for l in range(4)])
 if '--collars' not in sys.argv and '--studs' not in sys.argv:master()

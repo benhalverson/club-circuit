@@ -43,10 +43,10 @@ UE coordinates are centimeters, +X forward, +Y right and +Z up. The nominal fron
 
 | Active configuration | LOD0 | LOD1 | LOD2 | LOD3 |
 | --- | ---: | ---: | ---: | ---: |
-| Switchback | 303,683 | 140,873 | 45,961 | 12,105 |
-| Stock | 287,974 | 137,768 | 44,264 | 11,360 |
+| Switchback | 303,683 | 140,871 | 46,111 | 12,165 |
+| Stock | 287,974 | 137,766 | 44,414 | 11,420 |
 
-These are [source triangle totals](../../Art/B74/triangles.json) with one body package enabled. Inspection forces LOD0. Driving chooses detail per part by screen coverage. The electronics use two levels and cull at 210 cm. The 4K clear-coated shell and 2K parts materials each use base color, packed occlusion/roughness/metallic and a normal map. The importer flips the normal map green channel for UE.
+These are [source triangle totals](../../Art/B74/triangles.json) with one body package enabled and zero washers. Each front washer adds 92, 56, 30 and 18 triangles respectively. Inspection forces LOD0. Driving chooses detail per part by screen coverage. The electronics use two levels and cull at 210 cm. The 4K clear-coated shell and 2K parts materials each use base color, packed occlusion/roughness/metallic and a normal map. The importer flips the normal map green channel for UE.
 
 ## Standalone performance
 
@@ -86,7 +86,7 @@ python Art/B74/textures.py
 
 The last two commands can run independently on the committed master. The check covers 24 corner poses at ±6 mm and neutral, including ±30° front steering. It checks driver validity, wheel centers, spring length changes, wheel clearance to both shells and the shock assemblies, and electronics clearance to both shells. The studio script also accepts `Stock`, `Rear` and `BodyOff`.
 
-Use the UE 5.9 FBX and texture factories for the reimport. The importer reads the 158 FBX files in [Art/B74/FBX](../../Art/B74/FBX) and checks the resulting materials and LOD counts. Skip the import block to run the gameplay test alone.
+Use the UE 5.9 FBX and texture factories for the reimport. The importer reads the 226 FBX files in [Art/B74/FBX](../../Art/B74/FBX) and checks the resulting materials and LOD counts. Skip the import block to run the gameplay test alone.
 
 ```powershell
 $editor = 'E:\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe'

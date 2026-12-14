@@ -301,7 +301,7 @@ void UB74PresentationComponent::PoseRig(const B74::Pose& P,const B74::Suspension
         {
             Set(I?TEXT("Caster_FR"):TEXT("Caster_FL"),Rigid(P.front[I].camber,P.front[I].travel));
             auto M=Settings.front[I];
-            auto Hole=M.Offset()-B74::StudAxis*M.washers;
+            auto Hole=M.Bore();
             Set(I?TEXT("Stud_FR"):TEXT("Stud_FL"),FTransform(Cm(M.Offset())));
             Set(I?TEXT("Nut_FR"):TEXT("Nut_FL"),FTransform(Cm(Hole)));
             for (int K=0;K<M.washers;++K,++Index)

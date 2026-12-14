@@ -35,19 +35,14 @@ def watch(pawn, tool):
     return hits
 
 
-def follow_line(pawn, x, y, target, speed, keyboard, current):
+def follow_line(pawn, x, y, target, speed):
     dx, dy = target[0]-x, target[1]-y
     yaw = math.radians(pawn.get_actor_rotation().yaw)
     curvature = 2 * (dy*math.cos(yaw) - dx*math.sin(yaw)) / max(1, dx*dx + dy*dy)
     # Pure pursuit in feet, with the inside wheel 0.384 ft from center.
     steer = math.atan2(.929 * curvature, 1 - .384 * abs(curvature)) / math.radians(28)
-    if keyboard:
-        # Pulse the digital keys around the target using measured servo travel.
-        command("Input.+key D" if steer > max(.03, current) else "Input.-key D")
-        command("Input.+key A" if steer < min(-.03, current) else "Input.-key A")
-    else:
-        command(f"Input.+key Gamepad_LeftX {max(-1, min(1, steer)):.4f}")
-    gas = "W" if keyboard else "Gamepad_RightTriggerAxis"
+    command(f"Input.+key Gamepad_LeftX {max(-1, min(1, steer)):.4f}")
+    gas = "Gamepad_RightTriggerAxis"
     command(f"Input.+key {gas} 1" if pawn.vehicle_movement_component.get_forward_speed() < speed else f"Input.-key {gas}")
 
 
@@ -87,38 +82,58 @@ def lap(world, tool, side, speed, writer, brush=False):
     drive.consume_jump_steps()
     passed90=exited=lifted=recovered=rolled=False
     index=0
+    ue.log(f"B74 COM world {pawn.mesh.get_center_of_mass()} chassis {pawn.get_actor_location()}")
     maxroll=0.
-    for tick in range(490):
+    gaps=[0]*4
+    down=0
+    entry=None
+    last_time=None
+    # The baseline requires about 660 frames to reach the exit.
+    for tick in range(850):
         yield
         p=pawn.get_actor_location()
         x,y=p.x/30.48+42.5,p.y/30.48+20
         for s in drive.consume_jump_steps():
-            if len(s.load_n)!=4:
-                continue
+            assert len(s.load_n)==4 and (last_time is None or 0<s.time-last_time<.02)
+            last_time=s.time
+            if entry is None and s.position.x/30.48+42.5<14:
+                entry=(s.position.y/30.48+20,s.speed)
             writer.writerow([side,speed,brush,s.time,s.position.x,s.position.y,s.speed,s.roll,
                              s.steering,s.throttle,s.contacts,len(hits),*s.travel_mm,*s.load_n,
                              *s.camber_degrees,*s.roll_center_mm])
             if hits:
                 continue
             maxroll=max(maxroll,abs(s.roll))
+            if not (index in range(2,6) or index in range(9,16)):
+                continue
+            # Reject trace chatter. A tire must stay off the surface for
+            # at least 25 ms with another corner supporting the car.
+            for i in range(4):
+                gaps[i]=gaps[i]+1 if s.contacts and not (s.contacts & (1<<i)) else 0
+            down=down+1 if s.contacts==15 else 0
+            if (not lifted and max(gaps)>=6) or (lifted and not recovered and down>=6) or abs(s.roll)>=90:
+                command("Shot ShowUI")
             rolled |= abs(s.roll)>=90
-            lifted |= 0<s.contacts<15
-            recovered |= lifted and s.contacts==15 and not rolled
+            lifted |= max(gaps)>=6
+            recovered |= lifted and down>=6 and not rolled
         passed90 |= 2<x<6 and 11<y<20
         exited |= passed90 and 10<x<15 and y<19
+        if tick%30==0 and speed==500 and side in (-1,0) and index in (3,11):
+            command("Shot ShowUI")
         if hits or exited or rolled:
             break
         while index<len(path)-1 and math.dist((x,y),path[index])<3.5:
             index+=1
         target=(15,12) if brush else path[index]
-        follow_line(pawn,x,y,target,speed if index>=2 else 185,False,0.)
+        follow_line(pawn,x,y,target,speed if index>=2 else 185)
     release_controls()
     ue.log(f"B74 EXIT side={side} speed={speed} brush={brush} quarter={passed90} hairpin={exited} "
            f"lift={lifted} recovery={recovered} roll={rolled} peak={maxroll:.2f} hit={hits[:1]}")
     if brush:
         assert hits
-    elif speed==185:
-        assert passed90 and exited and not hits
+    else:
+        assert entry and abs(entry[0]-4)<.1 and 165<entry[1]<225, entry
+        assert not hits and (rolled or (passed90 and exited)), (hits,x,y)
     tool.return_to_editor()
     yield from frames(4)
 

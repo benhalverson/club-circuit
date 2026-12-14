@@ -88,10 +88,8 @@ constexpr Point DownTower{.097571424,0,-.995228525};
 struct Mounting
 {
     int hole=0, washers=0;
-    Point Offset() const
-    {
-        return DownTower*(hole==0?0.:hole==1?2.6284:5.1426)+StudAxis*washers;
-    }
+    Point Bore() const { return DownTower*(hole==0?0.:hole==1?2.6284:5.1426); }
+    Point Offset() const { return Bore()+StudAxis*washers; }
     bool Valid() const { return hole>=0 && hole<3 && washers>=0 && washers<=3; }
 };
 
