@@ -77,6 +77,10 @@ def check():
     yield from tap("N")
     if "-RecoveryReopen" not in args:
         yield from calibrate(drive())
+    yield from tap("M")
+    assert "Simulated Flysky" in drive().radio_panel(), drive().radio_panel()
+    assert "Marshal  —" in drive().radio_panel() and "Retry  —" in drive().radio_panel(), drive().radio_panel()
+    yield from tap("M")
     assert "Marshal  13" in drive().radio_panel() and "Retry  99" in drive().radio_panel(), drive().radio_panel()
     first = car()
     command("Input.+key O")

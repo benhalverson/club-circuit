@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "JumpGeometry.h"
 #include "Components/SplineComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPracticeRecoveryTest, "ClubCircuit.Carpet.PracticeRecovery",
@@ -68,6 +69,14 @@ bool FPracticeRecoveryTest::RunTest(const FString& Parameters)
         }
         TestTrue(TEXT("Lap includes the recovery delay"), Run->Laps.Num()==1 &&
             FMath::IsNearlyEqual(Run->Laps[0].Duration, N*.02+3., 1.e-6));
+        Run->MarshalDelay = 3.;
+        Run->Recoveries.Add({TEXT("Marshal"),N*.02,Run->MarshalDelay,FVector2D(2500,0),Path.Points[0]});
+        TArray<uint8> Data;
+        if (!TestTrue(TEXT("Save run with recovery history"), UGameplayStatics::SaveGameToMemory(Run,Data))) return false;
+        const auto* Saved = Cast<UPracticeRun>(UGameplayStatics::LoadGameFromMemory(Data));
+        TestTrue(TEXT("Restore recovery history with the timed laps"), Saved && Saved->MarshalDelay==3. &&
+            Saved->Recoveries.Num()==1 && Saved->Recoveries[0].To.Equals(Path.Points[0],.01) &&
+            Saved->Recoveries[0].At==N*.02 && Saved->Recoveries[0].Delay==3. && Saved->Laps.Num()==1);
     }
     auto NorCal = FCarpetLayout::NorCalCCW();
     Lane.Build(NorCal, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());
