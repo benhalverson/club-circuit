@@ -11,6 +11,7 @@ Build the [project](../../README.md) and press **Play** on the default **Lvl_Car
 | Control | Action |
 | --- | --- |
 | W / S, A / D | Accelerate and brake, steer |
+| N | [Flysky USB radio setup](Flysky.md) |
 | K | [Live steering setup and calibration](Steering.md) |
 | Tab | Switch between the driver’s stand and chase view |
 | I while stopped | Pause the simulation and inspect the buggy |

@@ -65,6 +65,8 @@ private:
     FDelegateHandle PhysicsCreated;
     TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
     TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
+    bool bRadioDriveObserved=false;
+    TSharedPtr<class FFlyskyRadio> Radio;
     FVehicleInputRateConfig DefaultSteering;
     void LoadSteeringSetup();
     void ApplySettings(double L,double R,bool bInner,bool bSave);
