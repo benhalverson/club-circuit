@@ -14,7 +14,34 @@ struct Command
 
     bool Neutral() const
     {
-        return std::abs(Steering)<.03f && Throttle<.03f && Brake<.03f;
+        return std::abs(Steering)<.03f && Throttle==0 && Brake==0;
+    }
+};
+
+// Only an explicit request can leave local control. Losing acquisition
+// invalidates the request even if DirectInput recovers in the same frame.
+struct Handoff
+{
+    enum class State { Local, Waiting, Active };
+    State Mode=State::Local;
+    double Seconds=0;
+    bool Timing=false;
+    void Reset() { Mode=State::Local; Seconds=0; Timing=false; }
+    void Toggle()
+    {
+        if (Mode==State::Local) Mode=State::Waiting;
+        else Reset();
+    }
+    bool Override(Command Radio,bool LocalIdle,double Dt)
+    {
+        if (Mode==State::Waiting)
+        {
+            const bool Idle=LocalIdle && Radio.Neutral();
+            Seconds=Timing && Idle?Seconds+std::clamp(Dt,0.,.04):0.;
+            Timing=Idle;
+            if (Seconds>=.1) Mode=State::Active;
+        }
+        return Mode==State::Active;
     }
 };
 
@@ -43,6 +70,7 @@ struct Range
 struct Profile
 {
     Range Left,Right,Gas,Brake;
+    std::array<Range*,4> Ordered() { return {&Left,&Right,&Gas,&Brake}; }
     static bool Opposite(const Range& A,const Range& B)
     {
         return A.Axis==B.Axis && A.Center==B.Center && (A.End<A.Center)!=(B.End<B.Center);
@@ -63,34 +91,36 @@ struct Profile
     }
 };
 
+enum class Stage { Neutral, Left, Right, Throttle, Brake, Release, Count };
+
 struct Calibration
 {
     Axes Neutral{};
     Profile Draft;
-    int Step=0;
+    Stage Step=Stage::Neutral;
     bool Record(const Axes& Raw)
     {
         Range R=Range::Detect(Neutral,Raw);
-        if (Step && !R.Valid()) return false;
+        if (Step!=Stage::Neutral && !R.Valid()) return false;
         switch (Step)
         {
-        case 0: Neutral=Raw; break;
-        case 1: Draft.Left=R; break;
-        case 2:
+        case Stage::Neutral: Neutral=Raw; break;
+        case Stage::Left: Draft.Left=R; break;
+        case Stage::Right:
             if (!Profile::Opposite(Draft.Left,R)) return false;
             Draft.Right=R;
             break;
-        case 3:
+        case Stage::Throttle:
             if (R.Axis==Draft.Left.Axis) return false;
             Draft.Gas=R;
             break;
-        case 4:
+        case Stage::Brake:
             Draft.Brake=R;
             if (!Draft.Valid()) return false;
             break;
         default: return false;
         }
-        ++Step;
+        Step=static_cast<Stage>(static_cast<int>(Step)+1);
         return true;
     }
 };

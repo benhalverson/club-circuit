@@ -13,7 +13,7 @@ int wmain(int argc,wchar_t** argv)
     if (argc<2) return 0;
     auto Index=std::wcstoul(argv[1],nullptr,10);
     if (Index>=Devices.size() || (Devices[Index].Product&0xffff)!=0x284E ||
-        !Input.Open(Devices[Index],GetDesktopWindow(),false)) return 1;
+        !Input.Open(Devices[Index].Instance,GetDesktopWindow(),false)) return 1;
     int Seconds=argc==3?std::clamp(_wtoi(argv[2]),1,300):15;
     Flysky::Axes Axes{},Previous{};
     for (int I=0; I<40*Seconds; ++I)

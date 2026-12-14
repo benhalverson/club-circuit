@@ -1,369 +1,227 @@
 #include "FlyskyRadio.h"
-#include "Async/Async.h"
+#include "DrivingHelp.h"
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
 #include "GenericPlatform/GenericWindow.h"
 #include "Widgets/SWindow.h"
-#include "Widgets/Layout/SBorder.h"
-#include "Widgets/SBoxPanel.h"
-#include "Widgets/Text/STextBlock.h"
-#include "Styling/CoreStyle.h"
-#include "FlyskyWindows.h"
+#include "FlyskyDevices.h"
 
 #if PLATFORM_WINDOWS
 namespace Flysky
 {
-static constexpr const TCHAR* RadioSection=TEXT("B74.Flysky");
-static const TCHAR* AxisNames[]={TEXT("X"),TEXT("Y"),TEXT("Z"),TEXT("Rx"),TEXT("Ry"),TEXT("Rz"),TEXT("S1"),TEXT("S2")};
-static const TCHAR* Prompts[]={
+using DrivingHelp::Action;
+using DrivingHelp::Shortcut;
+using DrivingHelp::KeyName;
+static constexpr const TCHAR* Prompts[]={
     TEXT("Release the trigger and center the wheel"),
     TEXT("Hold full left"), TEXT("Hold full right"),
     TEXT("Center the wheel and hold full throttle"),
     TEXT("Push the trigger to full brake"),
     TEXT("Release both controls to save")
 };
+static_assert(UE_ARRAY_COUNT(Prompts)==static_cast<int>(Stage::Count));
 
-class FRadio final : public FFlyskyRadio, public TSharedFromThis<FRadio>
+class FRadio final : public FFlyskyRadio
 {
     TWeakObjectPtr<UGameViewportClient> Viewport;
-    TSharedPtr<SWidget> Panel;
     WindowsInput USB;
-    TArray<FString> Ids,Names;
-    FString Selected,Preferred,Message;
-    bool bPro=true, bConnected=false, bActive=false, bWaitNeutral=true;
-    bool bTesting=false, bFixture=false;
-    double NextScan=0;
-    TFuture<std::vector<Device>> PendingScan;
-    bool bCycleDevice=false;
+    Discovery Devices;
+    Profiles Store;
+    Controller Selected;
+    Model Type=Model::Unknown;
+    FString Message;
+    Handoff Gate;
     TSet<FKey> Held;
+    bool Connected=false, Panel=false, Recording=false, Fixture=false, Disabled=false;
     Axes Raw{};
     Calibration Capture;
     Profile Saved;
-    bool bRecording=false;
-    float NeutralSeconds=0;
-    bool bShowOnStart=false;
-    FString ConfigFile;
-    FConfigFile Profiles;
-    FString DeviceSection(const FString& Id) const { return FString(RadioSection)+TEXT(".")+Id; }
-
-    FString Section() const
-    {
-        return FString::Printf(TEXT("%s.%s.%s"),RadioSection,*Selected,bPro?TEXT("ProPlus"):TEXT("NB4"));
-    }
-
-    void Load()
-    {
-        Saved={};
-        TArray<FString> Values;
-        Profiles.GetArray(*Section(),TEXT("Range"),Values);
-        if (Values.Num()!=4) return;
-        int I=0;
-        for (Range* R : {&Saved.Left,&Saved.Right,&Saved.Gas,&Saved.Brake})
-        {
-            TArray<FString> Parts;
-            if (Values[I++].ParseIntoArray(Parts,TEXT(","),false)!=3 ||
-                !LexTryParseString(R->Axis,*Parts[0]) || !LexTryParseString(R->Center,*Parts[1]) ||
-                !LexTryParseString(R->End,*Parts[2])) { Saved={}; return; }
-        }
-    }
-
-    void Remember()
-    {
-        Preferred=bActive?Selected:FString();
-        if (bTesting && !bFixture) return;
-        Profiles.SetString(RadioSection,TEXT("Active"),*Preferred);
-        if (bActive)
-        {
-            TArray<FString> Values;
-            for (const Range* R : {&Saved.Left,&Saved.Right,&Saved.Gas,&Saved.Brake})
-                Values.Add(FString::Printf(TEXT("%d,%d,%d"),R->Axis,R->Center,R->End));
-            Profiles.SetArray(*Section(),TEXT("Range"),Values);
-            Profiles.SetBool(*DeviceSection(Selected),TEXT("ProPlus"),bPro);
-        }
-        if (!Profiles.Write(ConfigFile,false))
-            Message=TEXT("Unable to save calibration. Check Saved folder permissions.");
-    }
 
     void Disconnect()
     {
         USB.Close();
-        bConnected=false;
-        bWaitNeutral=true;
-        NeutralSeconds=0;
-        bRecording=false;
-        Capture={};
+        Connected=false;
+        Gate.Reset();
+        Recording=false;
+        Devices.Invalidate();
+        Message.Reset();
         Raw={};
     }
 
-    void Scan(bool bNext)
+    void Discover(bool Cycle,bool Unplugged)
     {
-        // DirectInput enumeration can block for seconds during hotplug.
-        // The worker owns its enumerator and never accesses the game or stick.
-        if (!bFixture)
+        if (!Devices.Update(Cycle,Connected,Fixture,Unplugged)) return;
+        const auto* Choice=Devices.Choose(Selected.Id.IsEmpty()?FString():Selected.Key(),Store.Preferred);
+        if (!Choice) return;
+        if (Choice->Key()!=Selected.Key())
         {
-            bCycleDevice|=bNext;
-            if (!PendingScan.IsValid())
-            {
-                PendingScan=Async(EAsyncExecution::ThreadPool,[] { return WindowsInput().List(); });
-                return;
-            }
-            if (!PendingScan.IsReady()) return;
-            bNext=bCycleDevice;
-            bCycleDevice=false;
-        }
-        NextScan=FPlatformTime::Seconds()+1.;
-        Ids.Reset();
-        Names.Reset();
-        std::vector<Device> Devices;
-        if (bFixture)
-        {
-            Ids.Add(TEXT("12345678-1111-2222-3333-123456789ABC"));
-            Names.Add(TEXT("Simulated Noble"));
-        }
-        else
-        {
-            auto Found=PendingScan.Consume();
-            for (auto& D : Found)
-            {
-                const FString Name(D.Name.c_str());
-                // Ignore virtual CAD and Xbox devices. A generic USB controller
-                // can be selected explicitly if its product string is ambiguous.
-                if (Name.Contains(TEXT("3Dconnexion")) || Name.Contains(TEXT("Xbox"))) continue;
-                Devices.push_back(MoveTemp(D));
-            }
-            for (const Device& D : Devices)
-            {
-                Ids.Add(D.Id.c_str());
-                // The Pro+ enumerates with a generic DirectInput name on Windows.
-                Names.Add(D.Product==0x8D0C284E ? TEXT("Flysky Noble Pro+ EN") : D.Name.c_str());
-            }
-        }
-        int32 Index=Ids.IndexOfByKey(Selected);
-        if (bNext && Ids.Num()) Index=(Index+1)%Ids.Num();
-        if (Index==INDEX_NONE && !Preferred.IsEmpty())
-        {
-            Index=Ids.IndexOfByPredicate([this](const FString& Id)
-            {
-                bool bKnown=false;
-                return Profiles.GetBool(*DeviceSection(Id),TEXT("ProPlus"),bKnown);
-            });
-        }
-        if (Index==INDEX_NONE && Panel && Ids.Num())
-        {
-            for (int32 I=0; I<Names.Num(); ++I)
-            {
-                if (bFixture || (Devices[I].Product & 0xffff)==0x284e ||
-                    Names[I].Contains(TEXT("Flysky")) || Names[I].Contains(TEXT("Noble")) || Names[I].Contains(TEXT("NB4")))
-                {
-                    Index=I;
-                    break;
-                }
-            }
-        }
-        if (Index==INDEX_NONE) { Disconnect(); return; }
-        if (Selected!=Ids[Index])
-        {
+            Selected=*Choice;
             Disconnect();
-            Selected=Ids[Index];
-            bPro=true;
-            if (!bTesting || bFixture)
-                Profiles.GetBool(*DeviceSection(Selected),TEXT("ProPlus"),bPro);
-            Load();
-            bActive=!Preferred.IsEmpty() && Saved.Valid();
-            Message.Reset();
+            Type=Selected.Known;
+            Saved=Store.Load(Selected,Type);
         }
-        if (bConnected) return;
-        if (bFixture) { bConnected=true; return; }
+        else Selected=*Choice;
+        if (Connected) return;
+        if (Fixture) { Connected=true; return; }
         auto Window=Viewport->GetWindow();
         if (!Window || !Window->GetNativeWindow()) return;
         auto Handle=static_cast<HWND>(Window->GetNativeWindow()->GetOSWindowHandle());
-        bConnected=USB.Open(Devices[Index],Handle);
-    }
-
-    FString Display() const
-    {
-        int32 Index=Ids.IndexOfByKey(Selected);
-        FString Text=FString::Printf(TEXT("%s    /    %s\n%s\n\n"),
-            bPro?TEXT("NB4 Pro+"):TEXT("NB4"),bConnected?TEXT("Input live"):TEXT("Waiting for USB"),
-            Index!=INDEX_NONE?*Names[Index]:PendingScan.IsValid()?TEXT("Searching for controllers..."):TEXT("No Flysky detected. Check USB Function."));
-        if (!bConnected && Index==INDEX_NONE && Ids.Num()>0) Text+=TEXT("Generic device available for manual selection\n");
-        if (bConnected)
-        {
-            const auto& P=bRecording?Capture.Draft:Saved;
-            Command C=P.Map(Raw);
-            Text+=FString::Printf(TEXT("Steering   %+.1f%%       %s\nThrottle    %.1f%%       Brake    %.1f%%\n"),
-                C.Steering*100,!P.Valid()?TEXT("Uncalibrated"):C.Neutral()?TEXT("Neutral"):TEXT(""),
-                C.Throttle*100,C.Brake*100);
-            for (int I=0;I<8;I++) Text+=FString::Printf(TEXT("%s  %d%s"),AxisNames[I],Raw[I],I%4==3?TEXT("\n"):TEXT("    "));
-            if (P.Valid())
-                Text+=FString::Printf(TEXT("\nWheel %s   %d  /  %d  /  %d\nThrottle %s   %d → %d     Brake %s   %d → %d\n"),
-                    AxisNames[P.Left.Axis],P.Left.End,P.Left.Center,P.Right.End,
-                    AxisNames[P.Gas.Axis],P.Gas.Center,P.Gas.End,AxisNames[P.Brake.Axis],P.Brake.Center,P.Brake.End);
-            if (bRecording)
-                Text+=FString::Printf(TEXT("\n%d / 6    %s\n[Enter] Capture      [C] Restart"),Capture.Step+1,Prompts[Capture.Step]);
-            else Text+=TEXT("\n[C] Calibrate     [U] Use radio / local controls");
-        }
-        Text+=TEXT("\n\n[M] Next device    [P] Change model    [N] Close\n");
-        Text+=Message.IsEmpty()?(bRecording?TEXT("Drive input disabled"):bActive?
-            (bWaitNeutral?TEXT("Waiting for neutral"):TEXT("Radio active")):TEXT("Keyboard / Xbox active")):Message;
-        return Text;
-    }
-
-    void TogglePanel()
-    {
-        if (Panel)
-        {
-            if (Viewport.IsValid()) Viewport->RemoveViewportWidgetContent(Panel.ToSharedRef());
-            Panel.Reset();
-            if (bRecording) bWaitNeutral=true;
-            bRecording=false;
-            if (!bActive) Disconnect();
-            return;
-        }
-        Message.Reset();
-        const TWeakPtr<FRadio> Weak=AsShared();
-        SAssignNew(Panel,SVerticalBox)
-        .Visibility(EVisibility::HitTestInvisible)
-        +SVerticalBox::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(22)
-        [
-            SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-            .BorderBackgroundColor(FLinearColor(.012f,.019f,.027f,1)).Padding(20)
-            [
-                SNew(SVerticalBox)
-                +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,10)
-                [
-                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",14))
-                    .ColorAndOpacity(FLinearColor(.31f,.84f,1.f))
-                    .Text(FText::FromString(TEXT("FLYSKY    /    USB RADIO")))
-                ]
-                +SVerticalBox::Slot().AutoHeight()
-                [
-                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
-                    .Text_Lambda([Weak] {
-                        auto Radio=Weak.Pin();
-                        return Radio?FText::FromString(Radio->Display()):FText();
-                    })
-                ]
-            ]
-        ];
-        Viewport->AddViewportWidgetContent(Panel.ToSharedRef(),30);
-        if (!bConnected) Scan(false);
+        Connected=USB.Open(Selected.Instance,Handle);
+        if (Connected) UE_LOG(LogTemp,Display,TEXT("Flysky %s connected, calibrated=%d, local input active"),ModelName(),Saved.Valid());
     }
 
     void CaptureStep()
     {
         Message.Reset();
-        if (Capture.Step<5)
+        if (Capture.Step!=Stage::Release)
         {
-            if (!Capture.Record(Raw)) Message=TEXT("Check the direction and move only the requested control");
+            if (!Capture.Record(Raw)) Message=TEXT("Move only the requested control");
             return;
         }
         if (!Capture.Draft.Map(Raw).Neutral()) { Message=TEXT("Center the wheel and release the trigger"); return; }
+        if (!Store.Save(Selected,Type,Capture.Draft))
+        {
+            Message=TEXT("Save failed. Check Saved folder permissions and retry.");
+            return;
+        }
         Saved=Capture.Draft;
-        bActive=true;
-        bRecording=false;
-        bWaitNeutral=true;
-        Remember();
+        Recording=false;
+    }
+
+    const TCHAR* ModelName() const
+    {
+        return Type==Model::ProPlus?TEXT("NB4 Pro+"):Type==Model::NB4?TEXT("NB4"):TEXT("Select model");
     }
 
 public:
     explicit FRadio(UGameViewportClient* InViewport) : Viewport(InViewport)
     {
 #if WITH_EDITOR
-        bTesting=FParse::Param(FCommandLine::Get(),TEXT("CarpetTest"));
-        bFixture=bTesting && FParse::Param(FCommandLine::Get(),TEXT("FlyskyFixture"));
+        bool Testing=FParse::Param(FCommandLine::Get(),TEXT("CarpetTest"));
+        Fixture=Testing && FParse::Param(FCommandLine::Get(),TEXT("FlyskyFixture"));
+        Disabled=(Testing && !Fixture) || FParse::Param(FCommandLine::Get(),TEXT("B74StandaloneTest"));
 #endif
-        bShowOnStart=FParse::Param(FCommandLine::Get(),TEXT("FlyskySetup"));
-        ConfigFile=FPaths::ProjectSavedDir()/(bFixture?TEXT("FlyskyTest.ini"):TEXT("Flysky.ini"));
-        if ((!bTesting || bFixture) && FPaths::FileExists(ConfigFile))
-        {
-            Profiles.Read(ConfigFile);
-            Profiles.GetString(RadioSection,TEXT("Active"),Preferred);
-        }
-        if (!Preferred.IsEmpty())
-        {
-            Selected=Preferred;
-            Profiles.GetBool(*DeviceSection(Selected),TEXT("ProPlus"),bPro);
-            Load();
-            bActive=Saved.Valid();
-        }
+        Panel=FParse::Param(FCommandLine::Get(),TEXT("FlyskySetup"));
+        if (!Disabled) Store.Open(Fixture);
     }
 
-    ~FRadio() override { if (Panel) TogglePanel(); }
-
-    FFlyskySample Tick(APlayerController* Player,float Dt) override
+    FString Status() const override
     {
-        if (!Player || !Player->PlayerInput || !Viewport.IsValid()) { Disconnect(); return {}; }
-        auto Press=[&](FKey Key)
+        if (!Connected) return Selected.Id.IsEmpty()?TEXT("Keyboard / Xbox"):TEXT("Radio disconnected · Local");
+        if (Recording) return TEXT("Calibrating · Drive off");
+        if (Gate.Mode==Handoff::State::Active) return FString(ModelName())+TEXT(" active");
+        if (Gate.Mode==Handoff::State::Waiting) return TEXT("Waiting for neutral · Local");
+        if (!Saved.Valid()) return TEXT("Radio setup needed · Local");
+        return FString(ModelName())+TEXT(" · ")+KeyName(Action::Activate)+TEXT(" to activate · Local");
+    }
+
+    bool PanelOpen() const override { return Panel; }
+
+    FString PanelText() const override
+    {
+        if (!Panel) return {};
+        FString Text;
+        if (!Connected)
         {
-            if (!Player->IsInputKeyDown(Key)) { Held.Remove(Key); return false; }
-            if (Held.Contains(Key)) return false;
-            Held.Add(Key);
-            return true;
-        };
-        if (bShowOnStart || Press(EKeys::N))
-        {
-            bShowOnStart=false;
-            TogglePanel();
+            Text=Devices.Searching()?TEXT("Searching for controllers…"):TEXT("Waiting for radio · Check USB Function");
+            if (Devices.Found.Num()) Text+=TEXT("\n")+Shortcut(Action::Device).Label();
         }
-        if (!Panel && !bActive) return {};
-        const bool bNext=Panel && Press(EKeys::M);
-        if (bNext || PendingScan.IsValid() || (!bConnected && FPlatformTime::Seconds()>=NextScan)) Scan(bNext);
-        if (!bConnected) return {};
-        if (bFixture)
+        else
         {
-            if (Player->IsInputKeyDown(EKeys::J)) { Disconnect(); NextScan=0; return {}; }
+            static const TCHAR* Names[]={TEXT("X"),TEXT("Y"),TEXT("Z"),TEXT("Rx"),TEXT("Ry"),TEXT("Rz"),TEXT("S1"),TEXT("S2")};
+            const auto& P=Recording?Capture.Draft:Saved;
+            const Command C=P.Map(Raw);
+            Text=FString::Printf(TEXT("%s   /   %.30s\n\nSteering   %+.1f%%     %s\nThrottle   %.1f%%     Brake   %.1f%%\n"),
+                ModelName(),*Selected.Name,C.Steering*100,!P.Valid()?TEXT("Uncalibrated"):C.Neutral()?TEXT("Neutral"):TEXT(""),
+                C.Throttle*100,C.Brake*100);
+            for (int I=0;I<8;I++) Text+=FString::Printf(TEXT("%s  %d%s"),Names[I],Raw[I],I%4==3?TEXT("\n"):TEXT("    "));
+            if (P.Valid())
+                Text+=FString::Printf(TEXT("\nWheel %s   %d  /  %d  /  %d\nThrottle %s   %d → %d     Brake %s   %d → %d\n"),
+                    Names[P.Left.Axis],P.Left.End,P.Left.Center,P.Right.End,
+                    Names[P.Gas.Axis],P.Gas.Center,P.Gas.End,Names[P.Brake.Axis],P.Brake.Center,P.Brake.End);
+            if (Recording)
+            {
+                const int Index=static_cast<int>(Capture.Step);
+                Text+=FString::Printf(TEXT("\n%d / %d    %s\n"),Index+1,int(UE_ARRAY_COUNT(Prompts)),Prompts[Index]);
+            }
+        }
+        Text+=TEXT("\n")+DrivingHelp::RadioKeys()+TEXT("\n\n")+Status();
+        if (!Message.IsEmpty()) Text+=TEXT("\n")+Message;
+        return Text;
+    }
+
+    FFlyskySample Tick(APlayerController* Player,float Dt,bool LocalIdle,bool Covered) override
+    {
+        if (Disabled) return {};
+        if (!Player || !Player->PlayerInput || !Viewport.IsValid()) { Disconnect(); return {}; }
+        auto Press=[&](Action A) { return DrivingHelp::Pressed(Held,Player,Shortcut(A).Key); };
+        const bool Activate=Press(Action::Activate);
+        const bool ModelPressed=Press(Action::Model);
+        const bool Start=Press(Action::Calibrate);
+        const bool Record=Press(Action::Capture);
+        const bool Next=Press(Action::Device);
+        if (Press(Action::Panel) && !Covered)
+        {
+            Panel=!Panel;
+            Recording=false;
+            Message.Reset();
+        }
+        const bool Unplugged=Fixture && Player->IsInputKeyDown(EKeys::J);
+        if (Fixture && ((Unplugged && Selected.Known==Model::ProPlus && Connected) ||
+            Player->IsInputKeyDown(EKeys::Y))) { Disconnect(); return {}; }
+        const bool Editing=Panel && !Covered;
+        const bool Cycle=Editing && Next;
+        if (Cycle) Disconnect();
+        Discover(Cycle,Unplugged);
+        if (!Connected) return {};
+        if (Fixture)
+        {
             Raw[0]=32768+FMath::RoundToInt(Player->PlayerInput->GetRawKeyValue(EKeys::Gamepad_RightX)*30000);
             Raw[1]=32768-FMath::RoundToInt(Player->PlayerInput->GetRawKeyValue(EKeys::Gamepad_RightY)*28000);
         }
-        else if (!USB.Read(Raw))
+        else if (!USB.Read(Raw)) { Disconnect(); return {}; }
+
+        if (Editing && ModelPressed)
         {
-            Disconnect();
-            return {};
-        }
-        if (Panel)
-        {
-            if (Press(EKeys::P))
+            if (Selected.Known!=Model::Unknown)
+                Message=TEXT("Hardware identified · ")+Shortcut(Action::Device).Label();
+            else
             {
-                bPro=!bPro;
-                bActive=false;
-                bWaitNeutral=true;
-                bRecording=false;
+                Gate.Reset();
+                Recording=false;
                 Message.Reset();
-                Load();
-            }
-            if (Press(EKeys::C))
-            {
-                Capture={};
-                bRecording=true;
-                bWaitNeutral=true;
-                Message.Reset();
-            }
-            if (Press(EKeys::Enter) && bRecording) CaptureStep();
-            if (Press(EKeys::U) && !bRecording)
-            {
-                bActive=!bActive && Saved.Valid();
-                bWaitNeutral=true;
-                Message=Saved.Valid()?TEXT(""):TEXT("Calibrate this profile first");
-                if (Saved.Valid()) Remember();
+                Type=Type==Model::ProPlus?Model::NB4:Model::ProPlus;
+                Saved=Store.Load(Selected,Type);
             }
         }
-        if (bRecording) return {true,{}};
-        if (!bActive) return {};
-        Command C=Saved.Map(Raw);
-        // DirectInput can synthesize one centered sample before the first
-        // hardware report. Require sustained neutral after acquisition.
-        if (bWaitNeutral)
+        if (Editing && Start)
         {
-            NeutralSeconds=C.Neutral()?NeutralSeconds+FMath::Min(Dt,.04f):0;
-            if (NeutralSeconds<.1f) return {true,{}};
-            bWaitNeutral=false;
-            NeutralSeconds=0;
-            UE_LOG(LogTemp,Display,TEXT("Flysky %s active at neutral. Wheel %s %d, trigger %s %d"),
-                bPro?TEXT("NB4 Pro+"):TEXT("NB4"),AxisNames[Saved.Left.Axis],Raw[Saved.Left.Axis],
-                AxisNames[Saved.Gas.Axis],Raw[Saved.Gas.Axis]);
+            Gate.Reset();
+            Capture={};
+            Recording=Type!=Model::Unknown;
+            Message=Recording?FString():Shortcut(Action::Model).Label();
         }
+        if (Recording)
+        {
+            if (Record && Editing) CaptureStep();
+            return {true,{}};
+        }
+        if (Activate && (!Covered || Gate.Mode!=Handoff::State::Local))
+        {
+            Message.Reset();
+            if (!Saved.Valid()) { Panel=true; Message=TEXT("Calibrate this profile first."); }
+            else
+            {
+                Gate.Toggle();
+                if (Gate.Mode==Handoff::State::Waiting && !Store.PreferredModel(Selected,Type) &&
+                    !Store.Save(Selected,Type,Saved)) Message=TEXT("Could not save device preference.");
+            }
+        }
+        const Command C=Saved.Map(Raw);
+        const bool Waiting=Gate.Mode==Handoff::State::Waiting;
+        if (!Gate.Override(C,LocalIdle,Dt)) return {};
+        if (Waiting) UE_LOG(LogTemp,Display,TEXT("Flysky %s activated after driver request and neutral hold"),ModelName());
         return {true,C};
     }
 };

@@ -18,5 +18,6 @@ public:
 private:
     TSharedRef<SWidget> Slider(const TCHAR* Label, float FStandSettings::* Field,
         float Min, float Max, float DisplayScale, const TCHAR* Unit);
+    bool HelpVisible() const;
     TWeakObjectPtr<ADriverStand> Stand;
 };

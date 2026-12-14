@@ -1,4 +1,5 @@
 #include "CarpetEditor.h"
+#include "DriverStand.h"
 #include "CarpetOverlay.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -187,6 +188,7 @@ bool ACarpetEditor::TestJump(int32 Index)
     Notice = FJumpValidation::ApproachError(Layout, Index);
     if (!Notice.IsEmpty()) return false;
     if (!BeginDrive(Layout.Jumps[Index].Spawn())) return false;
+    Stand->bJumpPractice=true;
     Practice = Index;
     return true;
 }

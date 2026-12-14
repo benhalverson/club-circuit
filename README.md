@@ -112,7 +112,11 @@ The B74.2 starts each drive in **Forward** on both carpet levels. Holding **S** 
 
 Tap **A/D** or **Left/Right** for corrections and hold for tight turns. Keyboard steering builds more gradually at speed. The Xbox left stick controls steering proportionally. Both inputs return smoothly to center.
 
-Press **N** while driving for [Flysky NB4 and NB4 Pro+ USB calibration](Docs/B74/Flysky.md). Choose the model with **P**, start with **C**, then press **Enter** at each requested position. **U** switches between the saved radio and local controls.
+Press **F1** or **?** while driving for controls, steering and radio help. **Esc** closes help. The track editor’s **Help (?)** also includes these bindings.
+
+Press **N** for [Flysky NB4 and NB4 Pro+ USB setup](Docs/B74/Flysky.md). In setup, use **M** to cycle devices, **P** to choose the model for unidentified hardware, **C** to start or restart calibration and **Enter** to capture each position. Closing setup with **N** cancels unfinished capture.
+
+**U** requests radio control, cancels a pending request or returns to keyboard/Xbox. Both sets of controls must be released for 100 ms before takeover. Startup, calibration and reconnect always leave control with keyboard/Xbox until you press **U**. Check the HUD for the current source.
 
 Press **K** while driving the B74.2 for a live body-off steering view. Use **1 / 2** for left EPA, **3 / 4** for right EPA, **5** to switch horn holes and **0** to reset. Press **K** again to restore the driving camera. Xbox and keyboard share these settings.
 

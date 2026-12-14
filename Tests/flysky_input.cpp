@@ -6,12 +6,34 @@
 int main()
 {
     using namespace Flysky;
+    Handoff gate;
+    Command centered{}, held{0,.02f,0};
+    for(int i=0;i<60;i++) assert(!gate.Override(centered,true,.02));
+    gate.Toggle();
+    for(int i=0;i<60;i++) assert(!gate.Override(held,true,.02));
+    for(int i=0;i<60;i++) assert(!gate.Override(centered,false,.02));
+    for(int i=0;i<3;i++) assert(!gate.Override(centered,true,.033));
+    assert(!gate.Override(held,true,.02));
+    for(int i=0;i<3;i++) assert(!gate.Override(centered,true,.04)); // 0, 40, 80 ms
+    assert(!gate.Override(centered,true,.019));
+    assert(gate.Override(centered,true,.011));
+    assert(gate.Override(held,true,.01));
+    gate.Reset();
+    assert(!gate.Override(held,true,.02));
+    gate.Toggle();
+    gate.Toggle();
+    for(int i=0;i<60;i++) assert(!gate.Override(centered,true,.02));
     // Replay the observed Pro+ endpoints and both idle trigger reports.
     Profile pro{{0,32767,5418},{0,32767,60074},{1,32509,60074},{1,32509,5418}};
     for (int y : {32509,32767})
     {
         auto idle=pro.Map({32767,y,5418,5418});
         assert(idle.Steering==0 && idle.Throttle==0 && idle.Brake==0);
+    }
+    for (int y : {33028,33288,31993})
+    {
+        const auto held=pro.Map({32767,y});
+        assert(!held.Neutral() && held.Throttle+held.Brake>0);
     }
     assert(pro.Map({5418,32509}).Steering==-1);
     assert(pro.Map({60074,32509}).Steering==1);

@@ -72,17 +72,17 @@ public:
         if (Stick) { Stick->Unacquire(); Stick->Release(); Stick=nullptr; }
     }
 
-    bool Open(const Device& D, HWND Window, bool Foreground=true)
+    bool Open(const GUID& Instance, HWND Window, bool Foreground=true)
     {
         Close();
-        if (!Window || !Initialize() || FAILED(Input->CreateDevice(D.Instance,&Stick,nullptr))) return false;
+        if (!Window || !Initialize() || FAILED(Input->CreateDevice(Instance,&Stick,nullptr))) return false;
         if (FAILED(Stick->SetDataFormat(&c_dfDIJoystick2)) ||
             FAILED(Stick->SetCooperativeLevel(Window,DISCL_NONEXCLUSIVE|(Foreground?DISCL_FOREGROUND:DISCL_BACKGROUND))))
         {
             Close();
             return false;
         }
-        Stick->Acquire();
+        if (FAILED(Stick->Acquire())) { Close(); return false; }
         return true;
     }
 
@@ -90,13 +90,9 @@ public:
     {
         if (!Stick) return false;
         DIJOYSTATE2 State{};
-        Stick->Poll();
-        if (FAILED(Stick->GetDeviceState(sizeof(State),&State)))
-        {
-            if (FAILED(Stick->Acquire())) return false;
-            Stick->Poll();
-            if (FAILED(Stick->GetDeviceState(sizeof(State),&State))) return false;
-        }
+        // Do not silently reacquire. The caller must revoke control, then
+        // open a new connection and wait for explicit driver activation.
+        if (FAILED(Stick->Poll()) || FAILED(Stick->GetDeviceState(sizeof(State),&State))) return false;
         Values={int(State.lX),int(State.lY),int(State.lZ),int(State.lRx),int(State.lRy),int(State.lRz),int(State.rglSlider[0]),int(State.rglSlider[1])};
         return true;
     }

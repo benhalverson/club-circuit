@@ -1,5 +1,6 @@
 #include "BuggyDrive.h"
 #include "FlyskyRadio.h"
+#include "DrivingHelp.h"
 #include "Engine/World.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -258,7 +259,18 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
 
     const auto* Pawn = Cast<APawn>(GetOwner());
     auto* Player = Pawn ? Pawn->GetController<APlayerController>() : nullptr;
-    const auto Sample=Radio?Radio->Tick(Player,DeltaTime):FFlyskySample{};
+    if (Player)
+    {
+        if (DrivingHelp::Pressed(HeldKeys,Player,EKeys::F1) ||
+            (DrivingHelp::Pressed(HeldKeys,Player,EKeys::Slash) &&
+            (Player->IsInputKeyDown(EKeys::LeftShift) || Player->IsInputKeyDown(EKeys::RightShift))))
+            bHelp=!bHelp;
+        if (DrivingHelp::Pressed(HeldKeys,Player,EKeys::Escape)) bHelp=false;
+    }
+    const bool LocalIdle=FMath::IsNearlyZero(Movement->GetThrottleInput()) &&
+        FMath::IsNearlyZero(Movement->GetBrakeInput()) && !Movement->GetHandbrakeInput() &&
+        FMath::Abs(Movement->GetSteeringInput())<.03f;
+    const auto Sample=Radio?Radio->Tick(Player,DeltaTime,LocalIdle,bHelp || bStandEditing):FFlyskySample{};
     if (Bridge)
     {
         FScopeLock Guard(&Bridge->Lock);
@@ -293,6 +305,21 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     }
     else SteeringAwakeTime = FMath::Max(0.f, SteeringAwakeTime - DeltaTime);
     SetSteeringAwake(SteeringAwakeTime > 0.f);
+}
+
+FString UBuggyDrive::SourceLabel() const
+{
+    return Radio?Radio->Status():TEXT("Keyboard / Xbox");
+}
+
+bool UBuggyDrive::RadioPanelOpen() const
+{
+    return Radio && Radio->PanelOpen();
+}
+
+FString UBuggyDrive::RadioPanel() const
+{
+    return Radio?Radio->PanelText():FString();
 }
 
 FB74Frame UBuggyDrive::SteeringFrame() const
