@@ -532,11 +532,12 @@ void UB74PresentationComponent::ToggleSteering()
                     "Left EPA     %.1f%%    [1 / 2]\nRight EPA   %.1f%%    [3 / 4]\nHole           %s    [5]\n\n"
                     "Command   %+.1f%%\nTarget   %+.2f°     Shaft   %+.2f°\nHorn   %+.2f°     Rack   %+.2f mm\n"
                     "Cranks   %+.2f°   /   %+.2f°\nWheels   %+.2f°   /   %+.2f°\nError   %.4f mm    %s\n\n"
-                    "[0] Reset      [K] Close"),
+                    "%s      [K] Close"),
                     F.Setup.leftEPA,F.Setup.rightEPA,F.Setup.innerHole?TEXT("16.5 mm"):TEXT("20 mm"),
                     F.Request*100,F.Target,F.Angle,P.horn.degrees,P.rackShift.y,P.crank[0].degrees,
                     P.crank[1].degrees,P.front[0].yaw,P.front[1].yaw,P.error,
-                    F.bFailed?TEXT("SOLVE FAILED"):F.bStopped?TEXT("STOP"):TEXT("")));
+                    F.bFailed?TEXT("SOLVE FAILED"):F.bStopped?TEXT("STOP"):TEXT(""),
+                    D->TimedRun()?TEXT("Locked during timed run"):TEXT("[0] Reset")));
             })
             ]
         ]

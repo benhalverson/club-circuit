@@ -51,6 +51,7 @@ public:
     Flysky::Recovery TakeRecovery();
     bool ControlsReleased() const { return bControlsReleased; }
     void HoldForMarshal() { bMarshalHold=true; }
+    bool TimedRun() const;
     TArray<FPracticeSample> TakeTimingSamples();
     FString SourceLabel() const;
     bool RadioPanelOpen() const;

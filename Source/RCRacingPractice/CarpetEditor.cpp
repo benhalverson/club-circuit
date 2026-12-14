@@ -468,9 +468,7 @@ void ACarpetEditor::DeleteTimingLoop()
 {
     if (Stand || Preview || !Layout.Sketch.bTimingLoop) return;
     BeginEdit();
-    Layout.Sketch.bTimingLoop = false;
-    Layout.Sketch.bReverseLoop = false;
-    Layout.Sketch.LoopKey = 0.;
+    Layout.Sketch.ClearLoop();
     Rebuild();
 }
 
@@ -481,7 +479,7 @@ void ACarpetEditor::UpdateTiming()
     if (!DriveComponent) return;
     for (auto Sample : DriveComponent->TakeTimingSamples())
     {
-        if (ActiveRun->EndedUtc.GetTicks() || RecoveryPose) break;
+        if (ActiveRun->IsEnded() || RecoveryPose) break;
         if (!PhysicsStart) PhysicsStart = Sample.Time;
         Sample.Time -= PhysicsStart.GetValue();
         Clock.Step(Sample, Geometry, *ActiveRun);
@@ -491,7 +489,7 @@ void ACarpetEditor::UpdateTiming()
 FString ACarpetEditor::PracticeStatus() const
 {
     if (!ActiveRun) return Practice!=INDEX_NONE ? TEXT("Section practice · Untimed") : FString();
-    if (!Notice.IsEmpty() && ActiveRun->EndedUtc.GetTicks()) return Notice;
+    if (!Notice.IsEmpty() && ActiveRun->IsEnded()) return Notice;
     const double Now = GetWorld()->GetTimeSeconds();
     const FString State = Clock.Status(Now-WorldStart, *ActiveRun);
     if (!RecoveryPose) return State + RecoveryNotice;
@@ -502,7 +500,7 @@ FString ACarpetEditor::PracticeStatus() const
 bool ACarpetEditor::EndRun()
 {
     if (!ActiveRun) return true;
-    if (!ActiveRun->EndedUtc.GetTicks())
+    if (!ActiveRun->IsEnded())
     {
         UpdateTiming();
         ActiveRun->EndedUtc = FDateTime::UtcNow();

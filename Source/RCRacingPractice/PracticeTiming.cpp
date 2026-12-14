@@ -80,8 +80,9 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
         Invalidate();
         return;
     }
+    const bool FirstSample = !Previous && LastTime == 0.;
     LastTime = S.Time;
-    if (!Lane.InLane(S.Position, true))
+    if (!Lane.OnCourse(S.Position))
     {
         if (Previous)
         {
@@ -112,7 +113,7 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
         bool Continuous = Dt > 0 && Distance <= 3. + Dt * FMath::Max(A.Speed, S.Speed) * 1.25 &&
             Distance < Length*.1 && FMath::Abs(Advance) < FMath::Min(Length*.15, Distance*12.+15.);
         for (double D = 3; Continuous && D < Distance; D += 3)
-            Continuous = Lane.InLane(FMath::Lerp(A.Position, S.Position, D/Distance), true);
+            Continuous = Lane.OnCourse(FMath::Lerp(A.Position, S.Position, D/Distance));
         if (!Continuous) Invalidate();
         else
         {
@@ -137,7 +138,7 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
             }
         }
     }
-    if (Side < -3.) bArmed = true;
+    if (Side < -3. || (FirstSample && Side < 0.)) bArmed = true;
     Previous = S;
     PreviousArc = Current;
 }

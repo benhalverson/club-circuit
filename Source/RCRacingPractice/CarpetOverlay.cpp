@@ -82,8 +82,6 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         [
             Button(Labels[I], [this, I] {
                 ResetSelection(true);
-                bJumps = false;
-                BarrierMode = EBarrierMode::None;
                 bStart = I == 3;
                 if (!bStart) Path = ECarpetPath(I);
             }, true, TAttribute<FSlateColor>::CreateLambda([this, I] {
@@ -147,9 +145,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     AddBarrierTool(Button(TEXT("Add rail"), [this] { SelectRails(); }));
     AddBarrierTool(Button(TEXT("Dots"), [this] {
         ResetSelection(true);
-        bJumps = false;
         BarrierMode = EBarrierMode::Dots;
-        bStart = false;
     }, LayoutEnabled));
     const TCHAR* Pieces[] = {TEXT("4 ft"), TEXT("8 ft"), TEXT("45°"), TEXT("90°"), TEXT("135°")};
     for (auto Kind : {EBarrierKind::FourFeet, EBarrierKind::EightFeet, EBarrierKind::Bend45,
@@ -545,9 +541,7 @@ void SCarpetOverlay::ResetSelection(bool bResetTool)
 void SCarpetOverlay::SelectRails(int32 Index)
 {
     ResetSelection(true);
-    bJumps = false;
     BarrierMode = EBarrierMode::Rails;
-    bStart = false;
     Selected = Index;
 }
 

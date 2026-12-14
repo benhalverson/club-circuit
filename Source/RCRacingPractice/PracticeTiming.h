@@ -51,6 +51,7 @@ public:
     UPROPERTY() TArray<FRecoveryEvent> Recoveries;
 
     void Begin(const FCarpetLayout& Layout, FString Identity);
+    bool IsEnded() const { return EndedUtc.GetTicks()!=0; }
     FString Slot() const;
     FString Summary() const;
 };

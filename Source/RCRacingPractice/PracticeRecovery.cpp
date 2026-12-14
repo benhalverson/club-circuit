@@ -12,7 +12,7 @@ TOptional<FCarpetSketch> PracticeRecovery::FindPose(const FCarpetLayout& Layout,
 {
     using namespace CarpetRail;
     const auto& Path = Lane.Paths[0];
-    if (!Layout.Sketch.bClosed || Path.Keys.Num()<3 || !Lane.InLane(Anchor, true)) return {};
+    if (!Layout.Sketch.bClosed || Path.Keys.Num()<3 || !Lane.OnCourse(Anchor)) return {};
     double Distance;
     const double Key = Path.NearestKey(Anchor, Distance);
     const int32 N = Path.Keys.Num()-1;
@@ -49,7 +49,7 @@ TOptional<FCarpetSketch> PracticeRecovery::FindPose(const FCarpetLayout& Layout,
             }
         }
         for (double D=3.; D<Delta.Size(); D+=3.)
-            if (!Lane.InLane(Anchor + Delta*(D/Delta.Size()),true)) return false;
+            if (!Lane.OnCourse(Anchor + Delta*(D/Delta.Size()))) return false;
         return FJumpValidation::InsideLane(Body, Lane, true);
     };
     // Try the actual crash station first, then only upstream cross sections.
@@ -156,7 +156,7 @@ bool ACarpetEditor::RestartAt(const FCarpetSketch& Pose)
 
 bool ACarpetEditor::Marshal()
 {
-    if (!Stand || !ActiveRun || ActiveRun->EndedUtc.GetTicks() || RecoveryPose || !TimingLoop || !IsValid(Buggy)) return false;
+    if (!Stand || !ActiveRun || ActiveRun->IsEnded() || RecoveryPose || !TimingLoop || !IsValid(Buggy)) return false;
     auto* Controls = Buggy->FindComponentByClass<UBuggyDrive>();
     auto* Mesh = Cast<UPrimitiveComponent>(Buggy->GetRootComponent());
     if (!Mesh || !Controls) return false;

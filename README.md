@@ -89,7 +89,7 @@ Close the circuit and place a start pose. Select **Timing loop** and click in th
 
 Choose **Drive**. The first forward crossing starts lap one. The clock uses interpolated physics-step times and checks signed progress around the centerline. Backing over the stripe and immediately returning cannot complete a lap. Leaving the lane or teleporting invalidates the current lap. Complete another forward crossing to start again.
 
-**End Run** or **E** saves the session and shows numbered completed laps. Each local `Saved/SaveGames/PracticeRun_<id>.sav` contains start and end times in UTC, simulated duration, layout ID and revision, direction, starting setup, lap times and recovery history. The unfinished lap is omitted. `-CarpetTest` uses separate run slots. `ClubCircuit.Carpet.PracticeTiming` covers directional crossings, shortcuts and saved results.
+**End Run** or **E** saves the session and shows numbered completed laps. Each local `Saved/SaveGames/PracticeRun_<id>.sav` contains start and end times in UTC, simulated duration, layout ID and revision, direction, starting setup and lap times. Steering settings are locked during timed runs. The unfinished lap is omitted. `-CarpetTest` uses separate run slots. `ClubCircuit.Carpet.PracticeTiming` covers directional crossings, shortcuts and saved results.
 
 ### Windows carpet checks
 
