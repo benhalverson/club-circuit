@@ -27,4 +27,6 @@ struct FJumpValidation
 
     void Validate(const FCarpetLayout& Layout, const FCarpetGeometry& Lane);
     static FString ApproachError(const FCarpetLayout& Layout, int32 Index);
+    static FString PoseError(const FCarpetLayout& Layout, const FCarpetSketch& Pose);
+    static bool InsideLane(const CarpetRail::FRectangle& Box, const FCarpetGeometry& Lane, bool bClosed);
 };

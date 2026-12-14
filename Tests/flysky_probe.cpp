@@ -16,16 +16,21 @@ int wmain(int argc,wchar_t** argv)
         !Input.Open(Devices[Index].Instance,GetDesktopWindow(),false)) return 1;
     int Seconds=argc==3?std::clamp(_wtoi(argv[2]),1,300):15;
     Flysky::Axes Axes{},Previous{};
+    Flysky::Buttons Down,Last;
     for (int I=0; I<40*Seconds; ++I)
     {
-        if (!Input.Read(Axes)) { std::wcerr<<L"No sample\n"; return 2; }
-        if (!I || Axes!=Previous)
+        if (!Input.Read(Axes,Down)) { std::wcerr<<L"No sample\n"; return 2; }
+        if (!I || Axes!=Previous || Down!=Last)
         {
             std::wcout<<I*25<<L"ms  ";
             for (auto Value : Axes) std::wcout<<Value<<L" ";
+            std::wcout<<L"buttons ";
+            for (size_t B=0; B<Down.size(); ++B) if (Down[B]) std::wcout<<(B+1)<<L" ";
+            Last=Down;
             std::wcout<<std::endl;
             Previous=Axes;
         }
         Sleep(25);
     }
+    return 0;
 }

@@ -38,7 +38,8 @@ void SStandOverlay::Construct(const FArguments& Args)
     if (Stand.IsValid() && Stand->StoreLayoutSettings)
     {
         Driving+=TEXT("\nE   End Run / return to editor");
-        if (Stand->bJumpPractice) Driving+=TEXT("     T   Retry jump");
+        if (Stand->bJumpPractice) Driving+=TEXT("     T   Retry section");
+        else Driving+=TEXT("\nTimed practice   Marshal, then release controls. Timing continues.");
     }
     Section(TEXT("DRIVING AND CAMERA"),Driving);
     if (Stand.IsValid() && Stand->StoreLayoutSettings) Section(TEXT("SETUP BOARD"),TEXT("F3   Ride height and camber"));

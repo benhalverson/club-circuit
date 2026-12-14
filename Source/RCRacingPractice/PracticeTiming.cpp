@@ -30,6 +30,7 @@ FString UPracticeRun::Slot() const
 FString UPracticeRun::Summary() const
 {
     FString Text = FString::Printf(TEXT("%s   ·   %.3f s   ·   %d completed laps"), *LayoutName, Duration, Laps.Num());
+    Text += FString::Printf(TEXT("\nMarshal delay %.1f s   ·   %d recoveries"), MarshalDelay, Recoveries.Num());
     for (const auto& Lap : Laps)
         Text += FString::Printf(TEXT("\nLap %d     %.3f s"), Lap.Number, Lap.Duration);
     return Text;
@@ -82,7 +83,19 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
     }
     const bool FirstSample = !Previous && LastTime == 0.;
     LastTime = S.Time;
-    if (!Lane.OnCourse(S.Position)) { Invalidate(); return; }
+    if (!Lane.OnCourse(S.Position))
+    {
+        if (Previous && !BeforeExit)
+        {
+            BeforeExit = Previous;
+            ExitStart = LapStart;
+            ExitTravel = Travel;
+        }
+        Invalidate();
+        return;
+    }
+    // A crash can bounce back into the lane while the driver reaches
+    // for Marshal. Preserve its original exit until a fresh lap begins.
     const double Current = Station(Lane.Paths[0], S.Position);
     const double Side = (S.Position - Gate.Center) | Gate.Forward;
     if (Previous)
@@ -121,6 +134,7 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
                         if (LapStart >= 0)
                             Run.Laps.Add(FPracticeLap{Run.Laps.Num()+1, LapStart, Crossing-LapStart});
                         LapStart = Crossing;
+                        BeforeExit.Reset();
                         Travel = Advance*(1.-Alpha);
                     }
                 }
@@ -130,6 +144,37 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
     if (Side < -3. || (FirstSample && Side < 0.)) bArmed = true;
     Previous = S;
     PreviousArc = Current;
+}
+
+TOptional<FVector2D> FPracticeClock::LastOnCourse() const
+{
+    if (BeforeExit) return BeforeExit->Position;
+    if (Previous) return Previous->Position;
+    return {};
+}
+
+void FPracticeClock::MarshalAt(FVector2D Position, const FCarpetGeometry& Lane, bool bReverse)
+{
+    if (BeforeExit)
+    {
+        LapStart = ExitStart;
+        Travel = ExitTravel;
+    }
+    // A reset cannot advance the lap or count as crossing the stripe.
+    if (LastOnCourse())
+    {
+        double Delta = Station(Lane.Paths[0], Position) - Station(Lane.Paths[0], LastOnCourse().GetValue());
+        if (bReverse) Delta *= -1;
+        if (Delta > Arc.Last()*.5) Delta -= Arc.Last();
+        if (Delta < -Arc.Last()*.5) Delta += Arc.Last();
+        Travel += FMath::Min(0., Delta);
+    }
+    // Seed the new segment at the actual recovery pose. The reset itself
+    // never crosses the gate. A short remaining run-up still counts.
+    Previous = FPracticeSample{LastTime,Position,0.};
+    PreviousArc = Station(Lane.Paths[0], Position);
+    BeforeExit.Reset();
+    bArmed = ((Position-Gate.Center)|Gate.Forward) < 0.;
 }
 
 FString FPracticeClock::Status(double Elapsed, const UPracticeRun& Run) const

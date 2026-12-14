@@ -28,6 +28,28 @@ struct FSteeringBridge
     uint32 Head=0;
 };
 
+void UBuggyDrive::AdoptControls(UBuggyDrive& Old)
+{
+    Radio = MoveTemp(Old.Radio);
+    bStandEditing = Old.bStandEditing;
+    if (Old.Bridge && Bridge)
+    {
+        B74::Setup Settings;
+        {
+            FScopeLock Guard(&Old.Bridge->Lock);
+            Settings = Old.Bridge->Settings;
+        }
+        ApplySettings(Settings.leftEPA, Settings.rightEPA, Settings.innerHole, false);
+    }
+}
+
+Flysky::Recovery UBuggyDrive::TakeRecovery()
+{
+    const auto Action = Requested;
+    Requested = Flysky::Recovery::None;
+    return Action;
+}
+
 bool UBuggyDrive::TimedRun() const
 {
     if (!Bridge) return false;
@@ -364,7 +386,10 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     const bool LocalIdle=FMath::IsNearlyZero(Movement->GetThrottleInput()) &&
         FMath::IsNearlyZero(Movement->GetBrakeInput()) && !Movement->GetHandbrakeInput() &&
         FMath::Abs(Movement->GetSteeringInput())<.03f;
-    const auto Sample=Radio?Radio->Tick(Player,DeltaTime,LocalIdle,bHelp || bStandEditing):FFlyskySample{};
+    auto Sample=Radio?Radio->Tick(Player,DeltaTime,LocalIdle,bHelp || bStandEditing || bMarshalHold):FFlyskySample{};
+    bControlsReleased=LocalIdle && Sample.Controls.Neutral();
+    if (Sample.Action!=Flysky::Recovery::None) Requested=Sample.Action;
+    if (bMarshalHold) Sample={true,{}};
     if (Bridge)
     {
         FScopeLock Guard(&Bridge->Lock);

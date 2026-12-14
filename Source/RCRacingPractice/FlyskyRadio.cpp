@@ -37,6 +37,26 @@ class FRadio final : public FFlyskyRadio
     Axes Raw{};
     Calibration Capture;
     Profile Saved;
+    Bindings Map;
+    ButtonMonitor ButtonsSeen;
+    Recovery Assign=Recovery::None;
+
+    void LoadProfile()
+    {
+        Saved=Store.Load(Selected,Type);
+        Map=Store.LoadButtons(Selected,Type);
+    }
+
+    void BindButton(int Index)
+    {
+        Bindings Draft=Map;
+        (Assign==Recovery::Marshal ? Draft.Marshal : Draft.Retry)=Index;
+        if (!Draft.Valid()) { Message=TEXT("Already assigned. Choose a different button."); return; }
+        if (!Store.SaveButtons(Selected,Type,Draft)) { Message=TEXT("Could not save the assignment."); return; }
+        Map=Draft;
+        Assign=Recovery::None;
+        Message=Index<0?TEXT("Assignment cleared."):TEXT("Assignment saved.");
+    }
 
     void Disconnect()
     {
@@ -47,6 +67,8 @@ class FRadio final : public FFlyskyRadio
         Devices.Invalidate();
         Message.Reset();
         Raw={};
+        ButtonsSeen={};
+        Assign=Recovery::None;
     }
 
     void Discover(bool Cycle,bool Unplugged)
@@ -59,7 +81,7 @@ class FRadio final : public FFlyskyRadio
             Selected=*Choice;
             Disconnect();
             Type=Selected.Known;
-            Saved=Store.Load(Selected,Type);
+            LoadProfile();
         }
         else Selected=*Choice;
         if (Connected) return;
@@ -145,6 +167,15 @@ public:
                 const int Index=static_cast<int>(Capture.Step);
                 Text+=FString::Printf(TEXT("\n%d / %d    %s\n"),Index+1,int(UE_ARRAY_COUNT(Prompts)),Prompts[Index]);
             }
+            else
+            {
+                auto Button=[](int Index) { return Index<0 ? FString(TEXT("—")) : FString::FromInt(Index+1); };
+                Text+=TEXT("\nMarshal  ")+Button(Map.Marshal)+TEXT("     Retry  ")+Button(Map.Retry)+TEXT("     Down ");
+                if (ButtonsSeen.Down.none()) Text+=TEXT("—");
+                for (int I=0; I<128; ++I) if (ButtonsSeen.Down[I]) Text+=Button(I)+TEXT(" ");
+                if (Assign!=Recovery::None)
+                    Text+=FString::Printf(TEXT("\nPress a new %s button or Delete to clear."),Assign==Recovery::Marshal?TEXT("Marshal"):TEXT("Retry"));
+            }
         }
         Text+=TEXT("\n")+DrivingHelp::RadioKeys()+TEXT("\n\n")+Status();
         if (!Message.IsEmpty()) Text+=TEXT("\n")+Message;
@@ -161,9 +192,13 @@ public:
         const bool Start=Press(Action::Calibrate);
         const bool Record=Press(Action::Capture);
         const bool Next=Press(Action::Device);
+        const bool Marshal=Press(Action::AssignMarshal);
+        const bool Retry=Press(Action::AssignRetry);
+        const bool Clear=Press(Action::Clear);
         if (Press(Action::Panel) && !Covered)
         {
             Panel=!Panel;
+            Assign=Recovery::None;
             Recording=false;
             Message.Reset();
         }
@@ -175,12 +210,16 @@ public:
         if (Cycle) Disconnect();
         Discover(Cycle,Unplugged);
         if (!Connected) return {};
+        Buttons Down;
         if (Fixture)
         {
             Raw[0]=32768+FMath::RoundToInt(Player->PlayerInput->GetRawKeyValue(EKeys::Gamepad_RightX)*30000);
             Raw[1]=32768-FMath::RoundToInt(Player->PlayerInput->GetRawKeyValue(EKeys::Gamepad_RightY)*28000);
+            Down[12]=Player->IsInputKeyDown(EKeys::L);
+            Down[98]=Player->IsInputKeyDown(EKeys::O);
         }
-        else if (!USB.Read(Raw)) { Disconnect(); return {}; }
+        else if (!USB.Read(Raw,Down)) { Disconnect(); return {}; }
+        const Buttons Edges=ButtonsSeen.Read(Down);
 
         if (Editing && ModelPressed)
         {
@@ -192,11 +231,13 @@ public:
                 Recording=false;
                 Message.Reset();
                 Type=Type==Model::ProPlus?Model::NB4:Model::ProPlus;
-                Saved=Store.Load(Selected,Type);
+                Assign=Recovery::None;
+                LoadProfile();
             }
         }
         if (Editing && Start)
         {
+            Assign=Recovery::None;
             Gate.Reset();
             Capture={};
             Recording=Type!=Model::Unknown;
@@ -206,6 +247,25 @@ public:
         {
             if (Record && Editing) CaptureStep();
             return {true,{}};
+        }
+        const bool Binding=Assign!=Recovery::None || (Editing && (Marshal || Retry));
+        if (Editing && (Marshal || Retry))
+        {
+            Message.Reset();
+            if (!Saved.Valid()) Message=TEXT("Calibrate before assigning buttons.");
+            else
+            {
+                const Recovery Choice=Marshal?Recovery::Marshal:Recovery::Retry;
+                Assign=Choice==Assign?Recovery::None:Choice;
+            }
+        }
+        else if (Editing && Assign!=Recovery::None)
+        {
+            if (Clear) BindButton(-1);
+            else if (Edges.count()==1 && Down.count()==1)
+            {
+                for (int I=0; I<128; ++I) if (Edges[I]) { BindButton(I); break; }
+            }
         }
         if (Activate && (!Covered || Gate.Mode!=Handoff::State::Local))
         {
@@ -222,7 +282,7 @@ public:
         const bool Waiting=Gate.Mode==Handoff::State::Waiting;
         if (!Gate.Override(C,LocalIdle,Dt)) return {};
         if (Waiting) UE_LOG(LogTemp,Display,TEXT("Flysky %s activated after driver request and neutral hold"),ModelName());
-        return {true,C};
+        return {true,C,Waiting || Binding || Covered ? Recovery::None : Map.Match(Edges)};
     }
 };
 }

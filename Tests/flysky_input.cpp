@@ -6,6 +6,21 @@
 int main()
 {
     using namespace Flysky;
+    ButtonMonitor monitor;
+    Bindings buttons{12,98};
+    Buttons marshal, retry;
+    marshal.set(12);
+    retry.set(98);
+    assert(buttons.Match(monitor.Read(marshal))==Recovery::None);
+    assert(buttons.Match(monitor.Read(marshal))==Recovery::None);
+    monitor.Read({});
+    assert(buttons.Match(monitor.Read(marshal))==Recovery::Marshal);
+    assert(buttons.Match(monitor.Read(retry))==Recovery::Retry);
+    assert(buttons.Match(monitor.Read(retry))==Recovery::None);
+    monitor={};
+    assert(buttons.Match(monitor.Read(retry))==Recovery::None);
+    assert(buttons.Match(marshal|retry)==Recovery::None);
+    assert((!Bindings{12,12}.Valid() && !Bindings{-2,3}.Valid() && !Bindings{0,128}.Valid()));
     Handoff gate;
     Command centered{}, held{0,.02f,0};
     for(int i=0;i<60;i++) assert(!gate.Override(centered,true,.02));

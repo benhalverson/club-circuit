@@ -86,7 +86,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
                 bStart = I == 3;
                 if (!bStart) Path = ECarpetPath(I);
             }, true, TAttribute<FSlateColor>::CreateLambda([this, I] {
-                return FSlateColor(!bTiming && !bJumps && !EditingBarriers() && (bStart ? 3 : int32(Path)) == I ? Mint : FLinearColor::White);
+                return FSlateColor(!bSection && !bTiming && !bJumps && !EditingBarriers() && (bStart ? 3 : int32(Path)) == I ? Mint : FLinearColor::White);
             }))
         ];
     }
@@ -112,6 +112,16 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         ResetSelection(true);
         bTiming = true;
     }, true, TAttribute<FSlateColor>::CreateLambda([this] { return FSlateColor(bTiming ? Mint : FLinearColor::White); })) ];
+    Modes->AddSlot().AutoWidth()[ Button(TEXT("Section"), [this] {
+        ResetSelection(true);
+        bSection = true;
+    }, true, TAttribute<FSlateColor>::CreateLambda([this] { return FSlateColor(bSection ? Mint : FLinearColor::White); })) ];
+    Modes->AddSlot().AutoWidth()
+    [
+        SNew(SBox).Visibility_Lambda([this] { return bSection ? EVisibility::Visible : EVisibility::Collapsed; })
+        [ Button(TEXT("Test section"), [this] { Editor->TestSection(); },
+            TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && Editor->Layout.Sketch.bHasSection; })) ]
+    ];
     Modes->AddSlot().AutoWidth()[ Button(TEXT("Fit"), [this] { Editor->FitView(); }) ];
 
     Modes->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] {
@@ -169,6 +179,17 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     Footer->SetContent(
         SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ Modes ]
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+        [
+            SNew(SHorizontalBox).Visibility_Lambda([this] {
+                return Editor.IsValid() && !Editor->Preview && bTiming ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            + SHorizontalBox::Slot().AutoWidth()[ Button(TEXT("− 0.5 s"), [this] { Editor->SetMarshalDelay(Editor->Delay-.5); }) ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10,0)
+            [ SNew(STextBlock).Text_Lambda([this] { return Editor.IsValid() ?
+                Text(FString::Printf(TEXT("Marshal delay   %.1f s"),Editor->Delay)) : FText(); }) ]
+            + SHorizontalBox::Slot().AutoWidth()[ Button(TEXT("+ 0.5 s"), [this] { Editor->SetMarshalDelay(Editor->Delay+.5); }) ]
+        ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ PreviewTools ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ BarrierTools ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ JumpTools() ]
@@ -201,6 +222,13 @@ void SCarpetOverlay::Construct(const FArguments& Args)
                         return Editor.IsValid() && Editor->Practice != INDEX_NONE ? EVisibility::Visible : EVisibility::Collapsed;
                     })[ Button(TEXT("Retry   [T]"), [this] { Editor->RetryJump(); }) ]
                 ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(4,0)
+                [
+                    SNew(SBox).Visibility_Lambda([this] {
+                        return Editor.IsValid() && Editor->ActiveRun ? EVisibility::Visible : EVisibility::Collapsed;
+                    })[ Button(TEXT("Marshal"), [this] { Editor->Marshal(); },
+                        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->IsMarshalling(); })) ]
+                ]
                 + SHorizontalBox::Slot().AutoWidth()
                 [
                     SNew(SButton).IsFocusable(false).ContentPadding(FMargin(10,6))
@@ -232,6 +260,7 @@ FText SCarpetOverlay::ToolHint() const
     if (Editor->Preview) return Text(Editor->CanApplyRails() ?
         TEXT("Apply replaces rails and keeps dots. Cancel discards preview edits.") :
         TEXT("Drag to snap, swap a piece or try Connect joints. If the catalog cannot fit, cancel and revise the edges."));
+    if (bSection) return Text(TEXT("Click to mark the approach and drag to aim. Test section starts untimed practice. Delete removes the mark."));
     if (bTiming) return Text(TEXT("Closed circuit · Click inside the lane to place or move the loop. R reverses the arrow. Delete removes it."));
     if (bSettingApproach) return Text(TEXT("Click the saved start for this jump and drag to aim the buggy."));
     if (bJumps) return Text(TEXT("Click to place a double. Drag to move. Double-click to edit the side profile. Delete removes the selection."));
@@ -307,6 +336,10 @@ void SCarpetOverlay::DrawingGuide()
     Section(TEXT("Time a practice run"),
         TEXT("Close the circuit. Select Timing loop and click inside the lane. R reverses direction and Delete removes timing. ")
         TEXT("Drive the out-lap, then cross the stripe in the arrow direction to start lap one. E ends the run and saves completed laps."));
+    Section(TEXT("Recover or retry"),
+        TEXT("Set the marshal delay under Timing loop. During a timed run choose Marshal, then release the controls. Timing continues. ")
+        TEXT("For untimed practice choose Section, click and drag to mark an approach, then Test section. T retries. ")
+        TEXT("In radio setup press H or G and tap a different transmitter button for each action. Delete clears that binding."));
 }
 
 void SCarpetOverlay::ShowSummary()
@@ -499,6 +532,7 @@ void SCarpetOverlay::ResetSelection(bool bResetTool)
     if (bResetTool)
     {
         bTiming = false;
+        bSection = false;
         BarrierMode = EBarrierMode::None;
         bJumps = false;
         Path = ECarpetPath::Center;

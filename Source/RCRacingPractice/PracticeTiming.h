@@ -24,11 +24,19 @@ struct FRecoveryEvent
 };
 
 UCLASS()
+class UPracticePreferences : public USaveGame
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY() double MarshalDelay = 3.;
+};
+
+UCLASS()
 class UPracticeRun : public USaveGame
 {
     GENERATED_BODY()
 public:
-    UPROPERTY() int32 Version = 1;
+    UPROPERTY() int32 Version = 2;
     UPROPERTY() FGuid Id;
     UPROPERTY() FGuid LayoutId;
     UPROPERTY() FString LayoutName;
@@ -38,6 +46,7 @@ public:
     UPROPERTY() FDateTime StartedUtc;
     UPROPERTY() FDateTime EndedUtc;
     UPROPERTY() double Duration = 0;
+    UPROPERTY() double MarshalDelay = 3.;
     UPROPERTY() TArray<FPracticeLap> Laps;
     UPROPERTY() TArray<FRecoveryEvent> Recoveries;
 
@@ -70,10 +79,15 @@ public:
     FString Status(double Elapsed, const UPracticeRun& Run) const;
     double LastTime = 0;
     double LapStart = -1;
+    TOptional<FVector2D> LastOnCourse() const;
+    void MarshalAt(FVector2D Position, const FCarpetGeometry& Lane, bool bReverse);
 private:
     FTimingLoop Gate;
     TArray<double> Arc;
     TOptional<FPracticeSample> Previous;
+    TOptional<FPracticeSample> BeforeExit;
+    double ExitTravel = 0;
+    double ExitStart = -1;
     double PreviousArc = 0;
     double Travel = 0;
     bool bArmed = false;

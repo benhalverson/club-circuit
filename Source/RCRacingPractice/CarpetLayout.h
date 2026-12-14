@@ -35,6 +35,9 @@ struct FCarpetSketch
     UPROPERTY() bool bTimingLoop = false;
     UPROPERTY() bool bReverseLoop = false;
     UPROPERTY() double LoopKey = 0;
+    UPROPERTY() bool bHasSection = false;
+    UPROPERTY() FVector2D SectionStart = FVector2D::ZeroVector;
+    UPROPERTY() double SectionYaw = 0;
 
     void ClearLoop() { bTimingLoop = bReverseLoop = false; LoopKey = 0; }
     TArray<FEdgeHandle>& Edge(ECarpetPath Path) { return Path == ECarpetPath::Left ? Left : Right; }
@@ -132,7 +135,7 @@ struct FCarpetLayout
 {
     GENERATED_BODY()
 
-    static constexpr int32 CurrentVersion = 4;
+    static constexpr int32 CurrentVersion = 5;
     UPROPERTY() int32 Version = CurrentVersion;
     UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
     UPROPERTY(VisibleAnywhere, Category="Layout") FString Name;
