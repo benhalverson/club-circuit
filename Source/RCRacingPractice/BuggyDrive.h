@@ -3,6 +3,7 @@
 #include "Components/ActorComponent.h"
 #include "ChaosVehicleMovementComponent.h"
 #include "B74Steering.h"
+#include "PracticeTiming.h"
 #include "BuggyDrive.generated.h"
 
 class UEnhancedInputLocalPlayerSubsystem;
@@ -44,6 +45,8 @@ class UBuggyDrive : public UActorComponent
     GENERATED_BODY()
 public:
     UBuggyDrive();
+    FString StartTiming();
+    TArray<FPracticeSample> TakeTimingSamples();
     FString SourceLabel() const;
     bool RadioPanelOpen() const;
     void SetStandEditing(bool Value) { bStandEditing=Value; }

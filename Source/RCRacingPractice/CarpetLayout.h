@@ -32,6 +32,9 @@ struct FCarpetSketch
     UPROPERTY() bool bHasStart = false;
     UPROPERTY() FVector2D Start = FVector2D::ZeroVector;
     UPROPERTY() double Yaw = 0;
+    UPROPERTY() bool bTimingLoop = false;
+    UPROPERTY() bool bReverseLoop = false;
+    UPROPERTY() double LoopKey = 0;
 
     TArray<FEdgeHandle>& Edge(ECarpetPath Path) { return Path == ECarpetPath::Left ? Left : Right; }
     void InsertCenter(int32 Index, FVector2D Position, double Width, double Split = .5,
@@ -128,7 +131,7 @@ struct FCarpetLayout
 {
     GENERATED_BODY()
 
-    static constexpr int32 CurrentVersion = 3;
+    static constexpr int32 CurrentVersion = 4;
     UPROPERTY() int32 Version = CurrentVersion;
     UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
     UPROPERTY(VisibleAnywhere, Category="Layout") FString Name;

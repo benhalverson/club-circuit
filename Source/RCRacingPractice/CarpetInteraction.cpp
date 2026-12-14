@@ -40,7 +40,7 @@ FReply SCarpetOverlay::OnKeyChar(const FGeometry&, const FCharacterEvent& E)
 
 FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
 {
-    if (Editor.IsValid() && !Editor->Stand && Dialog==EDialog::Help && E.GetKey()==EKeys::Escape)
+    if (Editor.IsValid() && !Editor->Stand && (Dialog==EDialog::Help || Dialog==EDialog::Summary) && E.GetKey()==EKeys::Escape)
     {
         Show(EDialog::None);
         return FReply::Handled();
@@ -49,6 +49,11 @@ FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
     if (E.IsControlDown() && E.GetKey() == EKeys::Z) Editor->Undo();
     else if (E.IsControlDown() && E.GetKey() == EKeys::Y) Editor->Redo();
     else if (E.IsControlDown() && E.GetKey() == EKeys::S) Editor->SaveLayout(TEXT(""));
+    else if (bTiming && E.GetKey() == EKeys::Delete) Editor->DeleteTimingLoop();
+    else if (bTiming && E.GetKey() == EKeys::R && Editor->TimingLoop)
+    {
+        if (!E.IsRepeat()) Editor->PlaceTimingLoop(Editor->TimingLoop->Center, !Editor->Layout.Sketch.bReverseLoop);
+    }
     else if (E.GetKey() == EKeys::Delete && Selected != INDEX_NONE)
     {
         if (bJumps) Editor->DeleteJump(Selected);
@@ -70,6 +75,12 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
     if (E.GetEffectingButton() == EKeys::MiddleMouseButton) Drag = EDrag::Pan;
     else if (E.GetEffectingButton() == EKeys::LeftMouseButton)
     {
+        if (bTiming)
+        {
+            if (!Editor->PlaceTimingLoop(Cursor, Editor->Layout.Sketch.bReverseLoop))
+                Editor->Notice = TEXT("Choose a valid closed lane");
+            return FReply::Handled().SetUserFocus(AsShared());
+        }
         if (bJumps)
         {
             if (bSettingApproach && JumpSelected())
@@ -150,7 +161,7 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 
 FReply SCarpetOverlay::OnMouseButtonDoubleClick(const FGeometry& G, const FPointerEvent& E)
 {
-    if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None || bStart || EditingBarriers() ||
+    if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None || bStart || bTiming || EditingBarriers() ||
         E.GetEffectingButton() != EKeys::LeftMouseButton) return OnMouseButtonDown(G, E);
     if (bJumps)
     {
@@ -280,7 +291,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         ++Layer;
         for (int32 K : {0, 1, 2})
         {
-            const bool Active = !bJumps && !EditingBarriers() && !bStart && K == int32(Path);
+            const bool Active = !bTiming && !bJumps && !EditingBarriers() && !bStart && K == int32(Path);
             Line(Geometry.Paths[K].Points, Colors[K], Active ? 2.5f : 1.2f);
             for (int32 I = 0; I < Geometry.Paths[K].Handles.Num(); ++I)
             {
@@ -346,6 +357,14 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
                 Line({P-A-B,P+A-B,P+A+B,P-A+B,P-A-B}, Ink, 2);
                 Line({P,P+A*2,P+A*1.5+B*.5,P+A*2,P+A*1.5-B*.5}, Ink, 2);
             }
+        }
+        if (Editor->TimingLoop)
+        {
+            const auto& Gate = Editor->TimingLoop.GetValue();
+            const V Dir = Gate.Forward, Side(-Dir.Y, Dir.X), Tip = Gate.Center + Dir*60;
+            const FLinearColor Ink(1.f,.36f,.86f);
+            Line({Gate.Line.Left,Gate.Line.Right}, Ink, 4);
+            Line({Gate.Center,Tip,Tip-Dir*18+Side*14,Tip,Tip-Dir*18-Side*14}, Ink, 3);
         }
         if (Layout.Sketch.bHasStart)
         {

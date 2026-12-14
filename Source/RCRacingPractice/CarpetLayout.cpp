@@ -15,6 +15,7 @@ void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, 
             Key = T < Split ? Index - 1 + T / Split : Index + (T - Split) / (1 - Split);
         }
     };
+    if (bTimingLoop) Remap(LoopKey);
     for (auto& J : Jumps) if (J.Attachment.bAttached) Remap(J.Attachment.Key);
     for (auto* Side : { &Left, &Right })
     {
@@ -52,6 +53,11 @@ bool FCarpetSketch::RemoveCenter(int32 Index, TArrayView<FCarpetJump> Jumps)
         else if (Key >= Index + 1) Key--;
         else if (Key > Index - 1) Key = Index - 1 + (Key - Index + 1) * .5;
     };
+    if (bTimingLoop)
+    {
+        if (Center.Num() < 2 || LostSegment(LoopKey)) bTimingLoop = false;
+        else Merge(LoopKey);
+    }
     bool bDetached = false;
     for (auto& J : Jumps)
     {
@@ -103,6 +109,8 @@ bool FCarpetLayout::IsReadable() const
     if ((Version < 1 || Version > CurrentVersion || (Version < 3 && !Jumps.IsEmpty())) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
         Room.ContainsNaN() || Room.X <= 0 || Room.Y <= 0 || !FMath::IsFinite(Lane) || Lane <= 0 ||
         Sketch.Start.ContainsNaN() || !FMath::IsFinite(Sketch.Yaw) || Sketch.TangentScale.ContainsNaN() ||
+        (Sketch.bTimingLoop && (Version < 4 || !FMath::IsFinite(Sketch.LoopKey) ||
+            Sketch.LoopKey < 0 || Sketch.LoopKey > Sketch.Center.Num())) ||
         (Sketch.bClosed && Sketch.Center.Num() < 3) || Stand.Offset.ContainsNaN() ||
         !FMath::IsFinite(Stand.EyeHeight) || !FMath::IsFinite(Stand.HorizontalFOV) ||
         !FMath::IsFinite(Stand.RegionWidth) || !FMath::IsFinite(Stand.RegionHeight)) return false;

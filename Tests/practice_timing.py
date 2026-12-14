@@ -1,0 +1,88 @@
+"""Offscreen PIE smoke test. Use the carpet editor arguments with -CarpetTest."""
+import traceback
+import unreal as ue
+
+editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
+levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+game = ue.GameplayStatics
+
+
+def frames(n):
+    for _ in range(n):
+        yield
+
+
+def check():
+    assert "-CarpetTest" in ue.SystemLibrary.get_command_line()
+    assert levels.load_level("/Game/ClubCircuit/Lvl_Carpet_Editor")
+    levels.editor_request_begin_play()
+    for _ in range(600):
+        world = editor.get_game_world()
+        tool = world and game.get_actor_of_class(world, ue.CarpetEditor)
+        if tool:
+            break
+        yield
+    else:
+        raise RuntimeError("No carpet editor")
+
+    def cmd(text):
+        ue.SystemLibrary.execute_console_command(world, text)
+
+    cmd("t.OverrideFPS 60")
+    yield from frames(30)
+    tool.load_demo()
+    assert not tool.has_timing_loop()
+    assert not tool.place_timing_loop(ue.Vector2D(4000,4000), False)
+    assert tool.place_timing_loop(ue.Vector2D(-365,450), False)
+    assert tool.place_timing_loop(ue.Vector2D(-350,450), False)
+    tool.delete_timing_loop()
+    assert not tool.has_timing_loop()
+    tool.undo()
+    assert tool.has_timing_loop() and tool.save_layout("")
+    layout = tool.layout_id()
+    tool.load_demo()
+    assert tool.open_layout(layout) and tool.has_timing_loop()
+    assert tool.drive()
+    yield from frames(30)
+    assert "Out-lap" in tool.practice_status()
+    cmd("Input.+key W")
+    for _ in range(180):
+        if "Lap 1" in tool.practice_status():
+            break
+        yield
+    cmd("Input.-key W")
+    assert "Lap 1" in tool.practice_status(), tool.practice_status()
+    cmd("Input.+key E")
+    yield from frames(3)
+    cmd("Input.-key E")
+    yield from frames(4)
+    assert not game.get_player_pawn(world, 0)
+    assert "0 completed laps" in tool.run_summary()
+    slot = tool.last_run_slot()
+    assert slot.startswith("CarpetTest_Run_") and game.load_game_from_slot(slot, 0)
+    assert game.delete_game_in_slot(slot, 0)
+    cmd("t.OverrideFPS 0")
+    levels.editor_request_end_play()
+    while levels.is_in_play_in_editor():
+        yield
+    ue.log("PRACTICE TIMING PASSED")
+
+
+sequence = check()
+
+
+def tick(delta):
+    try:
+        next(sequence)
+        return
+    except StopIteration:
+        pass
+    except Exception:
+        ue.log_error("PRACTICE TIMING FAILED\n" + traceback.format_exc())
+    ue.unregister_slate_post_tick_callback(handle)
+    ue.EditorPythonScripting.set_keep_python_script_alive(False)
+    ue.SystemLibrary.quit_editor()
+
+
+handle = ue.register_slate_post_tick_callback(tick)
+ue.EditorPythonScripting.set_keep_python_script_alive(True)

@@ -1,6 +1,7 @@
 #include "BuggyDrive.h"
 #include "FlyskyRadio.h"
 #include "DrivingHelp.h"
+#include "B74SetupIdentity.h"
 #include "Engine/World.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -18,11 +19,31 @@ struct FSteeringBridge
 {
     FCriticalSection Lock;
     FFlyskySample Radio;
+    bool bTiming = false;
+    TArray<FPracticeSample> Samples;
     B74::Setup Settings;
     // Published Chaos output can trail the physics thread by several substeps.
     TStaticArray<FB74Frame,32> Frames{};
     uint32 Head=0;
 };
+
+FString UBuggyDrive::StartTiming()
+{
+    if (!Bridge) return {};
+    const FString Identity = B74SetupIdentity();
+    FScopeLock Guard(&Bridge->Lock);
+    Bridge->bTiming = true;
+    const auto& S = Bridge->Settings;
+    return FString::Printf(TEXT("%s / EPA %.6f %.6f / %s horn hole"), *Identity, S.leftEPA, S.rightEPA,
+        S.innerHole ? TEXT("inner") : TEXT("outer"));
+}
+
+TArray<FPracticeSample> UBuggyDrive::TakeTimingSamples()
+{
+    if (!Bridge) return {};
+    FScopeLock Guard(&Bridge->Lock);
+    return MoveTemp(Bridge->Samples);
+}
 
 struct FJumpRecorder
 {
@@ -49,6 +70,16 @@ namespace
         float StepSeconds=0;
         bool bBaseline = false;
         double Clock = 0;
+
+        virtual void UpdateState(float Dt, const FChaosVehicleAsyncInput& Data, Chaos::FRigidBodyHandle_Internal* Handle) override
+        {
+            UChaosWheeledVehicleSimulation::UpdateState(Dt, Data, Handle);
+            if (!Bridge || !Data.Proxy || !Data.Proxy->GetSolverBase()) return;
+            FScopeLock Guard(&Bridge->Lock);
+            if (Bridge->bTiming)
+                Bridge->Samples.Add({Data.Proxy->GetSolverBase()->GetSolverTime(),
+                    FVector2D(VehicleState.VehicleWorldTransform.GetLocation()), VehicleState.VehicleWorldVelocity.Size2D()});
+        }
 
         virtual void ProcessSteering(const FControlInputs& Input) override
         {

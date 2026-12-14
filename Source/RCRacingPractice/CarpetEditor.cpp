@@ -1,6 +1,8 @@
 #include "CarpetEditor.h"
 #include "CarpetOverlay.h"
 #include "CarpetWallRide.h"
+#include "BuggyDrive.h"
+#include "Kismet/GameplayStatics.h"
 #include "ProceduralMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -132,6 +134,7 @@ void ACarpetEditor::Tick(float DeltaSeconds)
     }
     if (!Stand) UpdateCamera();
     else if (!IsValid(Buggy)) ReturnToEditor();
+    else UpdateTiming();
 }
 
 void ACarpetEditor::UpdateCamera()
@@ -161,7 +164,15 @@ void ACarpetEditor::Rebuild()
     // Shared dividers replace paint on the Nor-Cal floor. Spline guides
     // remain available in the editor.
     Paint->ClearInstances();
-    Paint->SetVisibility(!Layout.bNorCalWallRides);
+    TimingLoop = FTimingLoop::Resolve(Layout.Sketch, Geometry);
+    Paint->SetVisibility(!Layout.bNorCalWallRides || TimingLoop.IsSet());
+    if (TimingLoop)
+    {
+        const auto& Line = TimingLoop->Line;
+        const FVector Delta(Line.Right-Line.Left, 0);
+        Paint->AddInstance(FTransform(Delta.Rotation(), FVector((Line.Left+Line.Right)*.5, .22),
+            FVector(Delta.Size()/100., .09, .002)));
+    }
     if (!Layout.bNorCalWallRides)
     {
         TArray<FTransform> Stripes;
@@ -408,13 +419,93 @@ void ACarpetEditor::DeleteHandle(ECarpetPath Path, int32 Index)
 bool ACarpetEditor::CanDrive() const
 {
     return !Stand && !Preview && Geometry.CanDrive() && DriveCheck.Problem.IsEmpty() &&
+        (!Layout.Sketch.bTimingLoop || !Layout.Sketch.bClosed || TimingLoop.IsSet()) &&
         JumpCheck.Problem.IsEmpty() && !JumpCheck.bStartBlocked && BuggyClass && VehicleInput;
 }
 
 bool ACarpetEditor::Drive()
 {
     if (!CanDrive()) return false;
-    return BeginDrive(Layout.Sketch);
+    if (!BeginDrive(Layout.Sketch)) return false;
+    if (TimingLoop)
+    {
+        auto* DriveComponent = Buggy->FindComponentByClass<UBuggyDrive>();
+        if (!DriveComponent) { ReturnToEditor(); return false; }
+        Clock.Start(*TimingLoop, Geometry);
+        PhysicsStart.Reset();
+        WorldStart = GetWorld()->GetTimeSeconds();
+        Summary.Reset();
+        ActiveRun = NewObject<UPracticeRun>(this);
+        ActiveRun->Begin(Layout, DriveComponent->StartTiming());
+    }
+    return true;
+}
+
+bool ACarpetEditor::PlaceTimingLoop(FVector2D Position, bool bReverse)
+{
+    if (Stand || Preview || Position.ContainsNaN() || !Layout.Sketch.bClosed ||
+        !Geometry.Problem.IsEmpty() || !Geometry.InLane(Position, true)) return false;
+    double Distance;
+    const double Key = Geometry.Paths[0].NearestKey(Position, Distance);
+    if (!Geometry.Measure(Key)) return false;
+    BeginEdit();
+    Layout.Sketch.bTimingLoop = true;
+    Layout.Sketch.bReverseLoop = bReverse;
+    Layout.Sketch.LoopKey = Key;
+    Rebuild();
+    return true;
+}
+
+void ACarpetEditor::DeleteTimingLoop()
+{
+    if (Stand || Preview || !Layout.Sketch.bTimingLoop) return;
+    BeginEdit();
+    Layout.Sketch.bTimingLoop = false;
+    Layout.Sketch.bReverseLoop = false;
+    Layout.Sketch.LoopKey = 0.;
+    Rebuild();
+}
+
+void ACarpetEditor::UpdateTiming()
+{
+    if (!ActiveRun || !IsValid(Buggy)) return;
+    auto* DriveComponent = Buggy->FindComponentByClass<UBuggyDrive>();
+    if (!DriveComponent) return;
+    for (auto Sample : DriveComponent->TakeTimingSamples())
+    {
+        if (ActiveRun->EndedUtc.GetTicks()) break;
+        if (!PhysicsStart) PhysicsStart = Sample.Time;
+        Sample.Time -= PhysicsStart.GetValue();
+        Clock.Step(Sample, Geometry, *ActiveRun);
+    }
+}
+
+FString ACarpetEditor::PracticeStatus() const
+{
+    if (!ActiveRun) return {};
+    if (!Notice.IsEmpty() && ActiveRun->EndedUtc.GetTicks()) return Notice;
+    return Clock.Status(GetWorld()->GetTimeSeconds()-WorldStart, *ActiveRun);
+}
+
+bool ACarpetEditor::EndRun()
+{
+    if (!ActiveRun) return true;
+    if (!ActiveRun->EndedUtc.GetTicks())
+    {
+        UpdateTiming();
+        ActiveRun->EndedUtc = FDateTime::UtcNow();
+        ActiveRun->Duration = FMath::Max(GetWorld()->GetTimeSeconds()-WorldStart, Clock.LastTime);
+    }
+    if (!UGameplayStatics::SaveGameToSlot(ActiveRun, ActiveRun->Slot(), 0))
+    {
+        Notice = TEXT("Run save failed. Check free space and retry End Run.");
+        return false;
+    }
+    SavedRun = ActiveRun->Slot();
+    Summary = ActiveRun->Summary();
+    ActiveRun = nullptr;
+    Notice = TEXT("Run saved");
+    return true;
 }
 
 bool ACarpetEditor::SpawnBuggy(const FCarpetSketch& S)
@@ -456,6 +547,8 @@ bool ACarpetEditor::BeginDrive(const FCarpetSketch& Pose)
 void ACarpetEditor::ReturnToEditor()
 {
     if (!Stand) return;
+    const bool bTimed = ActiveRun != nullptr;
+    if (!EndRun()) return;
     auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
     System->RemoveMappingContext(VehicleInput);
     System->RemoveMappingContext(Shortcuts);
@@ -467,6 +560,7 @@ void ACarpetEditor::ReturnToEditor()
     Buggy = nullptr;
     Overlay->SetDriving(false);
     SetEditView();
+    if (bTimed) Overlay->ShowSummary();
 }
 
 void ACarpetEditor::EndPlay(const EEndPlayReason::Type Reason)
