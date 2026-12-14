@@ -1,4 +1,7 @@
 #include "BuggyDrive.h"
+#include "FlyskyRadio.h"
+#include "DrivingHelp.h"
+#include "Engine/World.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "PhysicsEngine/BodyInstance.h"
@@ -14,6 +17,7 @@
 struct FSteeringBridge
 {
     FCriticalSection Lock;
+    FFlyskySample Radio;
     B74::Setup Settings;
     // Published Chaos output can trail the physics thread by several substeps.
     TStaticArray<FB74Frame,32> Frames{};
@@ -41,6 +45,7 @@ namespace
         TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
         TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
         B74::Steering SteeringModel;
+        FFlyskySample RadioStep;
         float StepSeconds=0;
         bool bBaseline = false;
         double Clock = 0;
@@ -58,9 +63,10 @@ namespace
                 Settings=Bridge->Settings;
             }
             auto& Model=SteeringModel;
-            Model.Step(StepSeconds,Input.SteeringInput,Settings,
+            Model.Step(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,Settings,
                 10.*PVehicle->GetSuspension(0).GetSuspensionOffset(),
-                10.*PVehicle->GetSuspension(1).GetSuspensionOffset());
+                10.*PVehicle->GetSuspension(1).GetSuspensionOffset(),
+                RadioStep.bOverride ? B74::Source::Radio : B74::Source::Local);
             for (int32 I=0; I<4; ++I)
                 PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
             FScopeLock Guard(&Bridge->Lock);
@@ -68,8 +74,22 @@ namespace
                 Model.stopped,Model.failed,true};
         }
 
-        virtual void ApplyInput(const FControlInputs& Input, float Dt) override
+        virtual void ApplyInput(const FControlInputs& LocalInput, float Dt) override
         {
+            // Latch a single radio sample for both drivetrain and steering.
+            FControlInputs Input=LocalInput;
+            if (Bridge)
+            {
+                FScopeLock Guard(&Bridge->Lock);
+                RadioStep=Bridge->Radio;
+            }
+            if (RadioStep.bOverride)
+            {
+                Input.SteeringInput=RadioStep.Controls.Steering;
+                Input.ThrottleInput=RadioStep.Controls.Throttle;
+                Input.BrakeInput=RadioStep.Controls.Brake;
+                Input.HandbrakeInput=0;
+            }
             StepSeconds=Dt;
             UChaosWheeledVehicleSimulation::ApplyInput(Input, Dt);
             // UpdateState has already traced every wheel, but no forces or
@@ -98,8 +118,9 @@ namespace
                 }
             }
             // Stock Chaos squares throttle before applying the torque curve.
-            // A linear trigger gives proportional unloaded torque up to redline.
-            if (!bBaseline && VehicleState.bVehicleInAir && PVehicle->Wheels.Num() == 4 && PVehicle->HasEngine())
+            // Preserve the transmitter curve on the ground as well as in flight.
+            if ((RadioStep.bOverride || (!bBaseline && VehicleState.bVehicleInAir)) &&
+                PVehicle->Wheels.Num() == 4 && PVehicle->HasEngine())
                 PVehicle->GetEngine().SetThrottle(Input.ThrottleInput);
         }
 
@@ -211,6 +232,7 @@ void UBuggyDrive::BeginPlay()
 #endif
     Bridge=MakeShared<FSteeringBridge, ESPMode::ThreadSafe>();
     LoadSteeringSetup();
+    Radio=FFlyskyRadio::Create(GetWorld()->GetGameViewport());
     FSimulationAccess::Install(*Movement, Recorder, Bridge);
     PhysicsCreated = GlobalCreatePhysicsDelegate.AddWeakLambda(this, [this](UActorComponent* Created) {
         if (Created == Movement) FSimulationAccess::Install(*Movement, Recorder, Bridge);
@@ -236,7 +258,31 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     if (!Movement) return;
 
     const auto* Pawn = Cast<APawn>(GetOwner());
-    const auto* Player = Pawn ? Pawn->GetController<APlayerController>() : nullptr;
+    auto* Player = Pawn ? Pawn->GetController<APlayerController>() : nullptr;
+    if (Player)
+    {
+        if (DrivingHelp::Pressed(HeldKeys,Player,EKeys::F1) ||
+            (DrivingHelp::Pressed(HeldKeys,Player,EKeys::Slash) &&
+            (Player->IsInputKeyDown(EKeys::LeftShift) || Player->IsInputKeyDown(EKeys::RightShift))))
+            bHelp=!bHelp;
+        if (DrivingHelp::Pressed(HeldKeys,Player,EKeys::Escape)) bHelp=false;
+    }
+    const bool LocalIdle=FMath::IsNearlyZero(Movement->GetThrottleInput()) &&
+        FMath::IsNearlyZero(Movement->GetBrakeInput()) && !Movement->GetHandbrakeInput() &&
+        FMath::Abs(Movement->GetSteeringInput())<.03f;
+    const auto Sample=Radio?Radio->Tick(Player,DeltaTime,LocalIdle,bHelp || bStandEditing):FFlyskySample{};
+    if (Bridge)
+    {
+        FScopeLock Guard(&Bridge->Lock);
+        Bridge->Radio=Sample;
+    }
+    if (Sample.bOverride && !Sample.Controls.Neutral()) Movement->SetSleeping(false);
+    if (Sample.bOverride && !bRadioDriveObserved && Sample.Controls.Throttle>.05f && Pawn->GetVelocity().Size2D()>10.f)
+    {
+        bRadioDriveObserved=true;
+        UE_LOG(LogTemp,Display,TEXT("Flysky drive confirmed. Throttle %.2f, speed %.1f cm/s"),
+            Sample.Controls.Throttle,Pawn->GetVelocity().Size2D());
+    }
     const bool bKeyboard = Player && (Player->IsInputKeyDown(EKeys::A) || Player->IsInputKeyDown(EKeys::D)
         || Player->IsInputKeyDown(EKeys::Left) || Player->IsInputKeyDown(EKeys::Right));
     // Enhanced Input may still have one digital sample queued on key-up.
@@ -251,7 +297,7 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     // At rest the solver can put the chassis back to sleep between substeps,
     // before Chaos publishes the last wheel angles. Keep this body's servo
     // awake through steering changes, including the full return to center.
-    const float Request = Movement->GetSteeringInput();
+    const float Request = Sample.bOverride ? Sample.Controls.Steering : Movement->GetSteeringInput();
     if (Request != PreviousSteering)
     {
         PreviousSteering = Request;
@@ -259,6 +305,21 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     }
     else SteeringAwakeTime = FMath::Max(0.f, SteeringAwakeTime - DeltaTime);
     SetSteeringAwake(SteeringAwakeTime > 0.f);
+}
+
+FString UBuggyDrive::SourceLabel() const
+{
+    return Radio?Radio->Status():TEXT("Keyboard / Xbox");
+}
+
+bool UBuggyDrive::RadioPanelOpen() const
+{
+    return Radio && Radio->PanelOpen();
+}
+
+FString UBuggyDrive::RadioPanel() const
+{
+    return Radio?Radio->PanelText():FString();
 }
 
 FB74Frame UBuggyDrive::SteeringFrame() const
@@ -367,6 +428,7 @@ void UBuggyDrive::ToggleReverse(UEnhancedInputLocalPlayerSubsystem* Input)
 
 void UBuggyDrive::EndPlay(const EEndPlayReason::Type Reason)
 {
+    Radio.Reset();
     GlobalCreatePhysicsDelegate.Remove(PhysicsCreated);
     SetSteeringAwake(false);
     if (IsValid(Movement)) Movement->SteeringInputRate = DefaultSteering;

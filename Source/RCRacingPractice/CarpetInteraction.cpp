@@ -40,6 +40,11 @@ FReply SCarpetOverlay::OnKeyChar(const FGeometry&, const FCharacterEvent& E)
 
 FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
 {
+    if (Editor.IsValid() && !Editor->Stand && Dialog==EDialog::Help && E.GetKey()==EKeys::Escape)
+    {
+        Show(EDialog::None);
+        return FReply::Handled();
+    }
     if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None || Drag != EDrag::None) return FReply::Unhandled();
     if (E.IsControlDown() && E.GetKey() == EKeys::Z) Editor->Undo();
     else if (E.IsControlDown() && E.GetKey() == EKeys::Y) Editor->Redo();

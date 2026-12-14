@@ -1,4 +1,5 @@
 #include "CarpetOverlay.h"
+#include "DrivingHelp.h"
 #include "CarpetEditor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Styling/CoreStyle.h"
@@ -244,7 +245,7 @@ void SCarpetOverlay::DrawingGuide()
     [
         SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-        [ SNew(STextBlock).Text(Text(TEXT("Drawing tools"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 15)) ]
+        [ SNew(STextBlock).Text(Text(TEXT("Track editor and driving help"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 15)) ]
         + SHorizontalBox::Slot().AutoWidth()
         [ Button(TEXT("Close  (?)"), [this] { Show(EDialog::None); }) ]
     ];
@@ -255,7 +256,11 @@ void SCarpetOverlay::DrawingGuide()
         Form->AddSlot().AutoHeight().Padding(0, 0, 0, 7)
         [ SNew(STextBlock).Text(Text(Instructions)).AutoWrapText(true) ];
     };
-    Section(TEXT("Draw the centerline"),
+    Section(TEXT("Driving and camera  ·  F1 or ? while driving"),DrivingHelp::Driving);
+    Section(TEXT("Steering setup"),DrivingHelp::Steering);
+    Section(TEXT("Flysky radio  ·  while driving"),*DrivingHelp::RadioKeys());
+    Section(TEXT("Calibration"),*DrivingHelp::CalibrationGuide());
+    Section(TEXT("Track editor  ·  Draw the centerline"),
         TEXT("Select Centerline and left-click two spots on the carpet. Keep clicking to extend the cyan line. ")
         TEXT("Both edges follow automatically. After three points, choose Close loop to connect the ends."));
     Section(TEXT("Shape a turn"),

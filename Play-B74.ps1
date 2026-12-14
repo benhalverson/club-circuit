@@ -4,6 +4,7 @@ param(
     [string]$Editor = 'E:\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe',
     [switch]$ProjectQuality,
     [switch]$NorCal,
+    [switch]$Flysky,
     [switch]$Benchmark
 )
 
@@ -12,11 +13,12 @@ if (!(Test-Path -LiteralPath $Editor -PathType Leaf)) {
     throw 'Pass -Editor with the full path to UnrealEditor.exe for UE 5.9.'
 }
 $project = Join-Path $PSScriptRoot 'RCRacingPractice.uproject'
-$level = if ($NorCal -or $Benchmark) { 'Lvl_B74_NorCal_Test' } else { 'Lvl_Carpet_Editor' }
+$level = if ($NorCal -or $Benchmark -or $Flysky) { 'Lvl_B74_NorCal_Test' } else { 'Lvl_Carpet_Editor' }
 $launch = @(
     ('"{0}"' -f $project), "/Game/ClubCircuit/$level",
     '-game', '-NoSplash', '-NoLiveCoding', '-NoP4', '-Windowed', '-NoVSync'
 )
+if ($Flysky) { $launch += '-FlyskySetup' }
 $commands = @('t.MaxFPS 0', 'r.VSync 0', 'r.ScreenPercentage 100', 'r.DynamicRes.OperationMode 0')
 if (!$ProjectQuality) {
     $launch += '-noraytracing'

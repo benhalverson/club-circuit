@@ -11,7 +11,7 @@ While driving, press **K** to remove the shell and view the steering from above.
 | 5 | Move the linkage ball between the outer 20 mm and inner 16.5 mm holes |
 | 0 | Restore both endpoints to 100% and select the outer hole |
 
-The game saves this B74 setup in the local GameUserSettings.ini under B74.Steering. Automated runs with `-CarpetTest` bypass that file. Each EPA scales the requested shaft excursion before servo motion. Changing holes keeps the connecting rod length fixed, which may shift neutral. The future radio input must select `B74::Source::Radio` to bypass local EPA. Both paths enforce the same stops.
+The game saves this B74 setup in the local GameUserSettings.ini under B74.Steering. Automated runs with `-CarpetTest` bypass that file. Each EPA scales the requested shaft excursion before servo motion. Changing holes keeps the connecting rod length fixed, which may shift neutral. The [Flysky input](Flysky.md) selects `B74::Source::Radio` to bypass local EPA. Both paths enforce the same stops.
 
 ## Current calibration status
 
@@ -46,4 +46,4 @@ from,to,left_mm,right_mm,shaft_deg,fl_deg,fr_deg,ms,fps
 
 Commands are signed percentages from −100 to +100. Use zero displacement at the reference pose, positive for compression. Enter the final shaft and wheel angles, elapsed milliseconds and video frame rate. Include every quarter-step destination at reference height, both lock entries and returns, both full reversals, bump and droop. The validator checks wheel error within 1°, neutral toe within 0.25° and timing within 10% or one video frame. The sweep alone cannot establish calibration.
 
-Run the [Windows driving checks](../../README.md#repeat-the-braking-and-steering-checks-on-windows), including the hero, barrier and jump scripts. Finish with a physical Xbox lap. Keep NB4 integration pending until the measured checks and driver verification pass.
+Run the [Windows driving checks](../../README.md#repeat-the-braking-and-steering-checks-on-windows), including the hero, barrier and jump scripts. Finish with a physical Xbox lap. Both input sources share provisional stops. USB input tests do not validate the car’s linkage. Keep mechanical calibration pending until the measured lock, servo timing and driver checks pass.

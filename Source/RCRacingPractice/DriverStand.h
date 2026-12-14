@@ -42,6 +42,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
     // A runtime layout owns its framing. Authored maps retain the per-map slot.
+    bool bJumpPractice=false;
     TFunction<bool(const FStandSettings&)> StoreLayoutSettings;
 
     UPROPERTY(EditAnywhere, Category="Stand") FStandSettings Defaults;
@@ -81,6 +82,7 @@ private:
     bool bPreviousCursor = false;
     bool bPreviousAutoCamera = true;
     bool bLabelWasVisible = false;
+    bool bDisabledWireframeShortcut=false;
     bool bDisabledUnlitShortcut = false;
     bool bDisabledPageUpShortcut = false;
     bool bDisabledPageDownShortcut = false;

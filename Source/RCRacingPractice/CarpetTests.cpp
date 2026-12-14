@@ -242,6 +242,10 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Help blocks drawing and ignores repeats"), UI.Dialog == EDialog::Help && Tool->Current().Sketch.Center.Num() == 1);
     UI.OnKeyChar(View, Help);
     TestTrue(TEXT("Question mark closes guide"), UI.Dialog == EDialog::None && UI.Selected == 0);
+    UI.OnKeyChar(View, Help);
+    const FKeyEvent CloseHelp(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
+    TestTrue(TEXT("Escape closes help and keeps selection"), UI.OnKeyDown(View,CloseHelp).IsEventHandled()
+        && UI.Dialog==EDialog::None && UI.Selected==0);
     UI.Show(EDialog::New);
     TestTrue(TEXT("Help leaves name entry alone"), !UI.OnKeyChar(View, Help).IsEventHandled() && UI.Dialog == EDialog::New);
     UI.Show(EDialog::None);

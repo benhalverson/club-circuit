@@ -44,6 +44,11 @@ class UBuggyDrive : public UActorComponent
     GENERATED_BODY()
 public:
     UBuggyDrive();
+    FString SourceLabel() const;
+    bool RadioPanelOpen() const;
+    void SetStandEditing(bool Value) { bStandEditing=Value; }
+    UFUNCTION(BlueprintPure, Category="Controls") FString RadioPanel() const;
+    UFUNCTION(BlueprintPure, Category="Controls") bool DrivingHelpVisible() const { return bHelp; }
     FB74Frame SteeringFrame() const;
     UFUNCTION(BlueprintCallable, Category="Steering") void SetSteeringSetup(double LeftEPA, double RightEPA, bool bInnerHole);
     UFUNCTION(BlueprintPure, Category="Steering") TArray<double> SteeringTelemetry() const;
@@ -65,6 +70,11 @@ private:
     FDelegateHandle PhysicsCreated;
     TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
     TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
+    bool bHelp=false;
+    bool bStandEditing=false;
+    TSet<FKey> HeldKeys;
+    bool bRadioDriveObserved=false;
+    TSharedPtr<class FFlyskyRadio> Radio;
     FVehicleInputRateConfig DefaultSteering;
     void LoadSteeringSetup();
     void ApplySettings(double L,double R,bool bInner,bool bSave);

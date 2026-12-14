@@ -1,4 +1,6 @@
 #include "StandOverlay.h"
+#include "DrivingHelp.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "BuggyDrive.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -10,12 +12,38 @@
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 
+bool SStandOverlay::HelpVisible() const
+{
+    return Stand.IsValid() && Stand->DriveControls.IsValid() && Stand->DriveControls->DrivingHelpVisible();
+}
+
 void SStandOverlay::Construct(const FArguments& Args)
 {
     Stand = Args._Stand;
     SetVisibility(EVisibility::SelfHitTestInvisible);
     const FSlateBrush* Brush = FCoreStyle::Get().GetBrush("WhiteBrush");
     const FLinearColor Background(.018f, .024f, .031f, .92f);
+    const FLinearColor Mint(.31f,.87f,.91f);
+    auto Help=SNew(SVerticalBox);
+    auto Section=[&](const TCHAR* Title,const FString& Body)
+    {
+        Help->AddSlot().AutoHeight().Padding(0,10,0,3)
+        [ SNew(STextBlock).Text(FText::FromString(Title)).ColorAndOpacity(Mint)
+            .Font(FCoreStyle::GetDefaultFontStyle("Bold",12)) ];
+        Help->AddSlot().AutoHeight()
+        [ SNew(STextBlock).Text(FText::FromString(Body)).WrapTextAt(465)
+            .Font(FCoreStyle::GetDefaultFontStyle("Regular",11)) ];
+    };
+    FString Driving=DrivingHelp::Driving;
+    if (Stand.IsValid() && Stand->StoreLayoutSettings)
+    {
+        Driving+=TEXT("\nE   Return to editor");
+        if (Stand->bJumpPractice) Driving+=TEXT("     T   Retry jump");
+    }
+    Section(TEXT("DRIVING AND CAMERA"),Driving);
+    Section(TEXT("STEERING SETUP"),DrivingHelp::Steering);
+    Section(TEXT("FLYSKY RADIO"),DrivingHelp::RadioKeys());
+    Section(TEXT("CALIBRATION"),DrivingHelp::CalibrationGuide());
     ChildSlot
     [
         SNew(SOverlay)
@@ -37,13 +65,22 @@ void SStandOverlay::Construct(const FArguments& Args)
                             ? TEXT("REVERSE    S back up    W brake    R forward")
                             : TEXT("FORWARD    W drive    S brake    R reverse"));
                     }) ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0,5,0,0)
+                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10)).ColorAndOpacity(Mint)
+                    .Text_Lambda([this] {
+                        return Stand.IsValid() && Stand->DriveControls.IsValid()
+                            ? FText::FromString(Stand->DriveControls->SourceLabel()) : FText();
+                    }) ]
+                + SVerticalBox::Slot().AutoHeight()
+                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",10))
+                    .Text(FText::FromString(DrivingHelp::Shortcut(DrivingHelp::Action::Panel).Label()+TEXT("    [F1 / ?] Help"))) ]
             ]
         ]
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(12)
         [
             SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Background).Padding(12)
             .Visibility_Lambda([this] {
-                return Stand.IsValid() && Stand->bEditing ? EVisibility::Visible : EVisibility::Collapsed;
+                return Stand.IsValid() && Stand->bEditing && !HelpVisible() ? EVisibility::Visible : EVisibility::Collapsed;
             })
             [
                 SNew(SBox).WidthOverride(230)
@@ -69,6 +106,41 @@ void SStandOverlay::Construct(const FArguments& Args)
                             return FReply::Handled();
                         })
                     ]
+                ]
+            ]
+        ]
+        + SOverlay::Slot().Padding(12,12,12,58)
+        [
+            SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
+            .HAlign(HAlign_Right).VAlign(VAlign_Top)
+            .Visibility_Lambda([this] {
+                if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return EVisibility::Collapsed;
+                return (Stand->DriveControls->DrivingHelpVisible() ||
+                    (!Stand->bEditing && Stand->DriveControls->RadioPanelOpen()))
+                    ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+            })
+            [
+                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(FLinearColor(.012f,.019f,.027f,.97f)).Padding(18)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",14))
+                        .Text_Lambda([this]() {
+                            const bool Open=HelpVisible();
+                            return FText::FromString(Open?TEXT("Controls      ·      F1 / ? / Esc to close"):TEXT("Flysky   /   USB radio"));
+                        }) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(SBox).WidthOverride(470).Visibility_Lambda([this] {
+                        return HelpVisible()
+                            ? EVisibility::Visible : EVisibility::Collapsed;
+                    })[ Help ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",11))
+                        .Text_Lambda([this] {
+                            if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return FText();
+                            return FText::FromString(Stand->DriveControls->DrivingHelpVisible()?
+                                Stand->DriveControls->SourceLabel():Stand->DriveControls->RadioPanel());
+                        }).ColorAndOpacity(Mint) ]
                 ]
             ]
         ]

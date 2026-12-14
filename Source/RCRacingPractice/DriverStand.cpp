@@ -80,6 +80,7 @@ void ADriverStand::AttachPlayer(APlayerController* Player)
     Shortcuts->MapKey(Edit, EKeys::F2);
     Input->BindAction(View, ETriggerEvent::Started, this, &ADriverStand::ToggleView);
     Input->BindAction(Edit, ETriggerEvent::Started, this, &ADriverStand::ToggleSettings);
+    ReserveShortcut(Player->PlayerInput, EKeys::F1, TEXT("viewmode wireframe"), true, bDisabledWireframeShortcut);
     ReserveShortcut(Player->PlayerInput, EKeys::F2, TEXT("viewmode unlit"), true, bDisabledUnlitShortcut);
 
     AdjustmentKeys = NewObject<UInputMappingContext>(this);
@@ -104,6 +105,7 @@ void ADriverStand::ChangePawn(APawn* Pawn)
     ChassisMesh.Reset();
     TrackedPawn = Pawn;
     DriveControls = Pawn ? Pawn->FindComponentByClass<UBuggyDrive>() : nullptr;
+    if (DriveControls.IsValid()) DriveControls->SetStandEditing(bEditing);
     if (Pawn)
     {
         ChassisMesh = Pawn->FindComponentByClass<USkeletalMeshComponent>();
@@ -191,6 +193,7 @@ void ADriverStand::ToggleView()
 void ADriverStand::ToggleSettings()
 {
     bEditing = !bEditing;
+    if (DriveControls.IsValid()) DriveControls->SetStandEditing(bEditing);
     ReserveShortcut(Controller->PlayerInput, EKeys::PageUp, TEXT("NextDebugTarget"), bEditing, bDisabledPageUpShortcut);
     ReserveShortcut(Controller->PlayerInput, EKeys::PageDown, TEXT("PreviousDebugTarget"), bEditing, bDisabledPageDownShortcut);
     if (bEditing)
@@ -277,6 +280,7 @@ void ADriverStand::EndPlay(const EEndPlayReason::Type Reason)
     {
         if (bEditing) ToggleSettings();
         if (auto* System = InputSystem()) System->RemoveMappingContext(Shortcuts);
+        ReserveShortcut(Controller->PlayerInput, EKeys::F1, TEXT("viewmode wireframe"), false, bDisabledWireframeShortcut);
         ReserveShortcut(Controller->PlayerInput, EKeys::F2, TEXT("viewmode unlit"), false, bDisabledUnlitShortcut);
         Controller->bAutoManageActiveCameraTarget = bPreviousAutoCamera;
         if (Controller->GetPawn()) Controller->SetViewTarget(Controller->GetPawn());
