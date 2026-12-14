@@ -49,5 +49,43 @@ int main()
     Reading close;
     Setup s;
     assert(Adjust(s,close,0,1,Field::Camber,-5.79));
+    for (int hole=0;hole<3;++hole)
+    for (int side=0;side<3;++side)
+    {
+        Setup test;
+        Reading base,settled;
+        assert(Settle(test,base));
+        auto stock=test;
+        assert(Adjust(test,settled,0,side,Field::Hole,hole));
+        assert(Adjust(test,settled,0,side,Field::Washers,1,true));
+        for (int i=0;i<2;++i)
+        {
+            bool changed=!side || side==i+1;
+            assert(test.suspension.front[i].washers==int(changed));
+            assert(test.suspension.front[i].hole==(changed?hole:0));
+            assert(stock.suspension.corner[i].length==test.suspension.corner[i].length);
+            assert(stock.suspension.corner[i].collar==test.suspension.corner[i].collar);
+            auto path=Reaction(i,test.suspension,settled.pose.Wheel(i));
+            assert(std::isfinite(path.slope));
+            if (changed)
+            {
+                auto old=Reaction(i,stock.suspension,base.pose.Wheel(i));
+                assert(std::abs(old.slope-path.slope)>1.e-5);
+                assert(std::abs(settled.camber[i]-base.camber[i])>.001);
+                if (!side && !i) std::cout<<"Hole "<<hole+1<<" +1mm camber "<<settled.camber[i]
+                    <<" height "<<settled.height[i]<<" projected center "<<path.centerHeight<<" mm"<<std::endl;
+            }
+        }
+        for (int t=-9;t<=7;++t)
+        for (double lock:{-14.,0.,13.})
+        {
+            Pose p;
+            assert(Solve(p,Calibration{},false,lock,t,-2-t,test.suspension));
+            assert(p.error<.0001);
+        }
+        assert(!Adjust(test,settled,0,0,Field::Washers,3,true));
+        assert(!Adjust(test,settled,0,0,Field::Hole,3));
+        assert(!Adjust(test,settled,1,0,Field::Washers,1));
+    }
     std::cout<<"B74 BOARD MECHANICS PASSED\n";
 }

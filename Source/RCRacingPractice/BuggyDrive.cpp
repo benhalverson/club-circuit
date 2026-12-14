@@ -47,6 +47,7 @@ namespace
         TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
         B74::Steering SteeringModel;
         FFlyskySample RadioStep;
+        double Lateral[4]{};
         float StepSeconds=0;
         bool bBaseline = false;
         double Clock = 0;
@@ -80,15 +81,37 @@ namespace
                     // Replace only the elastic term of the force-based Chaos
                     // spring, keeping its damper and anti-roll bar. N to cN.
                     const auto& Spring=PVehicle->GetSuspension(I);
+                    const auto Path=B74::Reaction(I,Settings.suspension,Fitted.Wheel(I));
                     double Delta=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar)
                         - B74::WheelRate*(Trace[I]+B74::Droop));
-                    AddForceAtPosition(VehicleState.VehicleUpAxis*Delta,WheelState.WheelWorldLocation[I]);
-                    Wheel.SetWheelLoadForce(FMath::Max(0.,Wheel.GetWheelLoadForce()+Delta*Spring.Setup().WheelLoadRatio));
+                    // The previous substep's tire force closes the load path
+                    // through the wishbones. Unloaded tires cannot pull down.
+                    double Normal=FMath::Max(0.,Spring.GetSuspensionForce()+Delta+Lateral[I]*Path.slope);
+                    AddForceAtPosition(VehicleState.VehicleUpAxis*(Normal-Spring.GetSuspensionForce()),
+                        WheelState.WheelWorldLocation[I]);
+                    Wheel.SetWheelLoadForce(Normal);
                 }
             }
             else Model.failed=true;
             for (int32 I=0; I<4; ++I)
                 PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
+            if (Recorder)
+            {
+                FScopeLock SampleLock(&Recorder->Lock);
+                if (!Recorder->Pending.IsEmpty())
+                {
+                    auto& Sample=Recorder->Pending.Last();
+                    Sample.Roll=VehicleState.VehicleWorldTransform.Rotator().Roll;
+                    for (int I=0;I<4;++I)
+                    {
+                        const auto& W=Model.pose.Wheel(I);
+                        Sample.TravelMM.Add(W.travel.z);
+                        Sample.LoadN.Add(.01*PVehicle->Wheels[I].GetWheelLoadForce());
+                        Sample.CamberDegrees.Add((I%2?-1:1)*FMath::Asin(B74::Axle(W).z)/B74::Rad);
+                        Sample.RollCenterMM.Add(B74::Reaction(I,Settings.suspension,W).centerHeight);
+                    }
+                }
+            }
             FScopeLock Guard(&Bridge->Lock);
             Bridge->Frames[Bridge->Head++ % Bridge->Frames.Num()]={Model.pose,Settings,Model.command,Model.target,Model.angle,
                 Model.stopped,Model.failed,true};
@@ -169,12 +192,19 @@ namespace
                 Wheels.ContainsByPredicate([](const auto& Wheel) { return Wheel.InContact(); }))
             {
                 UChaosWheeledVehicleSimulation::ApplyWheelFrictionForces(Dt);
+                if (Wheels.Num()==4)
+                    for (int I=0;I<4;++I)
+                    {
+                        auto& W=Wheels[I];
+                        Lateral[I]=W.InContact()?FRotator(0,W.SteeringAngle,0).RotateVector(W.GetForceFromFriction()).Y:0;
+                    }
                 return;
             }
 
             // Chaos 5.9 integrates unloaded drive only up to MaxSpinRotation
             // and skips unloaded braking. Keep its zero-load bookkeeping,
             // then replace just that spin increment with the net axle impulse.
+            for (auto& Force:Lateral) Force=0;
             float Before[4];
             for (int32 I = 0; I < 4; ++I) Before[I] = Wheels[I].Omega;
             UChaosWheeledVehicleSimulation::ApplyWheelFrictionForces(Dt);

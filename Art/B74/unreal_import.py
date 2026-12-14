@@ -106,8 +106,9 @@ else:
     mats={key:material(key) for key in ['Shell','Parts']}
 if '-TexturesOnly' not in cmd:
     files=sorted((art/'FBX'/'LOD0').glob('SM_B74_*.fbx'))
-    assert len(files)==52
+    assert len(files)==57
     for file in files:
+        if '-StudsOnly' in cmd and file.stem[7:] not in {'Chassis','Stud_FL','Stud_FR','Nut_FL','Nut_FR','Spacer'}:continue
         if '-CollarsOnly' in cmd and not file.stem.startswith(('SM_B74_Collar_', 'SM_B74_Shock_')):continue
         if '-HornOnly' in cmd and file.stem!='SM_B74_Horn':continue
         if '-SteeringOnly' in cmd and file.stem[7:] not in {

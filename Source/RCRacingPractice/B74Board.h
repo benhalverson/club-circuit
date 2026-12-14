@@ -8,7 +8,9 @@ class UB74BoardSave : public USaveGame
 {
     GENERATED_BODY()
 public:
-    UPROPERTY() int32 Version=1;
+    UPROPERTY() int32 Version=2;
+    UPROPERTY() TArray<int32> Holes;
+    UPROPERTY() TArray<int32> Spacers;
     UPROPERTY() FGuid Revision;
     UPROPERTY() TArray<double> Collars;
     UPROPERTY() TArray<double> Links;

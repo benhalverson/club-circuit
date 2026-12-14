@@ -128,6 +128,14 @@ Every edit rebalances the four corners. Heights are in millimetres at the unders
 
 The Fusion pivots, shock motion ratios, tire inclination and a force balance at 1.62 kg determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The suspension model keeps the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
 
+### Front inner studs
+
+Select **Both** for a paired change or pick an **S** marker to select that side. Choose the top, middle or bottom bore and use **+ 1 mm spacer** or **− 1 mm spacer**. The front panel shows both stacks before and after. The collars and ball-to-ball link lengths stay fixed. Recheck height and camber before deciding whether to readjust. Mount changes persist with the board. Version 1 setups open on the top holes with no spacers.
+
+The 92314 tower's installed inner column has three bore centers 0, 2.6284 and 5.1426 mm down its plane. A spacer follows the 91048 stud toward the back of the car and slightly down. The simulation permits 0–3 one-millimetre washers per side. This is a simulation range. The upper link constrains the upright at each travel sample. The front-view instant center sets the vertical reaction to lateral tire force from the preceding physics step. The tire model uses the inclined contact point and nonnegative wheel load. Spring, tire and load-transfer magnitudes remain provisional.
+
+Use `Tests/b74_corner.py` with `-CarpetTest -BoardFixture` on the unchanged Nor-Cal carpet to compare the 90° and hairpin on a common target line. `Saved/CornerExits.csv` contains per-step speed, roll, inputs, contact mask, hits, four suspension travels, loads, camber angles and projected center heights. Side −1 is baseline, 0 paired, 1 left, 2 right. Review the first contact loss and return to four tires before any rail hit. The separate brush pass is a collision control. Neither a lift nor a rollover is scripted.
+
 The [mechanical steering model](Docs/B74/Steering.md) drives the front wheels through a ProTek 160T at 7.4 V, the PTK-7819-BK horn, both bellcranks, rack and fixed-length rods. The shaft travel and servo motion are provisional pending measurements on the assembled car.
 
 ### Driver’s stand

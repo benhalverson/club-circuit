@@ -20,6 +20,8 @@ def group(n, k, p):
     if (n,k)==(15,24):return 'Horn'
     if n in (86,92,93,99,100) or (n,k) in ((144,1),(144,4),(147,1),(147,3),(178,1),(178,2),(174,12),(174,13)):
         return 'Caster_'+corner(x,y)
+    if n==146 and k in (1,5):return 'Stud_'+corner(x,y)
+    if n in (183,184) and k in (4,5):return 'Nut_'+corner(x,y)
     if n==287:return "ShellCustom"
     if n>=288:return "WingCustom"
     if n==162:return "ShellStock"
@@ -80,6 +82,8 @@ def fastener(n,lod):
 
 def create_cad(add,lod):
     protek_horn(add,lod)
+    # A single 31382 washer, local base at zero, one mm along local Z.
+    add('Spacer','31382',source['v145']+np.array([0,172.565,-8.5]),source['f145'],'Steel',True)
     for n,title,k,matrix in parts:
         if n in (156,157):continue
         m=np.asarray(matrix)
@@ -87,7 +91,7 @@ def create_cad(add,lod):
             if lod>=2:continue
             v,f=fastener(n,lod)
         else:
-            if lod>=2 and n in (10,11,12,13,21,27,28,29,30,32,84,89,90,98,99,100,115,116,144,145,153,154,155,156,157,160,161,165,166,167,183,184,185,186):continue
+            if lod>=2 and not (n in (183,184) and k in (4,5)) and n in (10,11,12,13,21,27,28,29,30,32,84,89,90,98,99,100,115,116,144,145,153,154,155,156,157,160,161,165,166,167,183,184,185,186):continue
             if lod==3 and n in (1,2,3,4,7,8,9,18,22,23,31,51,78,79,101,102,103,104,105,163,164):continue
             v=source['v'+str(n)]
             f=source['f'+str(n)]

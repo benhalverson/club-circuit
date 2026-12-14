@@ -37,7 +37,7 @@ The Nor-Cal equipment includes a Team Powers 17.5T motor, 25T pinion, 72T spur, 
 
 ## Runtime
 
-[The presentation component](../../Source/RCRacingPractice/B74Presentation.cpp) hides the original body only after all 52 mesh groups load. The front linkage, hubs and wheel centers follow the mechanical solver. Wheel spin follows the Chaos bones. Both axles use the setup board’s adjustable upper links and spring geometry. All added meshes have collision disabled. The Blender pose controls provide a simplified authoring preview. Use **K** in Unreal to check the moving linkage.
+[The presentation component](../../Source/RCRacingPractice/B74Presentation.cpp) hides the original body only after all 57 mesh groups load. The front linkage, hubs and wheel centers follow the mechanical solver. Wheel spin follows the Chaos bones. Both axles use the setup board’s adjustable upper links and spring geometry. All added meshes have collision disabled. The Blender pose controls provide a simplified authoring preview. Use **K** in Unreal to check the moving linkage.
 
 UE coordinates are centimeters, +X forward, +Y right and +Z up. The nominal front wheel centers are at (14.15, ±11.715, 3.25) cm and the rears at (−14.15, ±10.43, 3.25) cm. The wheelbase is 283 mm. Blender uses +Y left. The FBX exporter and UE importer handle the axis conversion.
 
