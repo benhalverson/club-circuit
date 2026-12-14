@@ -176,6 +176,8 @@ void ACarpetEditor::Rebuild()
     // remain available in the editor.
     Paint->ClearInstances();
     TimingLoop = FTimingLoop::Resolve(Layout.Sketch, Geometry);
+    if (Layout.Sketch.bClosed && Layout.Sketch.bTimingLoop && !TimingLoop && Geometry.Problem.IsEmpty())
+        Geometry.Problem = TEXT("Move the timing loop to a clear part of the lane or remove it.");
     Paint->SetVisibility(!Layout.bNorCalWallRides || TimingLoop.IsSet());
     if (TimingLoop)
     {
@@ -430,7 +432,6 @@ void ACarpetEditor::DeleteHandle(ECarpetPath Path, int32 Index)
 bool ACarpetEditor::CanDrive() const
 {
     return !Stand && !Preview && Geometry.CanDrive() && DriveCheck.Problem.IsEmpty() &&
-        (!Layout.Sketch.bTimingLoop || !Layout.Sketch.bClosed || TimingLoop.IsSet()) &&
         JumpCheck.Problem.IsEmpty() && !JumpCheck.bStartBlocked && BuggyClass && VehicleInput;
 }
 
