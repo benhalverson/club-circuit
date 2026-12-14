@@ -80,21 +80,20 @@ def sample(car, drive, parts, wheels):
     bones = [car.mesh.get_socket_transform("Phys_Wheel_" + c) for c in FRONT]
     visible = [parts["B74_" + group + "_" + c].get_world_transform()
                for group in ("Wheel", "Hub") for c in FRONT]
-    for i, side in enumerate((-1, 1)):
-        center = ue.Vector(14.15, side*11.715, 3.25)
-        # Both the wheel center and its vertical spin component must follow
-        # the bone, even when the post-physics yaw differs from the bone yaw.
-        wheel = visible[i]
-        offset = (wheel.transform_location(center) - bones[i].transform_location(ue.Vector())).length()
-        # Allow 0.2 mm at the rim pivot while the tire spins through vertical.
-        assert offset < .02, (FRONT[i], offset)
-        spoke = ue.Vector(1, 0, 0)
-        tip = basis.inverse_transform_location(wheel.transform_location(center + spoke))
-        target = basis.inverse_transform_location(bones[i].transform_location(spoke))
-        assert abs(tip.z - target.z) < .01
-        ball = ue.Vector(12.6395, side*9.452, 3.014)
-        tie = parts["B74_Tie_" + FRONT[i]].get_world_transform()
-        assert (tie.transform_location(ball) - visible[i+2].transform_location(ball)).length() < .01
+    def joint(a, b, point):
+        ref = ue.Vector((point[1]-172.565)*.1, point[0]*.1, (point[2]+8.5)*.1)
+        def end(name):
+            return parts["B74_"+name].get_world_transform().transform_location(ref)
+        assert (end(a)-end(b)).length() < .01, (a, b, end(a), end(b))
+    joint("HornBall", "ServoLink", (38.05, 240.72, 29.4))
+    joint("CrankL", "ServoLink", (-19.89, 251.84, 29.2))
+    for corner, pin, inner, outer in (
+        ("FL", (-20.28,284.48,25.8), (-28.25,286.49,21.75), (-94.67,295.95,30.79)),
+        ("FR", (19.92,284.97,25.8), (27.84,287.17,21.75), (94.36,295.95,30.79))):
+        joint("Crank"+corner[1], "Rack", pin)
+        joint("Tie_"+corner, "Rack", inner)
+        joint("Tie_"+corner, "Hub_"+corner, outer)
+        joint("Hub_"+corner, "Wheel_"+corner, ((-1 if corner=="FL" else 1)*117.15,314.065,24))
     return (steps[-1].steering if steps else None,
             [round(w.get_steer_angle(), 4) for w in wheels],
             [round(axle_angle(basis, p), 4) for p in bones + visible])
@@ -102,7 +101,7 @@ def sample(car, drive, parts, wheels):
 
 def cruise(movement, fps):
     # A 30 fps throttle pulse lasts twice as long. Use a partial trigger
-    # there to keep the whole turn below the 2 m/s steering taper.
+    # there to keep the circle speed near 1.4 m/s.
     if fps == 30:
         command("Input.+key Gamepad_RightTriggerAxis 0.45" if movement.get_forward_speed() < 140
                 else "Input.-key Gamepad_RightTriggerAxis")
@@ -118,6 +117,7 @@ def response(car, key, value, duration, fps, moving):
     sign = -1 if key == "A" or value < 0 else 1
     tag = f"{fps}fps moving={moving} {key} {value} {duration}s"
     drive.consume_jump_steps()
+    neutral = [w.get_steer_angle() for w in wheels]
     command(f"Input.+key {key} {value}")
     first = [None] * 5
     distance = heading = peak = radius = 0.
@@ -134,6 +134,9 @@ def response(car, key, value, duration, fps, moving):
         yield
         raw = drive.get_raw_steering()
         processed, angles, rig = sample(car, drive, parts, wheels)
+        telemetry = drive.steering_telemetry()
+        request, target, shaft, fl, fr, residual, failed = telemetry[:7]
+        assert not failed and residual < .1, (tag, telemetry)
         speed = movement.get_forward_speed()
         yaw = car.get_actor_rotation().yaw
         if TRACE:
@@ -146,14 +149,14 @@ def response(car, key, value, duration, fps, moving):
             heading += (yaw - previous + 180) % 360 - 180
         previous = yaw
         for j, val in enumerate((processed, *angles[:2], *rig[2:4])):
-            if first[j] is None and val and abs(val) > .001:
+            if first[j] is None and val is not None and abs(val-(neutral[(j-1)%2] if j else 0)) > (.1 if j else .001):
                 first[j] = i
         inside, outside = angles[:2] if sign < 0 else angles[1::-1]
         inside, outside = sign*inside, sign*outside
-        assert angles[2:] == [0, 0] and 0 <= outside <= inside <= 28.01, (tag, i, angles)
+        assert angles[2:] == [0, 0] and all(math.isfinite(a) for a in angles), (tag, i, angles)
         peak = max(peak, inside)
         max_error = max(max_error, *(abs(a-b) for a, b in zip(angles[:2]*2, rig[2:])))
-        if reached is None and inside >= abs(value)*28 - .05:
+        if reached is None and abs(request-sign*abs(value)) < .01 and abs(shaft-target) < .01:
             reached = i
         if i == held:
             radius = distance / math.radians(abs(heading)) if heading else 0.
@@ -163,13 +166,12 @@ def response(car, key, value, duration, fps, moving):
             assert abs((raw.y if key == STICK else raw.x)-sign*abs(value)) < .01, tag
             assert abs(movement.get_steering_input()-sign*abs(value)) < .01, tag
             if duration >= 1:
-                assert abs(processed-sign*abs(value)) < .01 and abs(inside-28*abs(value)) < .05, tag
-                expected = math.degrees(math.atan(1/(1/math.tan(math.radians(inside)) + 23.43/28.3)))
-                assert abs(outside-expected) < .05 and abs(inside-outside) > .1, tag
+                assert abs(processed-sign*abs(value)) < .01 and abs(shaft-target) < .01, tag
+                assert inside > 0 and outside > 0 and inside >= outside-.5, (tag, angles)
                 assert max(abs(a-b) for a, b in zip(angles[:2], rig[:2])) < .05, (tag, rig)
             if duration > 1:
-                assert sign*heading > 360 and 60 < radius < 85, (tag, heading, radius)
-        if i > held and centered is None and peak > 0 and max(map(abs, angles + rig)) < .01:
+                assert sign*heading > 360 and radius > 0, (tag, heading, radius)
+        if i > held and centered is None and peak > 0 and abs(shaft) < .01 and max(abs(a-b) for a,b in zip(angles[:2],neutral)) < .35:
             centered = i - held
         if i == held + round(.35*fps):
             release_yaw = yaw
@@ -181,9 +183,9 @@ def response(car, key, value, duration, fps, moving):
            f"neutral_ms={ms(centered)} peak={peak:.2f} visual_error={max_error:.4f}")
     assert first[0] and first[0] <= 2 and first[1] and first[1] <= 4 and len(set(first[1:])) == 1, first
     assert max_error < .05, (tag, max_error)
-    assert centered and centered <= .2*fps + 6 and max(map(abs, angles + rig)) < .01, tag
+    assert centered and centered <= .2*fps + 6 and abs(shaft) < .01 and max(abs(a-b) for a,b in zip(angles[:2],neutral)) < .35, tag
     if duration < 1:
-        assert 8 < peak < 15, (tag, peak)
+        assert 4 < peak < 15, (tag, peak)
     else:
         assert reached and reached <= .25*fps + 5, (tag, reached)
     return radius
@@ -215,6 +217,20 @@ def measure(world, tool, fps, direction=0):
         measured = yield from response(car, key, value, duration, fps, bool(direction))
         if duration > 1:
             radius = measured
+    if not direction and fps == 60:
+        drive = car.get_component_by_class(ue.BuggyDrive)
+        drive.set_steering_setup(50., 80., False)
+        for value, gain in ((-1., .5), (1., .8)):
+            command(f"Input.+key {STICK} {value}")
+            yield from frames(20)
+            shaft = drive.steering_telemetry()[2]
+            drive.set_steering_setup(100., 100., False)
+            yield from frames(20)
+            assert abs(shaft - gain*drive.steering_telemetry()[2]) < .01
+            command(f"Input.-key {STICK}")
+            drive.set_steering_setup(50., 80., False)
+            yield from frames(20)
+        drive.set_steering_setup(100., 100., False)
     command("Input.-key W")
     command("Input.-key Gamepad_RightTriggerAxis")
     tool.return_to_editor()

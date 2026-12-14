@@ -1,7 +1,7 @@
 #include "B74Presentation.h"
+#include "BuggyDrive.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
-#include "ChaosWheeledVehicleMovementComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -35,6 +35,17 @@ namespace
     FTransform Pivot(const FVector& From, const FVector& To, const FQuat& Rotation)
     {
         return FTransform(Rotation, To - Rotation.RotateVector(From));
+    }
+
+    FVector Cm(B74::Point P) { return FVector(P.x,P.y,P.z)*.1; }
+    FQuat Turn(const B74::Rotation& R) { return FQuat(Cm(R.axis)*10.,R.degrees*B74::Rad); }
+    FTransform Rigid(const B74::Rotation& R,B74::Point Shift={})
+    {
+        return Pivot(Cm(R.origin),Cm(R.origin+Shift),Turn(R));
+    }
+    FTransform RigidRod(B74::Point A,B74::Point B,B74::Point NewA,B74::Point NewB)
+    {
+        return Pivot(Cm(A),Cm(NewA),FQuat::FindBetweenVectors(Cm(B-A),Cm(NewB-NewA)));
     }
 
     // A link's long axis runs across the car. Solve for the small lateral
@@ -97,7 +108,8 @@ UB74PresentationComponent::UB74PresentationComponent()
         Catalog.Add(FName(*Group), TSoftObjectPtr<UStaticMesh>(Path));
     };
     for (const TCHAR* Name : { TEXT("Chassis"), TEXT("Electronics"), TEXT("ShellCustom"),
-            TEXT("WingCustom"), TEXT("ShellStock"), TEXT("WingStock"), TEXT("Tie_FL"), TEXT("Tie_FR") })
+            TEXT("Horn"), TEXT("HornBall"), TEXT("ServoLink"), TEXT("CrankL"), TEXT("CrankR"),
+            TEXT("Rack"), TEXT("Caster_FL"), TEXT("Caster_FR"), TEXT("WingCustom"), TEXT("ShellStock"), TEXT("WingStock"), TEXT("Tie_FL"), TEXT("Tie_FR") })
         Reference(Name);
     for (const TCHAR* Corner : CornersByAxle)
         for (const TCHAR* Group : { TEXT("Wheel"), TEXT("Arm"), TEXT("Hub"), TEXT("Link"),
@@ -122,7 +134,7 @@ void UB74PresentationComponent::BeginPlay()
         }
     }
     Source = Driver;
-    Movement = GetOwner()->FindComponentByClass<UChaosWheeledVehicleMovementComponent>();
+    Drive = GetOwner()->FindComponentByClass<UBuggyDrive>();
     bSourceHidden = Driver->bHiddenInGame;
     bSourceShadow = Driver->bCastHiddenShadow;
     PreviousAnimationTick = Driver->VisibilityBasedAnimTickOption;
@@ -169,6 +181,7 @@ void UB74PresentationComponent::BeginPlay()
         Keys->MapKey(Action, Key);
         Controls->BindAction(Action, ETriggerEvent::Started, this, Callback);
     };
+    Bind(EKeys::K, &UB74PresentationComponent::ToggleSteering);
     Bind(EKeys::I, &UB74PresentationComponent::ToggleInspection);
     Bind(EKeys::B, &UB74PresentationComponent::ToggleShell);
     Bind(EKeys::V, &UB74PresentationComponent::ToggleAero);
@@ -189,6 +202,7 @@ void UB74PresentationComponent::BeginPlay()
 void UB74PresentationComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
     ExitInspection();
+    if (SteeringPanel) ToggleSteering();
     if (IsValid(Controls))
     {
         if (Player.IsValid())
@@ -232,6 +246,7 @@ void UB74PresentationComponent::TickComponent(float DeltaTime, ELevelTick TickTy
     if (!bInspecting)
     {
         UpdateRig();
+        if (SteeringPanel) UpdateSetup();
         return;
     }
     if (!GetWorld()->IsPaused() || Player->GetViewTarget() != Camera.Get())
@@ -250,26 +265,28 @@ void UB74PresentationComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 void UB74PresentationComponent::UpdateRig()
 {
     const FTransform Chassis = Source->GetSocketTransform(ChassisSocket);
-    auto* Vehicle = Movement.Get();
+    const auto Frame=Drive.IsValid()?Drive->SteeringFrame():FB74Frame{};
+    const auto& P=Frame.Pose;
+    if (Frame.bValid)
+    {
+        auto Set=[&](FName Name,const FTransform& Pose) { Parts.FindChecked(Name)->SetRelativeTransform(Pose); };
+        Set(TEXT("Horn"),Rigid(P.horn));
+        Set(TEXT("HornBall"),Pivot(Cm(B74::Ball),Cm(P.hornBall),Turn(P.horn)));
+        Set(TEXT("ServoLink"),RigidRod(B74::Ball,B74::InputBall,P.hornBall,P.inputBall));
+        Set(TEXT("CrankL"),Rigid(P.crank[0]));
+        Set(TEXT("CrankR"),Rigid(P.crank[1]));
+        Set(TEXT("Rack"),Rigid(P.rack,P.rackShift));
+        for (int I=0; I<2; ++I)
+            Set(I?TEXT("Caster_FR"):TEXT("Caster_FL"),Rigid(P.front[I].camber,P.front[I].travel));
+    }
     for (int32 i = 0; i < 4; ++i)
     {
         FTransform Pose = Source->GetSocketTransform(Corners[i].Socket).GetRelativeTransform(Chassis);
-        // The animation proxy samples before the latest Chaos output. Replace
-        // just that yaw after physics, preserving bone travel and tire spin.
-        if (i < 2 && Vehicle && Vehicle->PhysicsVehicleOutput() &&
-            Vehicle->PhysicsVehicleOutput()->Wheels.IsValidIndex(i) &&
-            Vehicle->WheelSetups.IsValidIndex(i) && Vehicle->WheelSetups[i].BoneName == Corners[i].Socket)
-        {
-            const FVector Axis = Pose.GetRotation().GetAxisY();
-            const double Yaw = FMath::DegreesToRadians(Vehicle->PhysicsVehicleOutput()->Wheels[i].SteeringAngle);
-            const FQuat Correction(FVector::UpVector, Yaw - FMath::Atan2(-Axis.X, Axis.Y));
-            Pose.SetRotation(Correction * Pose.GetRotation());
-        }
-        Corners[i].Update(Pose, i < 2, i % 2 ? 1. : -1.);
+        Corners[i].Update(Pose,i<2,i%2?1.:-1.,i<2 && Frame.bValid?&P.front[i]:nullptr);
     }
 }
 
-void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, bool bFront, double Side) const
+void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved) const
 {
     // CAD coordinates in mm. +Y is forward in the assembly. Use the measured
     // pivots on the reference chassis and animate only the presentation layer.
@@ -278,16 +295,14 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
         return FVector(Y - 172.565, X * Side, Z + 8.5) * .1;
     };
     const FVector Center(bFront ? 14.15 : -14.15, (bFront ? 11.715 : 10.43) * Side, 3.25);
-    const FVector Travel = WheelPose.GetTranslation() - Center;
-    const FQuat Spin = WheelPose.GetRotation();
-    Wheel->SetRelativeTransform(Pivot(Center, Center + Travel, Spin));
-
-    // The lateral axis is invariant under wheel spin. A steering knuckle
-    // follows steering and vertical travel but does not revolve with the tire.
-    const FVector Axis = Spin.GetAxisY();
-    const FQuat Steer(FVector::UpVector, bFront ? FMath::Atan2(-Axis.X, Axis.Y) : 0.);
-    const FVector Knuckle = bFront ? CAD(100.36, 314.05, 24.77) : CAD(92.42, 30.46, 23.23);
-    const FTransform Upright = Pivot(Knuckle, Knuckle + Travel, Steer);
+    const FVector Travel = Solved ? Cm(Solved->center)-Center : WheelPose.GetTranslation()-Center;
+    const FQuat Steer = Solved ? Turn(Solved->steer)*Turn(Solved->camber) : FQuat::Identity;
+    const FQuat Bone=WheelPose.GetRotation();
+    const FVector Axis=Bone.GetAxisY();
+    const FQuat Spin=Solved ? Steer*FQuat(FVector::UpVector,-FMath::Atan2(-Axis.X,Axis.Y))*Bone : Bone;
+    Wheel->SetRelativeTransform(Pivot(Center,Center+Travel,Spin));
+    const FVector Knuckle = bFront ? CAD(100.36,314.05,24.77) : CAD(92.42,30.46,23.23);
+    const FTransform Upright=Pivot(Center,Center+Travel,Steer);
     Hub->SetRelativeTransform(Upright);
 
     const FVector Inner = bFront ? CAD(22.4, 318.08, 8.41) : CAD(22.23, 26.52, 7.61);
@@ -296,20 +311,21 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     const FVector Lever = FVector::VectorPlaneProject(Outer - Inner, Pin);
     const FVector MovedLever = FVector::VectorPlaneProject(Outer + Travel - Inner, Pin);
     const FQuat Swing = FQuat::FindBetweenVectors(Lever, MovedLever);
-    const FTransform ArmPose = Pivot(Inner, Inner, Swing);
+    const FTransform ArmPose = Solved ? Rigid(Solved->arm) : Pivot(Inner, Inner, Swing);
     Arm->SetRelativeTransform(ArmPose);
 
     const FVector Outdrive = bFront ? CAD(26.4, 316., 21.8) : CAD(26.6, 25.8, 19.);
     const double Roll = (Steer.Inverse() * Spin).GetTwistAngle(FVector::RightVector);
-    Shaft->SetRelativeTransform(LinkPose(Outdrive, Knuckle, Knuckle + Travel, Roll * Side));
+    Shaft->SetRelativeTransform(LinkPose(Outdrive, Knuckle, Upright.TransformPosition(Knuckle), Roll * Side));
     const FVector LinkTip = bFront ? CAD(88.1, 304.4, 42.05) : CAD(87.55, 29.7, 41.3);
-    Link->SetRelativeTransform(LinkPose(bFront ? CAD(23.72, 301., 31.) : CAD(22.51, 33.3, 22.8),
-        LinkTip, LinkTip + Travel));
-    if (Tie)
+    if (Solved)
     {
-        const FVector Ball = CAD(94.52, 298.96, 21.64);
-        Tie->SetRelativeTransform(LinkPose(CAD(28.05, 286.83, 31.65), Ball, Upright.TransformPosition(Ball)));
+        const auto& S=B74::Sides[Side>0?1:0];
+        Link->SetRelativeTransform(RigidRod(S.upperBase,S.upper,S.upperBase,Solved->Carrier(S.upper)));
+        Tie->SetRelativeTransform(RigidRod(S.inner,S.outer,Solved->inner,Solved->Hub(S.outer)));
     }
+    else Link->SetRelativeTransform(LinkPose(bFront ? CAD(23.72,301.,31.) : CAD(22.51,33.3,22.8),
+        LinkTip,LinkTip+Travel));
 
     const FVector Top = bFront ? CAD(26., 316.65, 60.83) : CAD(33.60, 51.98, 62.74);
     const FVector Bottom = bFront ? CAD(60.9, 333.65, 9.66) : CAD(72.05, 46.44, 8.42);
@@ -332,6 +348,7 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
 
 void UB74PresentationComponent::ToggleInspection()
 {
+    if (SteeringPanel) return;
     if (bInspecting)
     {
         ExitInspection();
@@ -460,4 +477,98 @@ void UB74PresentationComponent::ExitInspection()
     Camera.Reset();
     PreviousView.Reset();
     FitBodywork();
+}
+
+void UB74PresentationComponent::ToggleSteering()
+{
+    if (SteeringPanel)
+    {
+        if (auto* Viewport=GetWorld()->GetGameViewport())
+            Viewport->RemoveViewportWidgetContent(SteeringPanel.ToSharedRef());
+        SteeringPanel.Reset();
+        if (Player.IsValid() && Player->GetViewTarget()==SteeringCamera.Get())
+            Player->SetViewTarget(BeforeSteering.IsValid()?BeforeSteering.Get():GetOwner());
+        if (SteeringCamera.IsValid()) SteeringCamera->Destroy();
+        bShellOn=true;
+        FitBodywork();
+        return;
+    }
+    auto* Viewport=GetWorld()->GetGameViewport();
+    if (!Viewport || !Drive.IsValid() || bInspecting || !Player.IsValid()) return;
+    bSetupKeyHeld=false;
+    BeforeSteering=Player->GetViewTarget();
+    SteeringCamera=GetWorld()->SpawnActor<ACameraActor>();
+    if (!SteeringCamera.IsValid()) return;
+    SteeringCamera->GetCameraComponent()->SetFieldOfView(56.f);
+    SteeringCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
+    Player->SetViewTarget(SteeringCamera.Get());
+    bShellOn=false;
+    FitBodywork();
+    const TWeakObjectPtr<UBuggyDrive> D=Drive;
+    SAssignNew(SteeringPanel,SVerticalBox)
+    .Visibility(EVisibility::HitTestInvisible)
+    +SVerticalBox::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(20,130,0,0)
+    [
+        SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+        .BorderBackgroundColor(FLinearColor(.012f,.019f,.027f,1.f)).Padding(16)
+        [
+            SNew(SVerticalBox)
+            +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)
+            [
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13))
+                .ColorAndOpacity(FLinearColor(.31f,.84f,1.f))
+                .Text(FText::FromString(TEXT("B74.2   /   STEERING")))
+            ]
+            +SVerticalBox::Slot().AutoHeight()
+            [
+            SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
+            .ColorAndOpacity(FLinearColor(.71f,.9f,1.f))
+            .Text_Lambda([D] {
+                if (!D.IsValid()) return FText();
+                const auto F=D->SteeringFrame();
+                const auto& P=F.Pose;
+                return FText::FromString(FString::Printf(TEXT(
+                    "ProTek 160T    7.4 V    •    PTK-7819-BK\nProvisional calibration\n\n"
+                    "Left EPA     %.1f%%    [1 / 2]\nRight EPA   %.1f%%    [3 / 4]\nHole           %s    [5]\n\n"
+                    "Command   %+.1f%%\nTarget   %+.2f°     Shaft   %+.2f°\nHorn   %+.2f°     Rack   %+.2f mm\n"
+                    "Cranks   %+.2f°   /   %+.2f°\nWheels   %+.2f°   /   %+.2f°\nError   %.4f mm    %s\n\n"
+                    "[0] Reset      [K] Close"),
+                    F.Setup.leftEPA,F.Setup.rightEPA,F.Setup.innerHole?TEXT("16.5 mm"):TEXT("20 mm"),
+                    F.Request*100,F.Target,F.Angle,P.horn.degrees,P.rackShift.y,P.crank[0].degrees,
+                    P.crank[1].degrees,P.front[0].yaw,P.front[1].yaw,P.error,
+                    F.bFailed?TEXT("SOLVE FAILED"):F.bStopped?TEXT("STOP"):TEXT("")));
+            })
+            ]
+        ]
+    ];
+    Viewport->AddViewportWidgetContent(SteeringPanel.ToSharedRef(),25);
+}
+
+void UB74PresentationComponent::UpdateSetup()
+{
+    if (!Drive.IsValid() || !SteeringCamera.IsValid() || Player->GetViewTarget()!=SteeringCamera.Get())
+    {
+        ToggleSteering();
+        return;
+    }
+    const auto Chassis=Source->GetSocketTransform(ChassisSocket);
+    SteeringCamera->SetActorLocationAndRotation(Chassis.TransformPosition(FVector(10,-4,48)),
+        Chassis.GetRotation()*FRotator(-90,0,0).Quaternion());
+    auto S=Drive->SteeringFrame().Setup;
+    auto Pressed=[this](FKey Key) { return Player->IsInputKeyDown(Key); };
+    if (bSetupKeyHeld)
+    {
+        bSetupKeyHeld=Pressed(EKeys::One) || Pressed(EKeys::Two) || Pressed(EKeys::Three)
+            || Pressed(EKeys::Four) || Pressed(EKeys::Five) || Pressed(EKeys::Zero);
+        return;
+    }
+    if (Pressed(EKeys::One)) S.leftEPA-=1;
+    else if (Pressed(EKeys::Two)) S.leftEPA+=1;
+    else if (Pressed(EKeys::Three)) S.rightEPA-=1;
+    else if (Pressed(EKeys::Four)) S.rightEPA+=1;
+    else if (Pressed(EKeys::Five)) S.innerHole=!S.innerHole;
+    else if (Pressed(EKeys::Zero)) S={};
+    else return;
+    bSetupKeyHeld=true;
+    Drive->SetSteeringSetup(S.leftEPA,S.rightEPA,S.innerHole);
 }

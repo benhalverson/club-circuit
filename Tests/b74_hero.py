@@ -45,7 +45,8 @@ def shot(name):
     yield from frames(40)
     path = OUTPUT / (name + ".png")
     old_time = path.stat().st_mtime_ns if path.exists() else 0
-    command(f'Shot filename="{path.as_posix()}" -nosuffix')
+    ui = "-showui" if name == "Steering" else ""
+    command(f'Shot filename="{path.as_posix()}" -nosuffix {ui}')
     for _ in range(90):
         yield
         if path.exists() and path.stat().st_mtime_ns != old_time and path.stat().st_size > 1024:
@@ -101,7 +102,8 @@ def wheel_check(parts, car):
     # offset or an incorrect rotation pivot is visible in the socket error.
     for corner, pivot in centers.items():
         pose = parts["Wheel_" + corner].get_world_transform()
-        target = car.mesh.get_socket_location("Phys_Wheel_" + corner)
+        target = (parts["Hub_" + corner].get_world_transform().transform_location(pivot)
+                  if corner.startswith("F") else car.mesh.get_socket_location("Phys_Wheel_" + corner))
         error = (pose.transform_location(pivot) - target).length()
         assert error < .01, f"{corner} wheel offset {error * 10:.4f} mm"
     pose = parts["Wheel_FL"].get_world_transform()
@@ -140,6 +142,7 @@ def check():
             assert name not in parts and part.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, name
             parts[name] = part
     expected = {"Chassis", "Electronics", "ShellCustom", "WingCustom", "ShellStock", "WingStock", "Tie_FL", "Tie_FR"}
+    expected.update({"Horn", "HornBall", "ServoLink", "CrankL", "CrankR", "Rack", "Caster_FL", "Caster_FR"})
     for corner in centers:
         for group in ("Wheel", "Arm", "Hub", "Link", "Shaft", "Spring", "Shock", "Rod"):
             expected.add(group + "_" + corner)
@@ -154,6 +157,25 @@ def check():
     assert car.mesh.hidden_in_game and car.mesh.is_simulating_physics()
     check_fit(parts, hero, True, True)
     wheel_check(parts, car)
+    if "-CarpetTest" in ue.SystemLibrary.get_command_line():
+        drive = car.get_component_by_class(ue.BuggyDrive)
+        yield from tap("K")
+        assert not game.is_game_paused(world) and controller.get_view_target() != stand
+        check_fit(parts, hero, True, False)
+        for key in ("One", "Three", "Five"):
+            yield from tap(key)
+        yield from frames(6)
+        assert list(drive.steering_telemetry()[8:]) == [99., 99., 1.], drive.steering_telemetry()
+        yield from tap("Zero")
+        yield from frames(6)
+        assert list(drive.steering_telemetry()[8:]) == [100., 100., 0.]
+        command("Input.+key Gamepad_LeftX 1")
+        yield from shot("Steering")
+        assert drive.steering_telemetry()[4] > 0
+        command("Input.-key Gamepad_LeftX")
+        yield from tap("K")
+        assert controller.get_view_target() == stand
+        check_fit(parts, hero, True, True)
     yield from shot("Stand")
     yield from tap("I")
     assert hero.inspecting and game.is_game_paused(world), "I did not enter inspection"

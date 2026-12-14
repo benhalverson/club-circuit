@@ -11,6 +11,7 @@ Build the [project](../../README.md) and press **Play** on the default **Lvl_Car
 | Control | Action |
 | --- | --- |
 | W / S, A / D | Accelerate and brake, steer |
+| K | [Live steering setup and calibration](Steering.md) |
 | Tab | Switch between the driver’s stand and chase view |
 | I while stopped | Pause the simulation and inspect the buggy |
 | Left drag / scroll | Orbit and zoom during inspection |
@@ -35,14 +36,14 @@ The Nor-Cal equipment includes a Team Powers 17.5T motor, 25T pinion, 72T spur, 
 
 ## Runtime
 
-[The presentation component](../../Source/RCRacingPractice/B74Presentation.cpp) follows the possessed B74’s existing Chaos wheel bones. It keeps the original body simulating and hides it only after all 40 mesh groups load. Hubs steer independently of wheel spin. The suspension arms, tie rods, links, driveshafts, dampers and springs follow the wheel motion. All added meshes have collision disabled. The original pawn, tuning, maps and template sports car are unchanged.
+[The presentation component](../../Source/RCRacingPractice/B74Presentation.cpp) hides the original body only after all 48 mesh groups load. The front linkage, hubs and wheel centers follow the mechanical solver. Wheel spin and rear suspension follow the Chaos bones. All added meshes have collision disabled. The Blender pose controls provide a simplified authoring preview. Use **K** in Unreal to check the moving linkage.
 
 UE coordinates are centimeters, +X forward, +Y right and +Z up. The nominal front wheel centers are at (14.15, ±11.715, 3.25) cm and the rears at (−14.15, ±10.43, 3.25) cm. The wheelbase is 283 mm. Blender uses +Y left. The FBX exporter and UE importer handle the axis conversion.
 
 | Active configuration | LOD0 | LOD1 | LOD2 | LOD3 |
 | --- | ---: | ---: | ---: | ---: |
-| Switchback | 303,343 | 140,665 | 45,687 | 11,781 |
-| Stock | 287,634 | 137,560 | 43,990 | 11,036 |
+| Switchback | 303,683 | 140,873 | 45,961 | 12,105 |
+| Stock | 287,974 | 137,768 | 44,264 | 11,360 |
 
 These are [source triangle totals](../../Art/B74/triangles.json) with one body package enabled. Inspection forces LOD0. Driving chooses detail per part by screen coverage. The electronics use two levels and cull at 210 cm. The 4K clear-coated shell and 2K parts materials each use base color, packed occlusion/roughness/metallic and a normal map. The importer flips the normal map green channel for UE.
 

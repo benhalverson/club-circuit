@@ -2,6 +2,7 @@
 
 #include "Components/ActorComponent.h"
 #include "ChaosVehicleMovementComponent.h"
+#include "B74Steering.h"
 #include "BuggyDrive.generated.h"
 
 class UEnhancedInputLocalPlayerSubsystem;
@@ -27,6 +28,14 @@ struct FJumpStep
 };
 
 struct FJumpRecorder;
+struct FSteeringBridge;
+struct FB74Frame
+{
+    B74::Pose Pose;
+    B74::Setup Setup;
+    double Request=0, Target=0, Angle=0;
+    bool bStopped=false, bFailed=false, bValid=false;
+};
 
 // Single-speed B74.2. Direction changes are explicit, independent of wheel speed.
 UCLASS(ClassGroup=(Vehicle), meta=(BlueprintSpawnableComponent))
@@ -35,6 +44,9 @@ class UBuggyDrive : public UActorComponent
     GENERATED_BODY()
 public:
     UBuggyDrive();
+    FB74Frame SteeringFrame() const;
+    UFUNCTION(BlueprintCallable, Category="Steering") void SetSteeringSetup(double LeftEPA, double RightEPA, bool bInnerHole);
+    UFUNCTION(BlueprintPure, Category="Steering") TArray<double> SteeringTelemetry() const;
     virtual void BeginPlay() override;
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -52,8 +64,12 @@ private:
     TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> ActiveInput;
     FDelegateHandle PhysicsCreated;
     TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
+    TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
     FVehicleInputRateConfig DefaultSteering;
+    void LoadSteeringSetup();
+    void ApplySettings(double L,double R,bool bInner,bool bSave);
     void SetSteeringAwake(bool bAwake);
+    float DigitalRelease = 0.f;
     float PreviousSteering = 0.f;
     float SteeringAwakeTime = 0.f;
     bool bHoldingAwake = false;

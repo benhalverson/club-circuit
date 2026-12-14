@@ -4,6 +4,7 @@
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "B74Presentation.generated.h"
 
+namespace B74 { struct Upright; }
 class ACameraActor;
 class UEnhancedInputComponent;
 class UInputMappingContext;
@@ -53,10 +54,17 @@ private:
     {
         FName Socket;
         UStaticMeshComponent *Wheel, *Arm, *Hub, *Link, *Shaft, *Spring, *Shock, *Rod, *Tie;
-        void Update(const FTransform& WheelPose, bool bFront, double Side) const;
+        void Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved) const;
     };
 
+    void ToggleSteering();
+    void UpdateSetup();
     void UpdateRig();
+    TSharedPtr<SWidget> SteeringPanel;
+    bool bSetupKeyHeld=false;
+    TWeakObjectPtr<class UBuggyDrive> Drive;
+    TWeakObjectPtr<ACameraActor> SteeringCamera;
+    TWeakObjectPtr<AActor> BeforeSteering;
     void FitBodywork();
     void ExitInspection();
     void ZoomIn() { Orbit(0, 0, 1); }
@@ -68,7 +76,6 @@ private:
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> Keys;
     TStaticArray<FCorner, 4> Corners{};
     TWeakObjectPtr<USkeletalMeshComponent> Source;
-    TWeakObjectPtr<class UChaosWheeledVehicleMovementComponent> Movement;
     TWeakObjectPtr<APlayerController> Player;
     TWeakObjectPtr<AActor> PreviousView;
     TWeakObjectPtr<ACameraActor> Camera;
