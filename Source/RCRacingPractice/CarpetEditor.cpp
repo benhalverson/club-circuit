@@ -103,6 +103,9 @@ void ACarpetEditor::Tick(float DeltaSeconds)
         auto* PC = GetWorld()->GetFirstPlayerController();
         if (!PC || !PC->PlayerInput || !PC->GetLocalPlayer() || !GetWorld()->GetGameViewport()) return;
         Player = PC;
+        if (const auto* Settings = Cast<UPracticePreferences>(UGameplayStatics::LoadGameFromSlot(LibrarySlot()+TEXT("_Practice"), 0)))
+            if (FMath::IsFinite(Settings->MarshalDelay))
+                Delay = FMath::RoundToDouble(FMath::Clamp(Settings->MarshalDelay,0.,30.)*2.)*.5;
         Carpet->SetMaterial(0, CarpetSurface);
         Carpet->SetPhysMaterialOverride(CarpetGrip);
         Paint->SetMaterial(0, StripeSurface);
@@ -134,7 +137,11 @@ void ACarpetEditor::Tick(float DeltaSeconds)
     }
     if (!Stand) UpdateCamera();
     else if (!IsValid(Buggy)) ReturnToEditor();
-    else UpdateTiming();
+    else
+    {
+        UpdateTiming();
+        UpdateRecovery();
+    }
 }
 
 void ACarpetEditor::UpdateCamera()
@@ -437,6 +444,7 @@ bool ACarpetEditor::Drive()
         Summary.Reset();
         ActiveRun = NewObject<UPracticeRun>(this);
         ActiveRun->Begin(Layout, DriveComponent->StartTiming());
+        ActiveRun->MarshalDelay = Delay;
     }
     return true;
 }
@@ -473,7 +481,7 @@ void ACarpetEditor::UpdateTiming()
     if (!DriveComponent) return;
     for (auto Sample : DriveComponent->TakeTimingSamples())
     {
-        if (ActiveRun->EndedUtc.GetTicks()) break;
+        if (ActiveRun->EndedUtc.GetTicks() || RecoveryPose) break;
         if (!PhysicsStart) PhysicsStart = Sample.Time;
         Sample.Time -= PhysicsStart.GetValue();
         Clock.Step(Sample, Geometry, *ActiveRun);
@@ -482,9 +490,13 @@ void ACarpetEditor::UpdateTiming()
 
 FString ACarpetEditor::PracticeStatus() const
 {
-    if (!ActiveRun) return {};
+    if (!ActiveRun) return Practice!=INDEX_NONE ? TEXT("Section practice · Untimed") : FString();
     if (!Notice.IsEmpty() && ActiveRun->EndedUtc.GetTicks()) return Notice;
-    return Clock.Status(GetWorld()->GetTimeSeconds()-WorldStart, *ActiveRun);
+    const double Now = GetWorld()->GetTimeSeconds();
+    const FString State = Clock.Status(Now-WorldStart, *ActiveRun);
+    if (!RecoveryPose) return State + RecoveryNotice;
+    return State + (Now < ReleaseTime ? FString::Printf(TEXT("   Marshal %.1f s"), ReleaseTime-Now) :
+        FString(TEXT("   Release controls to resume")));
 }
 
 bool ACarpetEditor::EndRun()
@@ -537,6 +549,7 @@ bool ACarpetEditor::BeginDrive(const FCarpetSketch& Pose)
     System->AddMappingContext(VehicleInput, 0);
     System->AddMappingContext(Shortcuts, 110);
     Player->Possess(Buggy);
+    if (auto* Controls = Buggy->FindComponentByClass<UBuggyDrive>()) AddTickPrerequisiteComponent(Controls);
     Player->SetViewTarget(Stand);
     Player->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
     Player->bShowMouseCursor = true;
@@ -555,6 +568,8 @@ void ACarpetEditor::ReturnToEditor()
     Stand->Destroy();
     Stand = nullptr;
     Practice = INDEX_NONE;
+    RecoveryPose.Reset();
+    RecoveryNotice.Reset();
     Player->UnPossess();
     if (IsValid(Buggy)) Buggy->Destroy();
     Buggy = nullptr;

@@ -81,6 +81,29 @@ public:
         return D.Key()==Preferred && ReadModel(Preferred,Stored) && Stored==Type;
     }
 
+    Bindings LoadButtons(const DeviceInfo& D,Model Type) const
+    {
+        if (Type==Model::Unknown) return {};
+        Bindings Result;
+        const FString Key=Ranges(D.Key(),Type);
+        File.GetInt(*Key,TEXT("Marshal"),Result.Marshal);
+        File.GetInt(*Key,TEXT("Retry"),Result.Retry);
+        return Result.Valid()?Result:Bindings{};
+    }
+
+    bool SaveButtons(const DeviceInfo& D,Model Type,Bindings Map)
+    {
+        if (Path.IsEmpty() || Type==Model::Unknown || !Map.Valid() ||
+            (D.Known!=Model::Unknown && Type!=D.Known)) return false;
+        FConfigFile Pending(File);
+        const FString Key=Ranges(D.Key(),Type);
+        Pending.SetString(*Key,TEXT("Marshal"),*FString::FromInt(Map.Marshal));
+        Pending.SetString(*Key,TEXT("Retry"),*FString::FromInt(Map.Retry));
+        if (!Pending.Write(Path,false)) return false;
+        File=MoveTemp(Pending);
+        return true;
+    }
+
     bool Save(const DeviceInfo& D,Model Type,Profile Value)
     {
         if (Path.IsEmpty() || Type==Model::Unknown || !Value.Valid() ||

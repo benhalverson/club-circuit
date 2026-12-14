@@ -194,7 +194,17 @@ void FJumpValidation::Validate(const FCarpetLayout& L, const FCarpetGeometry& La
 FString FJumpValidation::ApproachError(const FCarpetLayout& L, int32 Index)
 {
     if (!L.Jumps.IsValidIndex(Index) || !L.Jumps[Index].Approach.bSet) return TEXT("Set an approach first.");
-    const auto Body = Buggy(L.Jumps[Index].Spawn());
+    return PoseError(L, L.Jumps[Index].Spawn());
+}
+
+bool FJumpValidation::InsideLane(const FRectangle& Box, const FCarpetGeometry& Lane, bool bClosed)
+{
+    return WithinLane(Box, Lane, bClosed);
+}
+
+FString FJumpValidation::PoseError(const FCarpetLayout& L, const FCarpetSketch& Pose)
+{
+    const auto Body = Buggy(Pose);
     if (!OnCarpet(Body, L.Room)) return TEXT("Approach crosses the perimeter.");
     for (const auto& B : L.Barriers)
     {

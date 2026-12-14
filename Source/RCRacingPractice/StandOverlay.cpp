@@ -23,12 +23,12 @@ void SStandOverlay::Construct(const FArguments& Args)
     SetVisibility(EVisibility::SelfHitTestInvisible);
     const FSlateBrush* Brush = FCoreStyle::Get().GetBrush("WhiteBrush");
     const FLinearColor Background(.018f, .024f, .031f, .92f);
-    const FLinearColor Mint(.31f,.87f,.91f);
+    const FLinearColor HelpColor(.31f,.87f,.91f);
     auto Help=SNew(SVerticalBox);
     auto Section=[&](const TCHAR* Title,const FString& Body)
     {
         Help->AddSlot().AutoHeight().Padding(0,10,0,3)
-        [ SNew(STextBlock).Text(FText::FromString(Title)).ColorAndOpacity(Mint)
+        [ SNew(STextBlock).Text(FText::FromString(Title)).ColorAndOpacity(HelpColor)
             .Font(FCoreStyle::GetDefaultFontStyle("Bold",12)) ];
         Help->AddSlot().AutoHeight()
         [ SNew(STextBlock).Text(FText::FromString(Body)).WrapTextAt(465)
@@ -38,7 +38,8 @@ void SStandOverlay::Construct(const FArguments& Args)
     if (Stand.IsValid() && Stand->StoreLayoutSettings)
     {
         Driving+=TEXT("\nE   End Run / return to editor");
-        if (Stand->bJumpPractice) Driving+=TEXT("     T   Retry jump");
+        if (Stand->bJumpPractice) Driving+=TEXT("     T   Retry section");
+        else Driving+=TEXT("\nTimed practice   Marshal, then release controls. Timing continues.");
     }
     Section(TEXT("DRIVING AND CAMERA"),Driving);
     Section(TEXT("STEERING SETUP"),DrivingHelp::Steering);
@@ -66,7 +67,7 @@ void SStandOverlay::Construct(const FArguments& Args)
                             : TEXT("FORWARD    W drive    S brake    R reverse"));
                     }) ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,5,0,0)
-                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10)).ColorAndOpacity(Mint)
+                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10)).ColorAndOpacity(HelpColor)
                     .Text_Lambda([this] {
                         return Stand.IsValid() && Stand->DriveControls.IsValid()
                             ? FText::FromString(Stand->DriveControls->SourceLabel()) : FText();
@@ -140,7 +141,7 @@ void SStandOverlay::Construct(const FArguments& Args)
                             if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return FText();
                             return FText::FromString(Stand->DriveControls->DrivingHelpVisible()?
                                 Stand->DriveControls->SourceLabel():Stand->DriveControls->RadioPanel());
-                        }).ColorAndOpacity(Mint) ]
+                        }).ColorAndOpacity(HelpColor) ]
                 ]
             ]
         ]

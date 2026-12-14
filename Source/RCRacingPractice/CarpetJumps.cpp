@@ -195,15 +195,7 @@ bool ACarpetEditor::TestJump(int32 Index)
 
 void ACarpetEditor::RetryJump()
 {
-    if (!Stand || !Layout.Jumps.IsValidIndex(Practice)) return;
-    // A new pawn also resets Chaos suspension history, gears and wheel speeds.
-    Player->UnPossess();
-    if (IsValid(Buggy)) Buggy->Destroy();
-    Player->FlushPressedKeys();
-    if (!SpawnBuggy(Layout.Jumps[Practice].Spawn()))
-    {
-        ReturnToEditor();
-        return;
-    }
-    Player->Possess(Buggy);
+    if (!Stand || ActiveRun) return;
+    if (Practice==SectionPractice) RestartAt(SectionPose());
+    else if (Layout.Jumps.IsValidIndex(Practice)) RestartAt(Layout.Jumps[Practice].Spawn());
 }

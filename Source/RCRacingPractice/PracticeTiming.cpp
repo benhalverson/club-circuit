@@ -81,7 +81,18 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
         return;
     }
     LastTime = S.Time;
-    if (!Lane.InLane(S.Position, true)) { Invalidate(); return; }
+    if (!Lane.InLane(S.Position, true))
+    {
+        if (Previous)
+        {
+            BeforeExit = Previous;
+            ExitStart = LapStart;
+            ExitTravel = Travel;
+        }
+        Invalidate();
+        return;
+    }
+    BeforeExit.Reset();
     const double Current = Station(Lane.Paths[0], S.Position);
     const double Side = (S.Position - Gate.Center) | Gate.Forward;
     if (Previous)
@@ -129,6 +140,34 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
     if (Side < -3.) bArmed = true;
     Previous = S;
     PreviousArc = Current;
+}
+
+TOptional<FVector2D> FPracticeClock::LastOnCourse() const
+{
+    if (Previous) return Previous->Position;
+    if (BeforeExit) return BeforeExit->Position;
+    return {};
+}
+
+void FPracticeClock::MarshalAt(FVector2D Position, const FCarpetGeometry& Lane, bool bReverse)
+{
+    if (BeforeExit)
+    {
+        LapStart = ExitStart;
+        Travel = ExitTravel;
+    }
+    // A reset cannot advance the lap or count as crossing the stripe.
+    if (LastOnCourse())
+    {
+        double Delta = Station(Lane.Paths[0], Position) - Station(Lane.Paths[0], LastOnCourse().GetValue());
+        if (bReverse) Delta *= -1;
+        if (Delta > Arc.Last()*.5) Delta -= Arc.Last();
+        if (Delta < -Arc.Last()*.5) Delta += Arc.Last();
+        Travel += FMath::Min(0., Delta);
+    }
+    Previous.Reset();
+    BeforeExit.Reset();
+    bArmed = false;
 }
 
 FString FPracticeClock::Status(double Elapsed, const UPracticeRun& Run) const

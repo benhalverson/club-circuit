@@ -15,7 +15,7 @@ inline bool Pressed(TSet<FKey>& Held, APlayerController* Player,const FKey& Key)
     return true;
 }
 
-enum class Action { Panel, Device, Model, Activate, Calibrate, Capture };
+enum class Action { Panel, Device, Model, Activate, Calibrate, Capture, AssignMarshal, AssignRetry, Clear };
 struct Binding
 {
     FKey Key;
@@ -31,7 +31,10 @@ inline const Binding& Shortcut(Action A)
         {EKeys::P,TEXT("Select model")},
         {EKeys::U,TEXT("Activate / cancel / return to local")},
         {EKeys::C,TEXT("Start / restart calibration")},
-        {EKeys::Enter,TEXT("Capture position")}
+        {EKeys::Enter,TEXT("Capture position")},
+        {EKeys::H,TEXT("Assign Marshal")},
+        {EKeys::G,TEXT("Assign Retry section")},
+        {EKeys::Delete,TEXT("Clear the selected assignment")}
     };
     return Keys[static_cast<int>(A)];
 }
@@ -41,7 +44,8 @@ inline FString KeyName(Action A) { return Shortcut(A).Key.GetDisplayName().ToStr
 inline FString RadioKeys()
 {
     FString Result;
-    for (Action A : {Action::Panel,Action::Device,Action::Model,Action::Activate,Action::Calibrate,Action::Capture})
+    for (Action A : {Action::Panel,Action::Device,Action::Model,Action::Activate,Action::Calibrate,Action::Capture,
+        Action::AssignMarshal,Action::AssignRetry,Action::Clear})
         Result+=Shortcut(A).Label()+TEXT("\n");
     return Result.TrimEnd();
 }

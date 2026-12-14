@@ -86,7 +86,7 @@ public:
         return true;
     }
 
-    bool Read(Axes& Values)
+    bool Read(Axes& Values, Buttons& Down)
     {
         if (!Stick) return false;
         DIJOYSTATE2 State{};
@@ -94,6 +94,7 @@ public:
         // open a new connection and wait for explicit driver activation.
         if (FAILED(Stick->Poll()) || FAILED(Stick->GetDeviceState(sizeof(State),&State))) return false;
         Values={int(State.lX),int(State.lY),int(State.lZ),int(State.lRx),int(State.lRy),int(State.lRz),int(State.rglSlider[0]),int(State.rglSlider[1])};
+        for (size_t I=0; I<Down.size(); ++I) Down[I]=(State.rgbButtons[I]&0x80)!=0;
         return true;
     }
 };

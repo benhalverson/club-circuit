@@ -10,6 +10,7 @@ struct FFlyskySample
 {
     bool bOverride=false;
     Flysky::Command Controls;
+    Flysky::Recovery Action=Flysky::Recovery::None;
 };
 
 class FFlyskyRadio

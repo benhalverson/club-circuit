@@ -50,6 +50,13 @@ FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
     else if (E.IsControlDown() && E.GetKey() == EKeys::Y) Editor->Redo();
     else if (E.IsControlDown() && E.GetKey() == EKeys::S) Editor->SaveLayout(TEXT(""));
     else if (bTiming && E.GetKey() == EKeys::Delete) Editor->DeleteTimingLoop();
+    else if (bSection && E.GetKey() == EKeys::Delete && Editor->Layout.Sketch.bHasSection)
+    {
+        Editor->BeginEdit();
+        Editor->Layout.Sketch.bHasSection=false;
+        Editor->Layout.Sketch.SectionStart=FVector2D::ZeroVector;
+        Editor->Layout.Sketch.SectionYaw=0.;
+    }
     else if (bTiming && E.GetKey() == EKeys::R && Editor->TimingLoop)
     {
         if (!E.IsRepeat()) Editor->PlaceTimingLoop(Editor->TimingLoop->Center, !Editor->Layout.Sketch.bReverseLoop);
@@ -75,6 +82,12 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
     if (E.GetEffectingButton() == EKeys::MiddleMouseButton) Drag = EDrag::Pan;
     else if (E.GetEffectingButton() == EKeys::LeftMouseButton)
     {
+        if (bSection)
+        {
+            Editor->MarkSection(Cursor, Editor->Layout.Sketch.SectionYaw);
+            Drag = EDrag::Section;
+            return FReply::Handled().SetUserFocus(AsShared()).CaptureMouse(AsShared());
+        }
         if (bTiming)
         {
             if (!Editor->PlaceTimingLoop(Cursor, Editor->Layout.Sketch.bReverseLoop))
@@ -161,7 +174,7 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 
 FReply SCarpetOverlay::OnMouseButtonDoubleClick(const FGeometry& G, const FPointerEvent& E)
 {
-    if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None || bStart || bTiming || EditingBarriers() ||
+    if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None || bStart || bTiming || bSection || EditingBarriers() ||
         E.GetEffectingButton() != EKeys::LeftMouseButton) return OnMouseButtonDown(G, E);
     if (bJumps)
     {
@@ -204,6 +217,8 @@ FReply SCarpetOverlay::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
     if (!Editor.IsValid() || Editor->Stand || Dialog != EDialog::None) return FReply::Unhandled();
     Cursor = World(G, E);
     if (Drag == EDrag::Pan) Editor->Pan += Grab - Cursor;
+    if (Drag == EDrag::Section && !Cursor.Equals(Grab,.01))
+        Editor->Layout.Sketch.SectionYaw = FVector(Cursor-Grab,0).Rotation().Yaw;
     if (Drag == EDrag::Heading && !Cursor.Equals(Grab, .01))
     {
         Editor->AimStart(FVector(Cursor - Grab, 0).Rotation().Yaw);
@@ -291,7 +306,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         ++Layer;
         for (int32 K : {0, 1, 2})
         {
-            const bool Active = !bTiming && !bJumps && !EditingBarriers() && !bStart && K == int32(Path);
+            const bool Active = !bTiming && !bSection && !bJumps && !EditingBarriers() && !bStart && K == int32(Path);
             Line(Geometry.Paths[K].Points, Colors[K], Active ? 2.5f : 1.2f);
             for (int32 I = 0; I < Geometry.Paths[K].Handles.Num(); ++I)
             {
@@ -357,6 +372,16 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
                 Line({P-A-B,P+A-B,P+A+B,P-A+B,P-A-B}, Ink, 2);
                 Line({P,P+A*2,P+A*1.5+B*.5,P+A*2,P+A*1.5-B*.5}, Ink, 2);
             }
+        }
+        if (Layout.Sketch.bHasSection)
+        {
+            const auto Pose = Editor->SectionPose();
+            const auto Body = CarpetRail::Buggy(Pose);
+            const V P=Body.Center, A=Body.Forward*Body.Half.X, B=Body.Side()*Body.Half.Y;
+            const FLinearColor Ink = FJumpValidation::PoseError(Layout,Pose).IsEmpty() ?
+                FLinearColor(.48f,.72f,1.f) : FLinearColor::Red;
+            Line({P-A-B,P+A-B,P+A+B,P-A+B,P-A-B}, Ink, 2);
+            Line({P,P+A*2.5,P+A*1.7+B,P+A*2.5,P+A*1.7-B}, Ink, 3);
         }
         if (Editor->TimingLoop)
         {

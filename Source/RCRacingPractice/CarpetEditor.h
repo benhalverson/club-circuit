@@ -62,6 +62,12 @@ public:
     UFUNCTION(BlueprintCallable, Category="Layout") bool SetJumpProfile(int32 Index, const FJumpProfile& Profile, double Width);
     UFUNCTION(BlueprintCallable, Category="Layout") bool TestJump(int32 Index);
     UFUNCTION(BlueprintCallable, Category="Layout") void RetryJump();
+    UFUNCTION(BlueprintCallable, Category="Practice") void MarkSection(FVector2D Position, double Yaw);
+    UFUNCTION(BlueprintCallable, Category="Practice") bool TestSection();
+    UFUNCTION(BlueprintCallable, Category="Practice") bool Marshal();
+    UFUNCTION(BlueprintCallable, Category="Practice") bool SetMarshalDelay(double Seconds);
+    UFUNCTION(BlueprintPure, Category="Practice") double MarshalDelay() const { return Delay; }
+    UFUNCTION(BlueprintPure, Category="Practice") bool IsMarshalling() const { return RecoveryPose.IsSet(); }
     UFUNCTION(BlueprintCallable, Category="Layout") void SetApproach(int32 Index, FVector2D Position, double Yaw);
     UFUNCTION(BlueprintCallable, Category="Layout") void LoadNorCalCCW();
     UFUNCTION(BlueprintCallable, Category="Layout") bool OpenLayout(FGuid Id);
@@ -115,6 +121,14 @@ private:
     bool BeginDrive(const FCarpetSketch& Pose);
     bool SpawnBuggy(const FCarpetSketch& Pose);
     int32 Practice = INDEX_NONE;
+    static constexpr int32 SectionPractice = -2;
+    double Delay = 3;
+    double ReleaseTime = 0;
+    TOptional<FCarpetSketch> RecoveryPose;
+    FString RecoveryNotice;
+    FCarpetSketch SectionPose() const;
+    bool RestartAt(const FCarpetSketch& Pose);
+    void UpdateRecovery();
     FJumpValidation JumpCheck;
     TArray<FCarpetJump> BuiltJumps;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Ramps;

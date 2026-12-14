@@ -36,7 +36,7 @@ private:
     friend class FCarpetJumpTest;
     enum class EBarrierMode { None, Rails, Dots };
     enum class EDialog { None, New, Open, Copy, Discard, Help, Profile, Summary };
-    enum class EDrag { None, Pan, Handle, Heading, Approach };
+    enum class EDrag { None, Pan, Handle, Heading, Approach, Section };
     TSharedRef<SWidget> Button(FString Label, TFunction<void()> Action,
         TAttribute<bool> Enabled = true, TAttribute<FSlateColor> Tint = FSlateColor(FLinearColor::White));
     void Show(EDialog Mode);
@@ -54,6 +54,7 @@ private:
     ECarpetPath Path = ECarpetPath::Center;
     bool bStart = false;
     bool bTiming = false;
+    bool bSection = false;
     bool bJumps = false;
     bool bSettingApproach = false;
     int32 JumpAt(FVector2D P) const;

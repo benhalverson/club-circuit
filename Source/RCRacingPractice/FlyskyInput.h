@@ -2,11 +2,44 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 
 namespace Flysky
 {
 using Axes = std::array<int,8>; // X Y Z Rx Ry Rz slider 0/1, 0..65535
+using Buttons = std::bitset<128>;
+
+enum class Recovery { None, Marshal, Retry };
+struct Bindings
+{
+    int Marshal=-1, Retry=-1;
+    bool Valid() const
+    {
+        return Marshal>=-1 && Marshal<128 && Retry>=-1 && Retry<128 &&
+            (Marshal<0 || Marshal!=Retry);
+    }
+    Recovery Match(const Buttons& Edges) const
+    {
+        if (!Valid() || Edges.count()!=1) return Recovery::None;
+        if (Marshal>=0 && Edges[Marshal]) return Recovery::Marshal;
+        if (Retry>=0 && Edges[Retry]) return Recovery::Retry;
+        return Recovery::None;
+    }
+};
+
+struct ButtonMonitor
+{
+    Buttons Down;
+    bool Sampled=false;
+    Buttons Read(Buttons Raw)
+    {
+        const Buttons Rising=Sampled ? Raw & ~Down : Buttons{};
+        Sampled=true;
+        Down=Raw;
+        return Rising;
+    }
+};
 
 struct Command
 {

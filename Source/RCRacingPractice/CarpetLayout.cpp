@@ -109,6 +109,7 @@ bool FCarpetLayout::IsReadable() const
     if ((Version < 1 || Version > CurrentVersion || (Version < 3 && !Jumps.IsEmpty())) || !Id.IsValid() || Name.TrimStartAndEnd().IsEmpty() ||
         Room.ContainsNaN() || Room.X <= 0 || Room.Y <= 0 || !FMath::IsFinite(Lane) || Lane <= 0 ||
         Sketch.Start.ContainsNaN() || !FMath::IsFinite(Sketch.Yaw) || Sketch.TangentScale.ContainsNaN() ||
+        (Sketch.bHasSection && (Version < 5 || Sketch.SectionStart.ContainsNaN() || !FMath::IsFinite(Sketch.SectionYaw))) ||
         (Sketch.bTimingLoop && (Version < 4 || !FMath::IsFinite(Sketch.LoopKey) ||
             Sketch.LoopKey < 0 || Sketch.LoopKey > Sketch.Center.Num())) ||
         (Sketch.bClosed && Sketch.Center.Num() < 3) || Stand.Offset.ContainsNaN() ||

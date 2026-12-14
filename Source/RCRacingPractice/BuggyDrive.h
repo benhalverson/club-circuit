@@ -4,6 +4,7 @@
 #include "ChaosVehicleMovementComponent.h"
 #include "B74Steering.h"
 #include "PracticeTiming.h"
+#include "FlyskyInput.h"
 #include "BuggyDrive.generated.h"
 
 class UEnhancedInputLocalPlayerSubsystem;
@@ -46,6 +47,10 @@ class UBuggyDrive : public UActorComponent
 public:
     UBuggyDrive();
     FString StartTiming();
+    void AdoptControls(UBuggyDrive& Old);
+    Flysky::Recovery TakeRecovery();
+    bool ControlsReleased() const { return bControlsReleased; }
+    void HoldForMarshal() { bMarshalHold=true; }
     TArray<FPracticeSample> TakeTimingSamples();
     FString SourceLabel() const;
     bool RadioPanelOpen() const;
@@ -75,6 +80,8 @@ private:
     TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
     bool bHelp=false;
     bool bStandEditing=false;
+    Flysky::Recovery Requested=Flysky::Recovery::None;
+    bool bControlsReleased=false, bMarshalHold=false;
     TSet<FKey> HeldKeys;
     bool bRadioDriveObserved=false;
     TSharedPtr<class FFlyskyRadio> Radio;
