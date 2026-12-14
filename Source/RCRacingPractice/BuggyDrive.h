@@ -22,6 +22,7 @@ struct FJumpStep
     UPROPERTY(BlueprintReadOnly, Category="Jump") int32 Contacts = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") float Throttle = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") float Brake = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Steering") float Steering = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") FVector Impact = FVector::ZeroVector;
 };
 
@@ -40,6 +41,8 @@ public:
     void ToggleReverse(UEnhancedInputLocalPlayerSubsystem* Input);
     bool IsReversing() const { return bReverse; }
     UFUNCTION(BlueprintCallable, Category="Jump") TArray<FJumpStep> ConsumeJumpSteps();
+    // X = D minus A, Y = left stick X, before any input modifiers.
+    UFUNCTION(BlueprintPure, Category="Steering") FVector2D GetRawSteering() const;
 
 private:
     UPROPERTY(Transient) TObjectPtr<UChaosVehicleMovementComponent> Movement;
@@ -50,6 +53,9 @@ private:
     FDelegateHandle PhysicsCreated;
     TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
     FVehicleInputRateConfig DefaultSteering;
-    float KeyboardReturnTime = 0.f;
+    void SetSteeringAwake(bool bAwake);
+    float PreviousSteering = 0.f;
+    float SteeringAwakeTime = 0.f;
+    bool bHoldingAwake = false;
     bool bReverse = false;
 };

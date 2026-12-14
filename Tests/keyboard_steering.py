@@ -83,8 +83,7 @@ def check():
     for fps, key in [(60, "D"), (60, "A"), (30, "D"), (120, "D")]:
         taps.append((yield from turn(world, tool, fps, key, .1)))
     held = yield from turn(world, tool, 60, "D", .4)
-    # The arrow keys keep the original curve. Compare the same full-throttle
-    # turn to catch a delayed surge even if the final headings look similar.
+    # Arrow keys and A/D share the same digital steering ramp.
     reference = yield from turn(world, tool, 60, "Right", .4)
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()
@@ -94,8 +93,8 @@ def check():
     # A correction should register promptly without becoming a sharp turn.
     assert all(3 < angle < 9 and path > 1.5 and 4 < final < 15 for angle, path, final, _ in taps), taps
     assert abs(taps[0][0] - taps[1][0]) < 1
-    assert held[1] > reference[1] > 20 and held[0] > taps[0][0], (held, reference)
-    assert held[3] < reference[3], (held, reference)
+    assert held[1] > 20 and held[0] > taps[0][0] and held[3] < 25, held
+    assert all(abs(a-b) < 1 for a, b in zip(held, reference)), (held, reference)
     ue.log("B74 STEERING CHECK PASSED")
 
 
