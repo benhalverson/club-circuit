@@ -6,7 +6,9 @@
 
 #if defined(_WIN32)
 #if defined(FLYSKY_PROBE)
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include "Windows/WindowsHWrapper.h"

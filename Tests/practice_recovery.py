@@ -144,6 +144,7 @@ def check():
     assert not tool.is_marshalling(), "Acquisition loss did not revoke authorization"
     tool.return_to_editor()
     assert "0 completed laps" in tool.run_summary()
+    assert "2 recoveries" in tool.run_summary() and "delay 0.5 s" in tool.run_summary()
     assert game.delete_game_in_slot(tool.last_run_slot(),0)
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()

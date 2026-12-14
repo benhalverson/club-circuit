@@ -73,7 +73,7 @@ TOptional<FCarpetSketch> PracticeRecovery::FindPose(const FCarpetLayout& Layout,
         FCarpetSketch Pose;
         Pose.bHasStart = true;
         Pose.Yaw = FVector(Reverse ? -Direction : Direction,0).Rotation().Yaw;
-        for (int32 J=0; J<2+Section->Width()/2.; ++J)
+        for (int32 J=0; J<FMath::Min(176.,2+Section->Width()/2.); ++J)
         {
             const double Y = Offset + ((J+1)/2)*4.*(J%2 ? -1. : 1.);
             if (Y<Left || Y>Right) continue;

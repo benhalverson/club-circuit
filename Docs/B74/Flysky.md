@@ -18,6 +18,13 @@ Open the test straight with `./Play-B74.ps1 -Flysky` or press **N** while drivin
 | U | Request activation, cancel a pending request or return to keyboard/Xbox. Works with setup closed. |
 | C | Start or restart calibration in setup. Driving input is suppressed during capture. |
 | Enter | Record the requested position. |
+| H | Assign Marshal. Press a spare transmitter button. |
+| G | Assign Retry section. Press a different transmitter button. |
+| Delete | Clear the assignment selected with H or G. |
+
+After calibration, open **N** and watch **Down** as you press and release a spare button. To assign or reassign it, use **H** or **G**, then press that button alone. Repeat the same shortcut to cancel. Button numbers come from DirectInput. The two assignments are saved with this transmitter and model and work across tracks and setups.
+
+Only a fresh press after radio activation triggers a recovery. Retry works in section and jump practice. Marshal works in timed practice and keeps the lap running. Both actions keep the current radio authorization through the reset. After a physical disconnect or acquisition loss, release the controls and press **U** again.
 
 Use a simulator profile with full intended travel, centered trim and linear response. Skip calibration if the saved ranges are correct. Press **C**, then **Enter** once at each position. Release both, turn fully left, turn fully right, center and pull full throttle, push full brake, then release both to save. Move only the requested control. Direction and travel come from these samples. The trigger may use one bidirectional axis or separate axes.
 

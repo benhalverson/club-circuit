@@ -1,0 +1,65 @@
+#include "PracticeRecovery.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "JumpGeometry.h"
+#include "Components/SplineComponent.h"
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPracticeRecoveryTest, "ClubCircuit.Carpet.PracticeRecovery",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPracticeRecoveryTest::RunTest(const FString& Parameters)
+{
+    auto Layout = FCarpetLayout::Demo();
+    auto& S = Layout.Sketch;
+    FCarpetGeometry Lane;
+    Lane.Build(Layout, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());
+    const auto& Path = Lane.Paths[0];
+    double Distance;
+    S.LoopKey = Path.NearestKey({-350,450}, Distance);
+    S.bTimingLoop = true;
+    for (bool Reverse : {false,true})
+    {
+        S.bReverseLoop = Reverse;
+        const auto Loop = FTimingLoop::Resolve(S,Lane);
+        if (!TestTrue(TEXT("Closed lane"), Loop.IsSet())) return false;
+        const auto Anchor = Loop->Center + Loop->Forward*70;
+        auto Pose = PracticeRecovery::FindPose(Layout,Lane,*Loop,Anchor);
+        TestTrue(TEXT("Return in race direction"), Pose && Pose->Start.Equals(Anchor,.1) &&
+            (CarpetRail::Buggy(*Pose).Forward|Loop->Forward)>.999);
+        auto& Dot = Layout.Barriers.AddDefaulted_GetRef();
+        Dot.Configure(int32(EBarrierKind::Dot),Anchor,0,false);
+        Pose = PracticeRecovery::FindPose(Layout,Lane,*Loop,Anchor);
+        TestTrue(TEXT("Clear the obstacle without advancing or crossing the loop"), Pose &&
+            FJumpValidation::PoseError(Layout,*Pose).IsEmpty() &&
+            ((Pose->Start-Anchor)|Loop->Forward)<.1 && ((Pose->Start-Loop->Center)|Loop->Forward)>0);
+        Layout.Barriers.Reset();
+        FPracticeClock Clock;
+        Clock.Start(*Loop,Lane);
+        auto* Run = NewObject<UPracticeRun>();
+        Run->Begin(Layout,TEXT("recovery test"));
+        const int32 N = Path.Points.Num()-1;
+        double Time = 0;
+        for (int32 I=0; I<=N*2; ++I)
+        {
+            const auto Position = Path.Points[Reverse ? N-I%N : I%N];
+            Clock.Step({Time,Position,1000},Lane,*Run);
+            if (I==N)
+            {
+                const double Started = Clock.LapStart;
+                Clock.Step({Time+.01,FVector2D(2500,0),1000},Lane,*Run);
+                TestTrue(TEXT("Remember the last on-course position"), Clock.LastOnCourse() &&
+                    Clock.LastOnCourse()->Equals(Position,.1));
+                Clock.MarshalAt(Position,Lane,Reverse);
+                Time += 3.;
+                Clock.Step({Time,Position,0},Lane,*Run);
+                TestTrue(TEXT("Marshal retains live lap"), Started>=0 && Clock.LapStart==Started && Run->Laps.IsEmpty());
+            }
+            Time += .02;
+        }
+        TestTrue(TEXT("Lap includes the recovery delay"), Run->Laps.Num()==1 &&
+            FMath::IsNearlyEqual(Run->Laps[0].Duration, N*.02+3., 1.e-6));
+    }
+    return true;
+}
+#endif

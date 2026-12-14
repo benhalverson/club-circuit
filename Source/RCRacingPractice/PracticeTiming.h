@@ -36,7 +36,7 @@ class UPracticeRun : public USaveGame
 {
     GENERATED_BODY()
 public:
-    UPROPERTY() int32 Version = 1;
+    UPROPERTY() int32 Version = 2;
     UPROPERTY() FGuid Id;
     UPROPERTY() FGuid LayoutId;
     UPROPERTY() FString LayoutName;

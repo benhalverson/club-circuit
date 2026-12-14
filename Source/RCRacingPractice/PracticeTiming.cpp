@@ -30,6 +30,7 @@ FString UPracticeRun::Slot() const
 FString UPracticeRun::Summary() const
 {
     FString Text = FString::Printf(TEXT("%s   ·   %.3f s   ·   %d completed laps"), *LayoutName, Duration, Laps.Num());
+    Text += FString::Printf(TEXT("\nMarshal delay %.1f s   ·   %d recoveries"), MarshalDelay, Recoveries.Num());
     for (const auto& Lap : Laps)
         Text += FString::Printf(TEXT("\nLap %d     %.3f s"), Lap.Number, Lap.Duration);
     return Text;

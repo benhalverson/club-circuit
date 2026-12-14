@@ -91,6 +91,14 @@ Choose **Drive**. The first forward crossing starts lap one. The clock uses inte
 
 **End Run** or **E** saves the session and shows numbered completed laps. Each local `Saved/SaveGames/PracticeRun_<id>.sav` contains start and end times in UTC, simulated duration, layout ID and revision, direction, starting setup and lap times. Steering settings are locked during timed runs. The unfinished lap is omitted. `-CarpetTest` uses separate run slots. `ClubCircuit.Carpet.PracticeTiming` covers directional crossings, shortcuts and saved results.
 
+### Retry a section or marshal a timed run
+
+Select **Section**, click at the approach and drag in the direction the buggy should face. **Test section** works before the layout is finished and on closed circuits. Save the layout to remember the mark. **Delete** removes it. **T**, **Retry** or the assigned radio button puts a fresh buggy at that mark with the same car settings and camera. Jump practice uses its own approach. Section and jump attempts never create lap records.
+
+In **Timing loop**, adjust the remembered marshal delay from 0 to 30 seconds in half-second steps. The default is 3 seconds. Start a timed drive and choose **Marshal** or press its assigned transmitter button. The current lap continues through the countdown. Release steering, throttle, brake and handbrake before the upright buggy returns to a clear spot on the same lane. The run stores the selected delay and recovery events. If no nearby placement is clear, the car stays where it is.
+
+See [radio setup](Docs/B74/Flysky.md) to assign the two controls. For the automated checks use `ClubCircuit.Carpet`, then the PIE arguments below with `Tests/practice_recovery.py`, `-CarpetTest` and `-FlyskyFixture`. Repeat in a new process with `-RecoveryReopen` to verify saved assignments and delay.
+
 ### Windows carpet checks
 
 The interaction test times 50 demo handle moves after five warmups. Add `"-CarpetBenchmark"` alongside `"-NullRHI"` below to enforce the local targets of 8 ms median and 16.67 ms at the 95th percentile. Search the log for `Demo drag ms` to see both timings.
