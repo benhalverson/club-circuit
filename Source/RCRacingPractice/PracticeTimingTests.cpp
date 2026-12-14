@@ -72,6 +72,8 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
     }
     auto NorCal = FCarpetLayout::NorCalCCW();
     Lane.Build(NorCal, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());
+    for (int I=-120; I<=125; ++I)
+        TestTrue(TEXT("No gap between bank and flat straight"), Lane.OnCourse({-NorCal.Room.X*.5+I,0}));
     TestTrue(TEXT("Bank counts"), Lane.OnCourse({-NorCal.Room.X*.5-4*CmPerFoot,0}));
     TestFalse(TEXT("Beyond bank invalidates"), Lane.OnCourse({-NorCal.Room.X*.5-NorCal.Lane-1,0}));
     return true;
