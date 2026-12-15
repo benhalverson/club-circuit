@@ -177,6 +177,18 @@ namespace
                 FScopeLock Guard(&Bridge->Lock);
                 Settings=Bridge->Settings;
             }
+            // Apply to per-vehicle wheel state, never to the shared Blueprint
+            // config or surface material. Rebase on the configured values each
+            // step so recovery and setup reloads cannot compound the ratios.
+            for (int I=0;I<4;++I)
+            {
+                auto& Wheel=PVehicle->Wheels[I];
+                const auto Response=Settings.tires[I/2].Response();
+                const auto& Stock=Wheel.Setup();
+                Wheel.FrictionMultiplier=Stock.FrictionMultiplier*Response.grip;
+                Wheel.CorneringStiffness=Stock.CorneringStiffness*Response.cornering;
+                Wheel.LateralSlipGraphMultiplier=Stock.LateralSlipGraphMultiplier*Response.cornering;
+            }
             auto& Model=SteeringModel;
             const auto& Servo=Settings.power.servo;
             Model.cal.speed=Servo.speed*Servo.volts/7.4;

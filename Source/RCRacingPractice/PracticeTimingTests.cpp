@@ -33,6 +33,8 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         !A->Laps[2].bValid && !A->Laps[3].bValid && A->Laps[4].bValid);
     TestTrue(TEXT("Save first"), UGameplayStatics::SaveGameToSlot(A, A->Slot(), 0));
     Setup.leftEPA = 70;
+    Setup.tires[0].glued = true;
+    Setup.tires[1].tread = B74::Tread::FuzzRear;
     Layout.Sketch.LapRange = {5., 60.};
     auto* B = NewObject<UPracticeRun>();
     B->Begin(Layout, TEXT("B"));
@@ -42,6 +44,13 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
     B->EndedUtc = FDateTime::UtcNow();
     TestTrue(TEXT("Save second"), UGameplayStatics::SaveGameToSlot(B, B->Slot(), 0));
     const auto* First = UPracticeRun::Read(A->Slot());
+    const auto* Second = UPracticeRun::Read(B->Slot());
+    TestTrue(TEXT("Reopened reports preserve both tire pairs across garage edits"),
+        First && Second &&
+        First->SetupFields.FindRef(TEXT("Rear tread"))==TEXT("Mezzo yellow U6891") &&
+        Second->SetupFields.FindRef(TEXT("Rear tread"))==TEXT("Fuzz Bite LP pink 3152-101021") &&
+        First->SetupFields.FindRef(TEXT("Front sidewall glue"))==TEXT("Off") &&
+        Second->SetupFields.FindRef(TEXT("Front sidewall glue"))==TEXT("On"));
     TestTrue(TEXT("Only post-stripe marshals count toward the session"), First &&
         First->Recoveries.Num()==1 && First->Recoveries[0].At==2. &&
         First->OutLapRecoveries.Num()==1 && First->OutLapRecoveries[0].At==2.);
@@ -51,6 +60,12 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         First->LapRange.Minimum == 11. && First->LayoutRevision == B->LayoutRevision &&
         First->Laps.Num() == 5 && !First->Laps[2].bValid && !First->Laps[2].Reason.IsEmpty());
     UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    B74::Setup Factory;
+    for (const auto& Pair:B74TireFields(Factory)) A->SetupFields.Remove(Pair.Key);
+    TestTrue(TEXT("Save pre-tire practice report"), UGameplayStatics::SaveGameToSlot(A,A->Slot(),0));
+    const auto* Prior = UPracticeRun::Read(A->Slot());
+    TestTrue(TEXT("Fixed-tire v3 runs match the current stock setup"),
+        First && Prior && Prior->SetupFields.OrderIndependentCompareEqual(First->SetupFields));
     auto* Tool = World->SpawnActor<ACarpetEditor>();
     {
         auto UI = SNew(SCarpetOverlay).Editor(Tool);
@@ -71,6 +86,8 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         const auto Text = Captions();
         TestTrue(TEXT("Both reports rendered"), Text.Contains(TEXT("11–240 s")) && Text.Contains(TEXT("5–60 s")) &&
             Text.Contains(TEXT("Invalid · Below minimum")) && Text.Contains(TEXT("Lap 5     11.000 s     Fastest")) &&
+            Text.Contains(TEXT("Rear tread    Mezzo yellow U6891")) &&
+            Text.Contains(TEXT("Rear tread    Fuzz Bite LP pink 3152-101021")) &&
             Text.Contains(TEXT("Left EPA %    70")));
     }
     World->DestroyWorld(false);

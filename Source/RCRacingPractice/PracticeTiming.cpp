@@ -1,4 +1,5 @@
 #include "PracticeTiming.h"
+#include "B74Board.h"
 #include "PracticeStats.h"
 #include "Kismet/GameplayStatics.h"
 #include "CarpetRailGeometry.h"
@@ -37,16 +38,17 @@ FString UPracticeRun::Slot() const
     return SlotPrefix() + Id.ToString();
 }
 
-UPracticeRun* UPracticeRun::Read(const FString& SlotName)
+UPracticeRun* UPracticeRun::Read(const FString& RunSlot)
 {
     FGuid Expected;
-    if (!SlotName.StartsWith(SlotPrefix()) || !FGuid::ParseExact(SlotName.RightChop(SlotPrefix().Len()),
+    if (!RunSlot.StartsWith(SlotPrefix()) || !FGuid::ParseExact(RunSlot.RightChop(SlotPrefix().Len()),
         EGuidFormats::Digits, Expected)) return nullptr;
-    auto* Run = Cast<UPracticeRun>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
+    auto* Run = Cast<UPracticeRun>(UGameplayStatics::LoadGameFromSlot(RunSlot, 0));
     if (!Run || Run->Id != Expected || !Run->IsEnded() || Run->Version < 1 || Run->Version > 3 ||
         !Run->LapRange.IsValid()) return nullptr;
     for (const auto& Lap : Run->Laps)
         if (!FMath::IsFinite(Lap.Duration) || Lap.Duration <= 0) return nullptr;
+    if (Run->Version == 3) RestoreFactoryTires(Run->SetupFields);
     return Run;
 }
 

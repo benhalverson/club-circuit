@@ -6,13 +6,63 @@ namespace
 bool TestSession() { return FParse::Param(FCommandLine::Get(),TEXT("CarpetTest")); }
 FString Slot() { return TestSession()?TEXT("B74BoardTest"):TEXT("B74Board"); }
 bool UseSlot() { return !TestSession() || FParse::Param(FCommandLine::Get(),TEXT("BoardFixture")); }
+FString TireSlot(int Index) { return Slot()+(Index==0?TEXT("_TiresA"):TEXT("_TiresB")); }
+}
+
+TMap<FString,FString> B74TireFields(B74::Setup& Setup)
+{
+    TMap<FString,FString> Result;
+    for (const auto& Field:B74Fields(Setup))
+        if (!Field.Options.IsEmpty()) Result.Add(Field.Key,Field.SerializedValue());
+    return Result;
+}
+
+bool UB74TireSet::Store(int Index, B74::Setup& Setup)
+{
+    if (!UseSlot() || Index<0 || Index>1) return false;
+    auto* Set=NewObject<UB74TireSet>();
+    Set->Assemblies=B74TireFields(Setup);
+    return UGameplayStatics::SaveGameToSlot(Set,TireSlot(Index),0);
+}
+
+bool UB74TireSet::Recall(int Index, B74::Setup& Setup)
+{
+    if (!UseSlot() || Index<0 || Index>1) return false;
+    const auto* Set=Cast<UB74TireSet>(UGameplayStatics::LoadGameFromSlot(TireSlot(Index),0));
+    if (!Set) return false;
+    auto Candidate=Setup;
+    for (const auto& Field:B74Fields(Candidate))
+        if (!Field.Options.IsEmpty() && !Field.Assign(Set->Assemblies.FindRef(Field.Key))) return false;
+    Setup=Candidate;
+    return true;
+}
+
+void RestoreFactoryTires(TMap<FString,FString>& Snapshot)
+{
+    // Before selectable tires, every run used the same carpet assemblies.
+    // Leave description-only history and partially populated tire data alone.
+    if (Snapshot.IsEmpty() || Snapshot.Contains(TEXT("Front tread")) ||
+        Snapshot.Contains(TEXT("Rear tread"))) return;
+    B74::Setup Stock;
+    for (const auto& Pair:B74TireFields(Stock))
+        if (!Snapshot.Contains(Pair.Key)) Snapshot.Add(Pair.Key,Pair.Value);
+}
+
+FString B74HardwareValue(const FString& Key,const FString& Value)
+{
+    // Early v4 builds named the default hardware after one tread.
+    if ((Key==TEXT("Front wheel") && Value==TEXT("Mono 3353W")) ||
+        (Key==TEXT("Rear wheel") && Value==TEXT("Mono 3348W")) ||
+        ((Key==TEXT("Front insert") || Key==TEXT("Rear insert")) && Value==TEXT("Open cell")))
+        return TEXT("As supplied");
+    return Value;
 }
 
 bool UB74BoardSave::Restore(B74::Setup& Setup) const
 {
     const bool HasMounts=Holes.Num()==2 && Spacers.Num()==2;
     const bool Legacy=Version==1 && Holes.IsEmpty() && Spacers.IsEmpty();
-    if ((Legacy || (HasMounts && Version>=1 && Version<=3)) && Revision.IsValid() &&
+    if ((Legacy || (HasMounts && Version>=1 && Version<=4)) && Revision.IsValid() &&
         Links.Num()==4 && Collars.Num()==4 &&
         Left>=0 && Left<=108 && Right>=0 && Right<=107)
     {
@@ -22,9 +72,18 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
             for (int I=0;I<2;++I) Candidate.suspension.front[I]={Holes[I],Spacers[I]};
         B74::Reading Reading;
         bool Valid=true;
-        if (Version==3)
+        if (Version>=3)
             for (auto& Field:B74Fields(Candidate))
-                if (const auto* Value=Power.Find(Field.Key)) Valid &= Field.Assign(*Value);
+            {
+                const auto* Value=Power.Find(Field.Key);
+                if (!Field.Options.IsEmpty())
+                {
+                    if (Version==3) continue;
+                    if (!Value) return false;
+                }
+                if (!Value) continue;
+                Valid &= Field.Assign(B74HardwareValue(Field.Key,*Value));
+            }
         if (Valid && B74::Settle(Candidate,Reading))
         {
             Setup=Candidate;
@@ -100,7 +159,7 @@ bool SaveB74Setup(const B74::Setup& Setup)
     B74::Reading Reading;
     if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
     auto* Data=NewObject<UB74BoardSave>();
-    Data->Version=3;
+    Data->Version=4;
     Data->CapturePower(Setup);
     Data->Revision=FGuid::NewGuid();
     Data->Left=Setup.leftEPA;

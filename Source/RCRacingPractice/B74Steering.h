@@ -6,6 +6,7 @@
 #include <cmath>
 #include <array>
 #include "B74Power.h"
+#include "B74Tires.h"
 
 namespace B74
 {
@@ -115,6 +116,7 @@ struct Setup
     bool innerHole=false;
     SuspensionSetup suspension{};
     Power power{};
+    TireAssembly tires[2]={{Tread::PinSwag},{Tread::Mezzo}};
 };
 
 // Provisional until measured at 7.4 V. No load feedback in this model.

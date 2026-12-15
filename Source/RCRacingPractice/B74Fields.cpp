@@ -13,6 +13,17 @@ FString FB74Field::SerializedValue() const
 
 FString FB74Field::Value() const
 {
+    if (Flag) return Options[*Flag?1:0].Name;
+    if (Part)
+    {
+        for (const auto& Option:Options) if (Option.Part==*Part) return Option.Name;
+        return {};
+    }
+    if (Pattern)
+    {
+        for (const auto& Option:Options) if (Option.Pattern==*Pattern) return Option.Name;
+        return {};
+    }
     if (Mount) return *Mount==B74::Mount::Chassis?TEXT("1"):TEXT("0");
     if (Label) return UTF8_TO_TCHAR(Label->c_str());
     if (Fallback>=-1 && *Number==-1) return TEXT("?");
@@ -21,6 +32,15 @@ FString FB74Field::Value() const
 
 bool FB74Field::Assign(const FString& Text) const
 {
+    if (!Options.IsEmpty())
+    {
+        const int Index=Options.IndexOfByPredicate([&](const FB74Option& Option){return Option.Name==Text;});
+        if (Index==INDEX_NONE) return false;
+        if (Pattern) *Pattern=Options[Index].Pattern;
+        else if (Part) *Part=Options[Index].Part;
+        else *Flag=Index!=0;
+        return true;
+    }
     if (Label)
     {
         if (Text.Len()>256 || Text.Contains(TEXT("\n")) || Text.Contains(TEXT("\r"))) return false;
@@ -99,6 +119,37 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
         Number(*FString::Printf(TEXT("Tile %d mm"),I+1),W.x,B74::Ballast::Rear,B74::Ballast::Front);
         Fields.Add(FB74Field{Panel,FString::Printf(TEXT("Tile %d chassis"),I+1),
             nullptr,nullptr,0,1,1,-2,true,&W.mount});
+    }
+    for (int I=0;I<2;++I)
+    {
+        auto& Tire=S.tires[I];
+        Panel=I?EB74Panel::RearTires:EB74Panel::FrontTires;
+        const FString Prefix=I?TEXT("Rear "):TEXT("Front ");
+        auto& Tread=Fields.Emplace_GetRef(FB74Field{Panel,Prefix+TEXT("tread")});
+        Tread.Pattern=&Tire.tread;
+        for (const auto& Product:B74::TireCatalog)
+            if (Product.front==(I==0))
+                Tread.Options.Add(FB74Option{UTF8_TO_TCHAR(Product.name),Product.tread});
+        auto Choice=[&](const TCHAR* Key,bool& Flag,const TCHAR* Stock,const TCHAR* Alternative) {
+            auto& F=Fields.Emplace_GetRef(FB74Field{Panel,Prefix+Key});
+            F.Flag=&Flag;
+            F.Options={{Stock},{Alternative}};
+        };
+        Choice(TEXT("compound"),Tire.firm,TEXT("As listed"),TEXT("Firm (sim)"));
+        auto Hardware=[&](const TCHAR* Key,B74::TirePart& Item,const auto& Options) {
+            auto& F=Fields.Emplace_GetRef(FB74Field{Panel,Prefix+Key});
+            F.Part=&Item;
+            for (const auto& Option:Options)
+            {
+                auto& Entry=F.Options.Emplace_GetRef();
+                Entry.Name=UTF8_TO_TCHAR(Option.name);
+                Entry.Part=Option.part;
+            }
+        };
+        Hardware(TEXT("insert"),Tire.insert,B74::Inserts[I]);
+        Hardware(TEXT("wheel"),Tire.wheel,B74::Wheels[I]);
+        Choice(TEXT("preparation"),Tire.scrubbed,TEXT("Fresh"),TEXT("Scrubbed"));
+        Choice(TEXT("sidewall glue"),Tire.glued,TEXT("Off"),TEXT("On"));
     }
     return Fields;
 }

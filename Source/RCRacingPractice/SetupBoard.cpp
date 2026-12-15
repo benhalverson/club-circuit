@@ -221,6 +221,7 @@ public:
         auto Tabs=Row();
         Button(Tabs,TEXT("Suspension"),[this]{SelectPage(0);},[this]{return Page==0;});
         Button(Tabs,TEXT("Power"),[this]{SelectPage(1);},[this]{return Page==1;});
+        Button(Tabs,TEXT("Tires"),[this]{SelectPage(3);},[this]{return Page==3;});
         Button(Tabs,TEXT("Test"),[this]{SelectPage(2);},[this]{return Page==2;});
         auto RootColumn=Column;
         auto Section=[&](int Index) {
@@ -236,7 +237,10 @@ public:
         auto Cover=Row();
         Button(Cover,TEXT("Body on"),[this]{Shell=true;Refresh();},[this]{return Shell;});
         Button(Cover,TEXT("Body off"),[this]{Shell=false;Refresh();},[this]{return !Shell;});
-        Text([this] { return Page?TEXT("Select a marker · Drag B or a tile up to move forward"):TEXT("Drag to orbit · Right-drag to pan\nScroll to zoom · Drag a collar or link to adjust"); },FLinearColor(.74f,.83f,.92f),14);
+        Text([this] {
+            if (Page==3) return TEXT("Select a tire for each axle. The 3D tread is illustrative.");
+            return Page?TEXT("Select a marker · Drag B or a tile up to move forward"):TEXT("Drag to orbit · Right-drag to pan\nScroll to zoom · Drag a collar or link to adjust");
+        },FLinearColor(.74f,.83f,.92f),14);
         Section(0);
         auto Axles=Row();
         auto Sides=Row();
@@ -404,6 +408,39 @@ public:
         for (int I=0;I<4;++I) Text([this,I]{
             return FString::Printf(TEXT("%s   %.1f g    %.2f mm    %+.2f°"),CornerNames[I],Current.load[I]/.0098,Current.height[I],Current.camber[I]);
         },FLinearColor::White,15);
+        Section(3);
+        auto TireAxles=Row();
+        for (int I=0;I<2;++I) Button(TireAxles,I?TEXT("Rear"):TEXT("Front"),
+            [this,I]{Axle=I;},[this,I]{return Axle==I;});
+        Text([]{return TEXT("Carpet response is provisional. Firm overrides the listed compound for this axle.");},Amber,14);
+        auto Sets=Row();
+        for (int I=0;I<2;++I)
+        {
+            Button(Sets,I?TEXT("Save pair B"):TEXT("Save pair A"),[this,I]{Editor->TireSet(I,true);});
+            Button(Sets,I?TEXT("Load B"):TEXT("Load A"),[this,I]{Editor->TireSet(I,false);});
+        }
+        auto TireColumn=Column;
+        for (int I=0;I<2;++I)
+        {
+            Column=SNew(SVerticalBox);
+            TireColumn->AddSlot().AutoHeight()[SNew(SBox).Visibility_Lambda([this,I]{
+                return Axle==I?EVisibility::Visible:EVisibility::Collapsed;
+            })[Column]];
+            for (const auto& F:FieldsForPage)
+            {
+                if (F.Panel!=(I?EB74Panel::RearTires:EB74Panel::FrontTires)) continue;
+                Text([Key=F.Key]{return Key;},BoardMint,15);
+                auto Line=Row();
+                int Count=0;
+                for (const auto& Option:F.Options)
+                {
+                    if (Count && Count%(F.Pattern?1:2)==0) Line=Row();
+                    ++Count;
+                    Button(Line,Option.Name,[this,Key=F.Key,Name=Option.Name]{ChangePower(Key,Name);},
+                        [F,Name=Option.Name]{return F.Value()==Name;});
+                }
+            }
+        }
         Section(2);
         Text([]{return TEXT("POWERTRAIN TEST    /    NOR-CAL");},BoardMint,17);
         auto Tests=Row();
@@ -469,7 +506,7 @@ public:
         if (!PC.IsValid() || !Stage.IsValid()) return Result;
         int W,H;
         PC->GetViewportSize(W,H);
-        if (!W || !H || Page==2) return Result;
+        if (!W || !H || Page==2 || Page==3) return Result;
         struct FTarget { B74::Point Position; int Index,Kind; };
         TArray<FTarget> Targets;
         if (Page==1)
@@ -765,9 +802,28 @@ void ACarpetEditor::ShowComparison()
     if (OpenBoard()) Board->SelectPage(2);
 }
 
+bool ACarpetEditor::TireSet(int32 Index,bool bSave)
+{
+    if (!Board) return false;
+    auto Candidate=Board->Draft;
+    const bool Success=bSave ? UB74TireSet::Store(Index,Candidate) :
+        UB74TireSet::Recall(Index,Candidate) && Board->ApplyPower(Candidate);
+    Board->Notice=bSave ? (Success?TEXT("Tire pair saved"):TEXT("Cannot save tire pair")) :
+        (Success?TEXT("Tire pair loaded into setup"):TEXT("Tire pair missing or invalid"));
+    return Success;
+}
+
 bool ACarpetEditor::ChangePower(const FString& Name,const FString& Value)
 {
-    if (Board && Board->Page!=1) Board->SelectPage(1);
+    if (Board)
+        for (const auto& Field:B74Fields(Board->Draft))
+            if (Field.Key==Name)
+            {
+                const int Page=Field.Options.IsEmpty()?1:3;
+                if (Board->Page!=Page) Board->SelectPage(Page);
+                if (Page==3) Board->Axle=Field.Panel==EB74Panel::RearTires;
+                break;
+            }
     return Board && Board->ChangePower(Name,Value);
 }
 

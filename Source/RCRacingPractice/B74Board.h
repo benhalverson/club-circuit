@@ -24,23 +24,46 @@ public:
     bool Restore(B74::Setup& Setup) const;
 };
 
-enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast };
+UCLASS()
+class UB74TireSet : public USaveGame
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY() TMap<FString,FString> Assemblies;
+    static bool Store(int Index, B74::Setup& Setup);
+    static bool Recall(int Index, B74::Setup& Setup);
+};
+
+enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast, FrontTires, RearTires };
+struct FB74Option
+{
+    FString Name;
+    B74::Tread Pattern=B74::Tread::PinSwag;
+    B74::TirePart Part=B74::TirePart::Supplied;
+};
 struct FB74Field
 {
     EB74Panel Panel;
-    FString Key; // Version 3 identifier, independent of UI copy.
+    FString Key; // Stable identifier, independent of UI copy.
     double* Number=nullptr;
     std::string* Label=nullptr;
     double Min=0, Max=0, Step=0, Fallback=-2;
     bool Integer=false;
     B74::Mount* Mount=nullptr;
     FString DisplayName;
+    B74::Tread* Pattern=nullptr;
+    B74::TirePart* Part=nullptr;
+    bool* Flag=nullptr;
+    TArray<FB74Option> Options;
     const FString& Caption() const { return DisplayName.IsEmpty()?Key:DisplayName; }
     FString Value() const;
     FString SerializedValue() const;
     bool Assign(const FString& Text) const;
 };
 TArray<FB74Field> B74Fields(B74::Setup& Setup);
+TMap<FString,FString> B74TireFields(B74::Setup& Setup);
+FString B74HardwareValue(const FString& Key,const FString& Value);
+void RestoreFactoryTires(TMap<FString,FString>& Snapshot);
 TMap<FString,FString> B74Snapshot(const B74::Setup& Setup);
 FString DescribeB74Setup(const B74::Setup& Setup,const FString& Identity);
 

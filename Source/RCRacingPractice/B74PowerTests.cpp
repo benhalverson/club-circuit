@@ -10,7 +10,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FB74SaveTest,"ClubCircuit.Carpet.Powertrain",
 
 bool FB74SaveTest::RunTest(const FString& Parameters)
 {
-    for (int Version:{1,2,3})
+    for (int Version:{1,2,3,4})
     {
         auto* Save=NewObject<UB74BoardSave>();
         Save->Version=Version;
@@ -29,8 +29,10 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
             Save->Spacers={1,2};
             Save->Holes={2,1};
         }
-        if (Version==3)
+        if (Version>=3)
         {
+            Stock.tires[0]={B74::Tread::FuzzFront,true,B74::TirePart::Supplied,B74::TirePart::Flex,false,true};
+            Stock.tires[1]={B74::Tread::MiniDart,false,B74::TirePart::ClosedCell,B74::TirePart::Schumacher,true,false};
             Stock.power.gear.pinion=26;
             Stock.power.weights[0]={5,1.00000000000001};
             Stock.power.weights[1]={5,13.00000000000001};
@@ -47,16 +49,40 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
             S.suspension.corner[3].collar==.25);
         TestTrue(TEXT("Retain ball studs"),S.suspension.front[0].hole==(Version==1?0:2) &&
             S.suspension.front[1].washers==(Version==1?0:2));
-        TestTrue(TEXT("Nor-Cal defaults"),S.power.gear.pinion==(Version==3?26:25) &&
+        TestTrue(TEXT("Nor-Cal defaults"),S.power.gear.pinion==(Version>=3?26:25) &&
             S.power.motor.timing==30 && S.power.battery.offset==0 && S.power.esc.brake==-1);
-        if (Version==3) TestTrue(TEXT("External reference"),S.power.radio.reference=="NB4 / carpet");
-        if (Version==3)
+        if (Version>=3) TestTrue(TEXT("External reference"),S.power.radio.reference=="NB4 / carpet");
+        if (Version>=3)
             TestTrue(TEXT("Touching tiles round trip exactly"),S.power.weights[0].x==Stock.power.weights[0].x &&
                 S.power.weights[1].x==Stock.power.weights[1].x);
         auto Snapshot=B74Snapshot(S);
+        if (Version<4)
+            TestTrue(TEXT("Legacy tire defaults"),S.tires[0].tread==B74::Tread::PinSwag &&
+                S.tires[1].tread==B74::Tread::Mezzo && !S.tires[0].glued);
+        else
+        {
+            TestTrue(TEXT("Independent tire assemblies"),S.tires[0].tread==B74::Tread::FuzzFront &&
+                S.tires[0].firm && S.tires[0].wheel==B74::TirePart::Flex && S.tires[0].glued &&
+                S.tires[1].tread==B74::Tread::MiniDart && S.tires[1].insert==B74::TirePart::ClosedCell &&
+                S.tires[1].wheel==B74::TirePart::Schumacher && S.tires[1].scrubbed &&
+                !S.tires[1].glued && S.tires[0].insert==B74::TirePart::Supplied);
+            S.tires[0].glued=false;
+            TestEqual(TEXT("Frozen tire preparation"),Snapshot.FindRef(TEXT("Front sidewall glue")),FString(TEXT("On")));
+            Loaded->Power.Add(TEXT("Front insert"),TEXT("Open cell"));
+            Loaded->Power.Add(TEXT("Front wheel"),TEXT("Mono 3353W"));
+            Loaded->Power.Add(TEXT("Rear wheel"),TEXT("Mono 3348W"));
+            TestTrue(TEXT("Early v4 default hardware keeps the rest of the setup"),Loaded->Restore(S) &&
+                S.tires[0].wheel==B74::TirePart::Supplied && S.tires[0].insert==B74::TirePart::Supplied &&
+                S.tires[1].wheel==B74::TirePart::Supplied && S.tires[1].insert==B74::TirePart::ClosedCell &&
+                S.power.gear.pinion==26);
+            Loaded->Power.Add(TEXT("Rear tread"),Snapshot.FindRef(TEXT("Front tread")));
+            TestFalse(TEXT("Reject a front tire on rear axle"),Loaded->Restore(S));
+            Loaded->Power.Remove(TEXT("Rear tread"));
+            TestFalse(TEXT("Reject incomplete tire assembly"),Loaded->Restore(S));
+        }
         S.power.gear.pinion=24;
         TestEqual(TEXT("Run values independent of later edits"),Snapshot.FindRef(TEXT("Pinion T")),
-            FString(Version==3?TEXT("26"):TEXT("25")));
+            FString(Version>=3?TEXT("26"):TEXT("25")));
     }
     auto* Comparison=NewObject<UB74Comparison>();
     auto& First=Comparison->Previous;
@@ -65,6 +91,20 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
     First.Settings=B74Snapshot({});
     First.Metrics.Init(1,B74::MetricCount);
     Second=First;
+    B74::Setup Factory;
+    for (const auto& Field:B74TireFields(Factory)) First.Settings.Remove(Field.Key);
+    TestTrue(TEXT("Legacy stock pass keeps stock tires"),Comparison->Notes().Contains(TEXT("Same setup")));
+    Second.Settings.Add(TEXT("Front sidewall glue"),TEXT("On"));
+    TestTrue(TEXT("Legacy tire change"),Comparison->Notes().Contains(TEXT("Off → On")) &&
+        !Comparison->Notes().Contains(TEXT("Multiple")));
+    Second.Settings.Add(TEXT("Front sidewall glue"),TEXT("Off"));
+    First=Second;
+    First.Settings.Add(TEXT("Front wheel"),TEXT("Mono 3353W"));
+    First.Settings.Add(TEXT("Rear wheel"),TEXT("Mono 3348W"));
+    First.Settings.Add(TEXT("Rear insert"),TEXT("Open cell"));
+    First.Settings.Add(TEXT("Front insert"),TEXT("Open cell"));
+    TestTrue(TEXT("Early v4 pass matches current stock"),Comparison->Notes().Contains(TEXT("Same setup")));
+    First=Second;
     Second.Settings.Add(TEXT("Pinion T"),TEXT("26"));
     TestTrue(TEXT("Legacy controller"),Comparison->Report().Contains(TEXT("Unknown")));
     Second.Settings.Add(TEXT("Tile 1 mm"),TEXT("-40"));

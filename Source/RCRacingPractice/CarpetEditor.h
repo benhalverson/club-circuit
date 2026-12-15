@@ -93,6 +93,7 @@ public:
     UFUNCTION(BlueprintPure, Category="Setup") TArray<double> BoardReadings() const;
     UFUNCTION(BlueprintCallable, Category="Setup") void BoardView(int32 View,bool bShell);
     UFUNCTION(BlueprintCallable, Category="Setup") bool ChangePower(const FString& Name,const FString& Value);
+    UFUNCTION(BlueprintCallable, Category="Setup") bool TireSet(int32 Index, bool bSave);
     UFUNCTION(BlueprintPure, Category="Setup") FString PowerValue(const FString& Name) const;
     UFUNCTION(BlueprintCallable, Category="Setup") bool PowertrainTest(int32 Mode);
     UFUNCTION(BlueprintPure, Category="Setup") FString PowerComparison() const;
