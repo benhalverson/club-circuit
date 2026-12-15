@@ -51,7 +51,7 @@ def corner(world, tool, tread):
         if x < 14 and entry is None:
             entry = (y, speed)
         if y >= 13:
-            assert 2 < x < 6
+            assert 2 < x < 6, (tread, x, y)
             break
         if x < 10:
             for i in (2,3):
@@ -66,7 +66,7 @@ def corner(world, tool, tread):
         steer = math.atan2(.929*curvature, 1-.384*abs(curvature))/math.radians(28)
         command(f"Input.+key Gamepad_LeftX {max(-1, min(1, steer)):.4f}")
         gas = "Gamepad_RightTriggerAxis"
-        command(f"Input.+key {gas} 1" if speed < (500 if index >= 2 else 185) else f"Input.-key {gas}")
+        command(f"Input.+key {gas} 1" if speed < (310 if index >= 2 else 185) else f"Input.-key {gas}")
     else:
         raise AssertionError("Missed the 90 exit")
     command("Input.-key Gamepad_RightTriggerAxis")
