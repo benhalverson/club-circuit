@@ -66,6 +66,14 @@ void UPracticeRun::CompleteLap(double Start, double Seconds, FString Reason)
     Laps.Add(MoveTemp(Lap));
 }
 
+void UPracticeRun::RecordMarshal(double Elapsed, double SessionStart, FVector2D From, FVector2D To)
+{
+    if (SessionStart < 0)
+        OutLapRecoveries.Add({TEXT("Marshal"),Elapsed,MarshalDelay,From,To});
+    else
+        Recoveries.Add({TEXT("Marshal"),FMath::Max(0.,Elapsed-SessionStart),MarshalDelay,From,To});
+}
+
 FString UPracticeRun::Statistics() const
 {
     const auto Stats = Practice::Calculate(Laps);
@@ -77,7 +85,9 @@ FString UPracticeRun::Statistics() const
         TEXT("%.3f s   ·   %d completed laps   ·   %d valid\nMarshal delay %.1f s   ·   %d recoveries\n"),
         *LayoutName, bReverse ? TEXT("Reverse") : TEXT("Forward"), *LayoutRevision.Left(8),
         *StartedUtc.ToString(TEXT("%Y-%m-%d %H:%M:%S")), *EndedUtc.ToString(TEXT("%Y-%m-%d %H:%M:%S")),
-        Duration, Laps.Num(), Stats.valid, MarshalDelay, Recoveries.Num());
+        Duration, CompletedCount(), Stats.valid, MarshalDelay, Recoveries.Num());
+    if (!OutLapRecoveries.IsEmpty())
+        Result += FString::Printf(TEXT("Out-lap recoveries   %d\n"),OutLapRecoveries.Num());
     Result += Version < 3 ? FString(TEXT("Valid range   Unrecorded (legacy run)")) :
         FString::Printf(TEXT("Valid range   %g–%g s"), LapRange.Minimum, LapRange.Maximum);
     Result += FString::Printf(TEXT("\n\nFastest   %s\nBest 3 consecutive   %s\nMean   %s\n")
@@ -216,6 +226,25 @@ double FPracticeClock::Station(const FPracticeCourse& Course, FVector2D P) const
     const double Key = Course.NearestKey(P);
     const int32 I = FMath::Clamp(Algo::UpperBound(Path.Keys, Key), 1, Arc.Num()-1);
     return FMath::Lerp(Arc[I-1], Arc[I], (Key-Path.Keys[I-1])/(Path.Keys[I]-Path.Keys[I-1]));
+}
+
+void FPracticeClock::Finish(UPracticeRun& Run, double Elapsed) const
+{
+    if (Run.IsEnded()) return;
+    Run.EndedUtc = FDateTime::UtcNow();
+    Run.Duration = TimedDuration(Elapsed);
+    if (SessionStart < 0)
+    {
+        Run.StartedUtc = Run.EndedUtc;
+        return;
+    }
+    const double End = FMath::Max(Elapsed, LastTime);
+    if (InvalidStart >= 0 && End > InvalidStart)
+    {
+        Run.CompleteLap(InvalidStart, End-InvalidStart, TEXT("Course interrupted · unfinished"));
+        Run.bInterruptedAtEnd = true;
+    }
+    for (auto& Lap : Run.Laps) Lap.Start -= SessionStart;
 }
 
 void FPracticeClock::Invalidate()

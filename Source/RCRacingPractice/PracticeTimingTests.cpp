@@ -21,6 +21,8 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
     A->Begin(Layout, TEXT("A"));
     B74::Setup Setup;
     A->SetupFields = B74Snapshot(Setup);
+    A->RecordMarshal(2.,-1.,{}, {});
+    A->RecordMarshal(12.,10.,{}, {});
     for (double Seconds : {16.016-5.016, 256.004-16.004, 10.999, 240.001, 16.016-5.016})
     {
         A->CompleteLap(A->Duration, Seconds);
@@ -40,6 +42,9 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
     B->EndedUtc = FDateTime::UtcNow();
     TestTrue(TEXT("Save second"), UGameplayStatics::SaveGameToSlot(B, B->Slot(), 0));
     const auto* First = UPracticeRun::Read(A->Slot());
+    TestTrue(TEXT("Only post-stripe marshals count toward the session"), First &&
+        First->Recoveries.Num()==1 && First->Recoveries[0].At==2. &&
+        First->OutLapRecoveries.Num()==1 && First->OutLapRecoveries[0].At==2.);
     TestTrue(TEXT("Actual setup, range, invalidation and original course survive"), First &&
         First->SetupFields.OrderIndependentCompareEqual(A->SetupFields) &&
         First->SetupFields.FindRef(TEXT("Left EPA %")) != B->SetupFields.FindRef(TEXT("Left EPA %")) &&
@@ -139,6 +144,14 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Interpolated period"), FMath::IsNearlyEqual(Run->Laps.Last().Duration, N*Interval, 1.e-6));
         Clock.Step({N*3*Interval+.02, FVector2D(2000,2000), 1000.}, Course, *Run);
         TestTrue(TEXT("A shortcut cannot complete the next lap"), Clock.LapStart < 0 && Run->Laps.Num() == 2);
+        auto* Interrupted = DuplicateObject<UPracticeRun>(Run, GetTransientPackage());
+        Clock.Finish(*Interrupted, Clock.LastTime);
+        const double FrozenDuration = Interrupted->Duration;
+        Clock.Finish(*Interrupted, Clock.LastTime+5.);
+        TestTrue(TEXT("End before stripe keeps the cut once across save retries"),
+            Interrupted->CompletedCount()==2 && Interrupted->Laps.Num()==3 &&
+            Interrupted->Duration==FrozenDuration && !Interrupted->Laps.Last().bValid &&
+            Interrupted->Laps.Last().Reason.Contains(TEXT("unfinished")));
         Run->EndedUtc = FDateTime::UtcNow();
         Run->Duration = Clock.LastTime;
         const FString Slot = TEXT("CarpetAutomation_") + Run->Id.ToString();

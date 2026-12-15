@@ -113,7 +113,7 @@ void SCarpetOverlay::RunHistory(FString First)
         if (!Run) { ++Unreadable; continue; }
         Runs.Add({Run->StartedUtc, FString::Printf(TEXT("%s UTC    ·    %s    ·    %s    ·    %d %s"),
             *Run->StartedUtc.ToString(TEXT("%Y-%m-%d %H:%M:%S")), *Run->LayoutName,
-            Run->bReverse ? TEXT("Reverse") : TEXT("Forward"), Run->Laps.Num(), Run->Laps.Num()==1 ? TEXT("lap") : TEXT("laps")), Slot});
+            Run->bReverse ? TEXT("Reverse") : TEXT("Forward"), Run->CompletedCount(), Run->CompletedCount()==1 ? TEXT("lap") : TEXT("laps")), Slot});
     }
     Runs.Sort([](const FEntry& A, const FEntry& B) { return A.Start > B.Start; });
     if (Unreadable)

@@ -53,7 +53,11 @@ public:
     UPROPERTY() double Duration = 0;
     UPROPERTY() double MarshalDelay = 3.;
     UPROPERTY() TArray<FPracticeLap> Laps;
+    UPROPERTY() bool bInterruptedAtEnd = false;
+    int32 CompletedCount() const { return Laps.Num() - (bInterruptedAtEnd && !Laps.IsEmpty() ? 1 : 0); }
     UPROPERTY() TArray<FRecoveryEvent> Recoveries;
+    UPROPERTY() TArray<FRecoveryEvent> OutLapRecoveries;
+    void RecordMarshal(double Elapsed, double SessionStart, FVector2D From, FVector2D To);
 
     void Begin(const FCarpetLayout& Layout, FString Identity);
     void CompleteLap(double Start, double Seconds, FString Reason = {});
@@ -100,6 +104,7 @@ public:
     FString Status(double Elapsed, const UPracticeRun& Run) const;
     double LastTime = 0;
     double SessionStart = -1;
+    void Finish(UPracticeRun& Run, double Elapsed) const;
     double TimedDuration(double Elapsed) const
     {
         return SessionStart < 0 ? 0. : FMath::Max(Elapsed, LastTime) - SessionStart;
