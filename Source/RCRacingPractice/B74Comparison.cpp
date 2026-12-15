@@ -122,11 +122,7 @@ FString UB74Comparison::Notes() const
     TArray<FString> Differences;
     // Pre-tire power passes always ran the factory carpet assemblies.
     auto PriorSettings=Previous.Settings;
-    if (!PriorSettings.Contains(TEXT("Front tread")) && !PriorSettings.Contains(TEXT("Rear tread")))
-    {
-        B74::Setup Stock;
-        PriorSettings.Append(B74TireFields(Stock));
-    }
+    RestoreFactoryTires(PriorSettings);
     for (const auto& Pair:Current.Settings)
     {
         if (Pair.Key.StartsWith(TEXT("Tile "))) continue;

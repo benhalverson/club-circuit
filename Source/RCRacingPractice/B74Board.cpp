@@ -37,6 +37,17 @@ bool UB74TireSet::Recall(int Index, B74::Setup& Setup)
     return true;
 }
 
+void RestoreFactoryTires(TMap<FString,FString>& Snapshot)
+{
+    // Before selectable tires, every run used the same carpet assemblies.
+    // Leave description-only history and partially populated tire data alone.
+    if (Snapshot.IsEmpty() || Snapshot.Contains(TEXT("Front tread")) ||
+        Snapshot.Contains(TEXT("Rear tread"))) return;
+    B74::Setup Stock;
+    for (const auto& Pair:B74TireFields(Stock))
+        if (!Snapshot.Contains(Pair.Key)) Snapshot.Add(Pair.Key,Pair.Value);
+}
+
 FString B74HardwareValue(const FString& Key,const FString& Value)
 {
     // Early v4 builds named the default hardware after one tread.

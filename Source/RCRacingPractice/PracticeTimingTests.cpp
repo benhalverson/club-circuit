@@ -60,6 +60,12 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         First->LapRange.Minimum == 11. && First->LayoutRevision == B->LayoutRevision &&
         First->Laps.Num() == 5 && !First->Laps[2].bValid && !First->Laps[2].Reason.IsEmpty());
     UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    B74::Setup Factory;
+    for (const auto& Pair:B74TireFields(Factory)) A->SetupFields.Remove(Pair.Key);
+    TestTrue(TEXT("Save pre-tire practice report"), UGameplayStatics::SaveGameToSlot(A,A->Slot(),0));
+    const auto* Prior = UPracticeRun::Read(A->Slot());
+    TestTrue(TEXT("Fixed-tire v3 runs match the current stock setup"),
+        First && Prior && Prior->SetupFields.OrderIndependentCompareEqual(First->SetupFields));
     auto* Tool = World->SpawnActor<ACarpetEditor>();
     {
         auto UI = SNew(SCarpetOverlay).Editor(Tool);

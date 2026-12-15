@@ -1,4 +1,5 @@
 #include "PracticeTiming.h"
+#include "B74Board.h"
 #include "PracticeStats.h"
 #include "Kismet/GameplayStatics.h"
 #include "CarpetRailGeometry.h"
@@ -47,6 +48,7 @@ UPracticeRun* UPracticeRun::Read(const FString& RunSlot)
         !Run->LapRange.IsValid()) return nullptr;
     for (const auto& Lap : Run->Laps)
         if (!FMath::IsFinite(Lap.Duration) || Lap.Duration <= 0) return nullptr;
+    if (Run->Version == 3) RestoreFactoryTires(Run->SetupFields);
     return Run;
 }
 
