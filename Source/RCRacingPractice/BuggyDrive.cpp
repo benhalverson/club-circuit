@@ -4,6 +4,7 @@
 #include "DrivingHelp.h"
 #include "B74SetupIdentity.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "PhysicsEngine/BodyInstance.h"
@@ -151,6 +152,8 @@ namespace
         bool bRadioEndpoints=false;
         double Lateral[4]{};
         FJumpStep InProgress;
+        FVector PreviousVelocity=FVector::ZeroVector;
+        float PreviousStepSeconds=0;
         float StepSeconds=0;
         bool bBaseline = false;
         double Clock = 0;
@@ -190,10 +193,15 @@ namespace
             if (B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel))
             {
                 Model.pose=Fitted;
+                float StockLoad[4]{};
                 for (int I=0;I<4;++I)
                 {
                     auto& Wheel=PVehicle->Wheels[I];
-                    if (!Wheel.InContact()) continue;
+                    // Chaos has already replaced InContact with the sign
+                    // of the stock load. A rebounding wheel may still be on
+                    // the carpet and needs the fitted load and force clamp.
+                    if (!WheelState.TraceResult[I].bBlockingHit) continue;
+                    StockLoad[I]=Wheel.GetWheelLoadForce();
                     // Replace only the elastic term of the force-based Chaos
                     // spring, keeping its damper and anti-roll bar. N to cN.
                     const auto& Spring=PVehicle->GetSuspension(I);
@@ -204,13 +212,15 @@ namespace
                     // through the wishbones. Unloaded tires cannot pull down.
                     double Normal=FMath::Max(0.,Spring.GetSuspensionForce()+Delta+Lateral[I]*Path.slope);
                     AddForceAtPosition(VehicleState.VehicleUpAxis*(Normal-Spring.GetSuspensionForce()),
-                        WheelState.WheelWorldLocation[I]);
+                        WheelState.WheelWorldLocation[I]+Spring.Setup().SuspensionForceOffset);
                     Wheel.SetWheelLoadForce(Normal);
                 }
+                BalanceRollBars(StockLoad);
             }
             else Model.failed=true;
             for (int32 I=0; I<4; ++I)
                 PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
+            UpdateContactPatches();
             if (Recorder)
             {
                 // Publish a complete substep atomically. The game thread
@@ -224,6 +234,19 @@ namespace
                     Sample.LoadN.Add(.01*PVehicle->Wheels[I].GetWheelLoadForce());
                     Sample.CamberDegrees.Add((I%2?-1:1)*FMath::Asin(B74::Axle(W).z)/B74::Rad);
                     Sample.RollCenterMM.Add(B74::Reaction(I,Settings.suspension,W).centerHeight);
+                    const auto& Wheel=PVehicle->Wheels[I];
+                    float Slip=0;
+                    if (WheelState.TraceResult[I].bBlockingHit)
+                    {
+                        // Use the same patch velocity as Chaos, retaining the side of the slip.
+                        const auto Velocity=FRotator(0,Wheel.SteeringAngle,0).UnrotateVector(WheelState.LocalWheelVelocity[I]);
+                        if (FMath::Abs(Velocity.Y)>.05)
+                            Slip=FMath::RadiansToDegrees(FMath::Atan2(Velocity.Y,FMath::Abs(Velocity.X)));
+                        const FVector Normal=WheelState.TraceResult[I].ImpactNormal;
+                        Sample.MaxSurfaceSlopeDegrees=FMath::Max(Sample.MaxSurfaceSlopeDegrees,
+                            FMath::RadiansToDegrees(FMath::Atan2(Normal.Size2D(),Normal.Z)));
+                    }
+                    Sample.SlipDegrees.Add(Slip);
                 }
                 FScopeLock SampleLock(&Recorder->Lock);
                 if (Recorder->Pending.Num()>=256) Recorder->Pending.Reset();
@@ -296,6 +319,11 @@ namespace
                 Clock += Dt;
                 Step.Position = VehicleState.VehicleWorldTransform.GetLocation();
                 Step.Speed = VehicleState.VehicleWorldVelocity.Size();
+                if (PreviousStepSeconds>0)
+                    Step.LateralG=((VehicleState.VehicleWorldVelocity-PreviousVelocity) | VehicleState.VehicleRightAxis)
+                        /(980.*PreviousStepSeconds);
+                PreviousVelocity=VehicleState.VehicleWorldVelocity;
+                PreviousStepSeconds=Dt;
                 Step.Pitch = VehicleState.VehicleWorldTransform.Rotator().Pitch;
                 Step.PitchRate = -FMath::RadiansToDegrees(VehicleState.VehicleWorldAngularVelocity | VehicleState.VehicleRightAxis);
                 Step.Throttle = Input.ThrottleInput;
@@ -317,7 +345,34 @@ namespace
                 PVehicle->GetEngine().SetThrottle(Input.ThrottleInput);
         }
 
-        virtual void ApplyWheelFrictionForces(float Dt) override
+        void BalanceRollBars(const float (&StockLoad)[4])
+        {
+            // Chaos 5.9 already applied the bar couple to the chassis, but
+            // its wheel loads omit the bar. Keep the configured demand,
+            // cancelling only the part unsupported by the fitted tires.
+            static const auto* Disabled=IConsoleManager::Get().FindConsoleVariable(TEXT("p.Vehicle.DisableRollbarForces"));
+            if (Disabled && Disabled->GetBool()) return;
+            for (const auto& Axle:PVehicle->GetAxles())
+            {
+                const auto& Pair=Axle.Setup.WheelIndex;
+                if (Pair.Num()!=2) continue;
+                const int A=Pair[0], B=Pair[1];
+                auto& Left=PVehicle->Wheels[A];
+                auto& Right=PVehicle->Wheels[B];
+                const float Requested=(StockLoad[A]-StockLoad[B])*Axle.Setup.RollbarScaling;
+                const float Transfer=B74::BarTransfer(Requested,Left.GetWheelLoadForce(),Right.GetWheelLoadForce());
+                Left.SetWheelLoadForce(Left.GetWheelLoadForce()+Transfer);
+                Right.SetWheelLoadForce(Right.GetWheelLoadForce()-Transfer);
+                if (Transfer==Requested) continue;
+                for (int I:{A,B})
+                {
+                    const FVector Anchor=WheelState.WheelWorldLocation[I]+PVehicle->Suspension[I].Setup().SuspensionForceOffset;
+                    AddForceAtPosition(VehicleState.VehicleUpAxis*((I==A?1:-1)*(Transfer-Requested)),Anchor);
+                }
+            }
+        }
+
+        void UpdateContactPatches()
         {
             // Shift the friction application point and its tangential velocity
             // together. Keep Chaos suspension traces at the spring anchors.
@@ -337,6 +392,10 @@ namespace
                         FVector::CrossProduct(VehicleState.VehicleWorldAngularVelocity,Shift));
                 }
             }
+        }
+
+        virtual void ApplyWheelFrictionForces(float Dt) override
+        {
             auto& Wheels = PVehicle->Wheels;
             if (bBaseline || Dt <= 0 || Wheels.Num() != 4 || !PVehicle->HasEngine() || !PVehicle->HasTransmission() ||
                 Wheels.ContainsByPredicate([](const auto& Wheel) { return Wheel.InContact(); }))

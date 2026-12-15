@@ -4,6 +4,12 @@
 using namespace B74;
 int main()
 {
+    assert(BarTransfer(.2,6,2)==.2);
+    assert(BarTransfer(-.2,2,6)==-.2);
+    assert(BarTransfer(.4,8,.1)==.1);
+    assert(BarTransfer(-.4,.1,8)==-.1);
+    assert(BarTransfer(.4,8,0)==0 && BarTransfer(-.4,0,8)==0);
+    assert(BarTransfer(.4,0,8)==0 && BarTransfer(-.4,8,0)==0);
     for (int axle:{0,1})
     for (int side:{0,1,2})
     {
