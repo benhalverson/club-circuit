@@ -138,6 +138,8 @@ def lap(world, tool, writer, scenario):
     peak_g=peak_slope=peak_slip=peak_speed=0.
     max_gap=0.
     first_lift=None
+    lift_corner=None
+    recovery_corner=None
     entry=None
     last_time=None
     # The baseline requires about 660 frames to reach the exit.
@@ -185,16 +187,20 @@ def lap(world, tool, writer, scenario):
                     # Exclude the same mesh tolerance accepted while grounded.
                     if clearance<=3:
                         continue
-                    first_lift=(i,round(gaps[i],4),round(clearance,2))
+                    lift_corner="90" if x<7 else "hairpin"
+                    if first_lift is None:
+                        first_lift=(i,round(gaps[i],4),round(clearance,2))
                     lifted=True
                     command("Shot ShowUI")
             if s.contacts!=15 or min(s.load_n)<=0:
                 down=None
             elif down is None:
                 down=s.time
-            elif (lifted and not recovered and not rolled and s.time-down>=.025
+            elif (lifted and not rolled and s.time-down>=.025
                   and s.time==samples[-1].time and all(abs(mm)<3 for mm in visible_gaps(parts))):
                 recovered=True
+                recovery_corner=lift_corner
+                lifted=False
                 command("Shot ShowUI")
             if abs(s.roll)>=90 and not rolled:
                 rolled=True
@@ -239,7 +245,7 @@ def lap(world, tool, writer, scenario):
         ue.log_warning("B74 Stress attempt excluded from clean exits")
     tool.return_to_editor()
     yield from frames(4)
-    return clean and lifted and recovered, flat_roll
+    return recovery_corner if clean and not lifted else None, lift_corner if flat_roll else None
 
 
 def check():
@@ -273,20 +279,25 @@ def check():
                         [key+"_"+c for key in ("travel_mm","load_n","camber_deg","center_mm")
                          for c in ("FL","FR","RL","RR")]+
                         ["fps","paced","brake","lateral_g","surface_deg","slip_FL","slip_FR","slip_RL","slip_RR"])
-        clean_recoveries=flat_rolls=0
+        clean_recoveries=set()
+        flat_rolls=set()
         for scenario in scenarios():
             command(f"t.OverrideFPS {scenario.fps}")
             recovered,rolled = yield from lap(world,tool,writer,scenario)
-            clean_recoveries += recovered
-            flat_rolls += rolled
+            approach=(scenario.side, scenario.fps, scenario.paced)
+            if recovered:
+                clean_recoveries.add((recovered, *approach))
+            if rolled:
+                flat_rolls.add((rolled, *approach))
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()
     while levels.is_in_play_in_editor():
         yield
     ue.log("B74 CORNER REGRESSIONS PASSED")
-    ue.log(f"B74 visible recoveries={clean_recoveries} flat rolls={flat_rolls}")
-    if not clean_recoveries or not flat_rolls:
-        ue.log_warning("B74 HANDLING INCONCLUSIVE: flat lift, recovery and roll not all observed")
+    matched = clean_recoveries & flat_rolls
+    ue.log(f"B74 matched corner, setup, FPS and approach candidates: {sorted(matched)}")
+    if not matched:
+        ue.log_warning("B74 HANDLING INCONCLUSIVE: no matched flat lift, recovery and roll")
 
 
 sequence = check()
