@@ -1,4 +1,5 @@
 #include "CarpetEditor.h"
+#include "Engine/LevelStreamingDynamic.h"
 #include "CarpetOverlay.h"
 #include "CarpetWallRide.h"
 #include "BuggyDrive.h"
@@ -146,6 +147,7 @@ void ACarpetEditor::Tick(float DeltaSeconds)
     if (Board) return;
     if (!Stand) UpdateCamera();
     else if (!IsValid(Buggy)) ReturnToEditor();
+    else if (Straight) UpdatePass();
     else
     {
         UpdateTiming();
@@ -503,6 +505,13 @@ void ACarpetEditor::UpdateTiming()
 
 FString ACarpetEditor::PracticeStatus() const
 {
+    if (Straight && IsValid(Buggy))
+    {
+        auto Pass=Buggy->FindComponentByClass<UBuggyDrive>()->PassStatus();
+        const TCHAR* Goal=Pass.mode==B74::Acceleration?TEXT("Drive to 10 m"):
+            Pass.mode==B74::Braking?TEXT("Auto brake at 7 m"):TEXT("Auto coast at 7 m");
+        return FString::Printf(TEXT("%s   %.2f m   %.2f m/s"),Goal,Pass.lastX,Pass.lastSpeed);
+    }
     if (!ActiveRun) return Practice!=INDEX_NONE ? TEXT("Section practice · Untimed") : FString();
     if (!Notice.IsEmpty() && ActiveRun->IsEnded()) return Notice;
     const double Now = GetWorld()->GetTimeSeconds();
@@ -575,6 +584,7 @@ void ACarpetEditor::ReturnToEditor()
     if (!Stand) return;
     const bool bTimed = ActiveRun != nullptr;
     if (!EndRun()) return;
+    if (Straight) RecordPass();
     auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
     System->RemoveMappingContext(VehicleInput);
     System->RemoveMappingContext(Shortcuts);
@@ -586,6 +596,7 @@ void ACarpetEditor::ReturnToEditor()
     Player->UnPossess();
     if (IsValid(Buggy)) Buggy->Destroy();
     Buggy = nullptr;
+    if (Straight) UnloadStraight();
     Overlay->SetDriving(false);
     SetEditView();
     if (bTimed) Overlay->ShowSummary();
@@ -594,6 +605,7 @@ void ACarpetEditor::ReturnToEditor()
 void ACarpetEditor::EndPlay(const EEndPlayReason::Type Reason)
 {
     RemoveBoard();
+    if (Straight) RecordPass();
     if (Stand)
     {
         if (auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer()))

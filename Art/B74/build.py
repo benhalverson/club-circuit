@@ -136,7 +136,7 @@ def export(group,lod,pieces):
     if group.startswith('Shell'):
         target=[25000,11000,4400,990][lod]
         ratio=min(1,target/max(1,len(ob.data.polygons)))
-    elif group.startswith('Wheel') or group=='Electronics':
+    elif group.startswith('Wheel') or group in ('Electronics','Battery','PackLeads'):
         ratio=1
     elif group.startswith('Wing'):
         ratio=[1,.75,.41,.18][lod]
@@ -212,6 +212,7 @@ for lod in (3,2,1,0):
     create_wheels(add,lod)
     create_electronics(add,lod)
     for g,pieces in sorted(by_group.items()):
+        if '--power' in sys.argv and g not in {'Chassis','Battery','Electronics','PackLeads'}:continue
         if '--studs' in sys.argv and g not in {'Chassis','Stud_FL','Stud_FR','Nut_FL','Nut_FR','Spacer'}:continue
         if '--collars' in sys.argv and not g.startswith(('Collar_', 'Shock_')):continue
         if '--steering' in sys.argv and g not in steering:continue
@@ -220,8 +221,8 @@ for lod in (3,2,1,0):
     print('LOD',lod,len(by_group),flush=True)
 if report:
     report={g:v[::-1] for g,v in report.items()}
-    if any(flag in sys.argv for flag in ('--steering','--horn-only','--collars','--studs')):
+    if any(flag in sys.argv for flag in ('--steering','--horn-only','--collars','--studs','--power')):
         report={**json.loads((root/'triangles.json').read_text()),**report}
     (root/'triangles.json').write_text(json.dumps(report,indent=2),newline='\n')
     print('ACTIVE CUSTOM TRIANGLES', [sum(v[l] for g,v in report.items() if 'Stock' not in g and g!='Spacer' and len(v)>l) for l in range(4)])
-if '--collars' not in sys.argv and '--studs' not in sys.argv:master()
+if not any(flag in sys.argv for flag in ('--collars','--studs','--power')):master()

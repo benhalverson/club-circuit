@@ -246,7 +246,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             [
                 SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(14, 8)
                 .Visibility_Lambda([this] {
-                    return Editor.IsValid() && (Editor->ActiveRun || Editor->Practice != INDEX_NONE)
+                    return Editor.IsValid() && (Editor->ActiveRun || Editor->Straight || Editor->Practice != INDEX_NONE)
                         ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
                 })
                 [

@@ -1,5 +1,6 @@
 #include "B74Presentation.h"
 #include "BuggyDrive.h"
+#include "B74Mass.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "EnhancedInputComponent.h"
@@ -108,7 +109,7 @@ UB74PresentationComponent::UB74PresentationComponent()
         if (HasAnyFlags(RF_ClassDefaultObject)) Path.PostLoadPath(nullptr);
         Catalog.Add(FName(*Group), TSoftObjectPtr<UStaticMesh>(Path));
     };
-    for (const TCHAR* Name : { TEXT("Chassis"), TEXT("Electronics"), TEXT("ShellCustom"),
+    for (const TCHAR* Name : { TEXT("Chassis"), TEXT("Electronics"), TEXT("Battery"), TEXT("PackLeads"), TEXT("ShellCustom"),
             TEXT("Stud_FL"), TEXT("Stud_FR"), TEXT("Nut_FL"), TEXT("Nut_FR"), TEXT("Spacer"),
             TEXT("Horn"), TEXT("HornBall"), TEXT("ServoLink"), TEXT("CrankL"), TEXT("CrankR"),
             TEXT("Rack"), TEXT("Caster_FL"), TEXT("Caster_FR"), TEXT("WingCustom"), TEXT("ShellStock"), TEXT("WingStock"), TEXT("Tie_FL"), TEXT("Tie_FR") })
@@ -144,7 +145,7 @@ bool UB74PresentationComponent::BuildParts(USceneComponent* Parent,FName Socket)
         Part->SetCanEverAffectNavigation(false);
         Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->SetGenerateOverlapEvents(false);
-        if (Entry.Key == TEXT("Electronics")) Part->SetCullDistance(210.f);
+        if (Entry.Key == TEXT("Electronics") || Entry.Key==TEXT("PackLeads")) Part->SetCullDistance(210.f);
         Part->RegisterComponent();
         Parts.Add(Entry.Key, Part);
     }
@@ -157,6 +158,39 @@ bool UB74PresentationComponent::BuildParts(USceneComponent* Parent,FName Socket)
             Part(TEXT("Shock")), Part(TEXT("Rod")), Part(TEXT("Collar")), i < 2 ? Part(TEXT("Tie")) : nullptr };
     }
     return true;
+}
+
+void UB74PresentationComponent::PlacePack(const B74::Power& Power)
+{
+    auto* Pack=Parts.FindChecked(TEXT("Battery")).Get();
+    Pack->SetRelativeLocation(FVector(.1*Power.battery.offset,0,0));
+    // Scale along X about the fixed ESC solder cups, keeping both plugs attached.
+    double Scale=1-Power.battery.offset/(211.95-154.6);
+    Parts.FindChecked(TEXT("PackLeads"))->SetRelativeTransform(FTransform(FQuat::Identity,
+        FVector((211.95-172.565)*.1*(1-Scale),0,0),FVector(Scale,1,1)));
+    for (int I=0;I<4;++I)
+    {
+        const auto& Tile=Power.weights[I];
+        FName Key(*FString::Printf(TEXT("Ballast%d"),I));
+        auto* Mesh=Parts.FindRef(Key).Get();
+        if (!Tile.grams)
+        {
+            if (Mesh) { Mesh->DestroyComponent(); Parts.Remove(Key); }
+            continue;
+        }
+        if (!Mesh)
+        {
+            Mesh=NewObject<UStaticMeshComponent>(GetOwner());
+            Mesh->SetupAttachment(Pack);
+            Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube")));
+            Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Mesh->RegisterComponent();
+            Parts.Add(Key,Mesh);
+        }
+        auto P=B74::TileCenter(Power,Tile);
+        Mesh->SetRelativeLocation(FVector(P.x-Power.battery.offset,P.y,P.z)*.1);
+        Mesh->SetRelativeScale3D(FVector(12,10,Tile.Height())*.001);
+    }
 }
 
 void UB74PresentationComponent::ShowPose(const B74::Pose& Pose,const B74::SuspensionSetup& Settings,bool Shell)
@@ -175,6 +209,7 @@ void UB74PresentationComponent::BeginPlay()
     if (!BuildParts(Driver,ChassisSocket)) return;
     Source = Driver;
     Drive = GetOwner()->FindComponentByClass<UBuggyDrive>();
+    if (Drive.IsValid()) PlacePack(Drive->AppliedSetup().power);
     bSourceHidden = Driver->bHiddenInGame;
     bSourceShadow = Driver->bCastHiddenShadow;
     PreviousAnimationTick = Driver->VisibilityBasedAnimTickOption;

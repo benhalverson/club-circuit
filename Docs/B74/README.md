@@ -26,7 +26,7 @@ The default is the cab-forward shell with a 171.2 mm Switchback, vented insert a
 
 ## Edit the car
 
-Open [B74.blend](../../Art/B74/B74.blend) in Blender 5.2 LTS. Keep the [Textures folder](../../Art/B74/Textures) alongside it. In the Outliner select **B74 | Pose**, then use **Object Properties → Custom Properties** to turn the steering, roll the wheels and adjust each corner through ±6 mm. In the Outliner switch both the viewport and render visibility of `ShellCustom` and `WingCustom` together with `ShellStock` and `WingStock`. Hide just the active shell to work on the electronics.
+Open [B74.blend](../../Art/B74/B74.blend) in Blender 5.2 LTS. Keep the [Textures folder](../../Art/B74/Textures) alongside it. In the Outliner select **B74 | Pose**, then use **Object Properties → Custom Properties** to move the battery, turn the steering, roll the wheels and adjust each corner through ±6 mm. In the Outliner switch both the viewport and render visibility of `ShellCustom` and `WingCustom` together with `ShellStock` and `WingStock`. Hide just the active shell to work on the electronics.
 
 | Blender Cycles | |
 | --- | --- |
@@ -35,18 +35,18 @@ Open [B74.blend](../../Art/B74/B74.blend) in Blender 5.2 LTS. Keep the [Textures
 
 The [CAD snapshot](../../Art/B74/B74_cad.npz) combines a read-only tessellation of the B74.2 Assembly v313 with neutral transforms and stock components from v311. The Fusion document and its temporary pose were left untouched. A new Fusion capture is unnecessary for a rebuild. For a future CAD revision, [fusion_export.py](../../Art/B74/fusion_export.py) needs a local output path in place of `__DESTINATION__`. Check the occurrence and body ID mappings in [prepare.py](../../Art/B74/prepare.py) and [cad.py](../../Art/B74/cad.py) before replacing the snapshot.
 
-The Nor-Cal equipment includes a Team Powers 17.5T motor, 25T pinion, 72T spur, decoupled drive, Hobbywing ESC, Cayote 2S pack, servo, receiver and wiring. The exact ESC, cable routing, wing trim and tread patterns are visual approximations. The motor casing is relieved to clear both shells. The Pin Swag and Mezzo treads use the current simulation’s provisional 65 mm outside diameter and 25/36 mm widths. These dimensions and the linkage motion are for game use, with no claim of physical fit.
+The Nor-Cal equipment includes a Team Powers 17.5T motor at 30°, 25T pinion, 72T spur, decoupled drive, Hobbywing ESC, Cayote 2S LCG pack, ProTek 160T servo, receiver and wiring. The exact ESC, cable routing, wing trim and tread patterns are visual approximations. The motor casing is relieved to clear both shells. The Pin Swag and Mezzo treads use the current simulation’s provisional 65 mm outside diameter and 25/36 mm widths. These dimensions and the linkage motion are for game use, with no claim of physical fit.
 
 ## Runtime
 
-[The presentation component](../../Source/RCRacingPractice/B74Presentation.cpp) hides the original body only after all 57 mesh groups load. The front linkage, hubs and wheel centers follow the mechanical solver. Wheel spin follows the Chaos bones. Both axles use the setup board’s adjustable upper links and spring geometry. All added meshes have collision disabled. The Blender pose controls provide a simplified authoring preview. Use **K** in Unreal to check the moving linkage.
+[The presentation component](../../Source/RCRacingPractice/B74Presentation.cpp) hides the original body only after all 59 mesh groups load. The battery includes its terminal hardware and stops. Its leads stretch about the fixed ESC terminals. Use `--power` with the Blender build and `-MeshOnly -PowerOnly` with the importer to rebuild the four affected groups. The front linkage, hubs and wheel centers follow the mechanical solver. Wheel spin follows the Chaos bones. Both axles use the setup board’s adjustable upper links and spring geometry. All added meshes have collision disabled. The Blender pose controls provide a simplified authoring preview. Use **K** in Unreal to check the moving linkage.
 
 UE coordinates are centimeters, +X forward, +Y right and +Z up. The nominal front wheel centers are at (14.15, ±11.715, 3.25) cm and the rears at (−14.15, ±10.43, 3.25) cm. The wheelbase is 283 mm. Blender uses +Y left. The FBX exporter and UE importer handle the axis conversion.
 
 | Active configuration | LOD0 | LOD1 | LOD2 | LOD3 |
 | --- | ---: | ---: | ---: | ---: |
-| Switchback | 303,683 | 140,871 | 46,111 | 12,165 |
-| Stock | 287,974 | 137,766 | 44,414 | 11,420 |
+| Switchback | 303,683 | 141,029 | 46,119 | 12,177 |
+| Stock | 287,974 | 137,924 | 44,422 | 11,432 |
 
 These are [source triangle totals](../../Art/B74/triangles.json) with one body package enabled and zero washers. Each front washer adds 92, 56, 30 and 18 triangles respectively. Inspection forces LOD0. Driving chooses detail per part by screen coverage. The electronics use two levels and cull at 210 cm. The 4K clear-coated shell and 2K parts materials each use base color, packed occlusion/roughness/metallic and a normal map. The importer flips the normal map green channel for UE.
 
@@ -88,7 +88,7 @@ python Art/B74/textures.py
 
 The last two commands can run independently on the committed master. The check covers 24 corner poses at ±6 mm and neutral, including ±30° front steering. It checks driver validity, wheel centers, spring length changes, wheel clearance to both shells and the shock assemblies, and electronics clearance to both shells. The studio script also accepts `Stock`, `Rear` and `BodyOff`.
 
-Use the UE 5.9 FBX and texture factories for the reimport. The importer reads the 226 FBX files in [Art/B74/FBX](../../Art/B74/FBX) and checks the resulting materials and LOD counts. Skip the import block to run the gameplay test alone.
+Use the UE 5.9 FBX and texture factories for the reimport. The importer reads the FBX files in [Art/B74/FBX](../../Art/B74/FBX) and checks the resulting materials and LOD counts. Skip the import block to run the gameplay test alone.
 
 ```powershell
 $editor = 'E:\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe'

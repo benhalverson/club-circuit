@@ -4,7 +4,7 @@
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "B74Presentation.generated.h"
 
-namespace B74 { struct Upright; struct Pose; struct SuspensionSetup; }
+namespace B74 { struct Upright; struct Pose; struct SuspensionSetup; struct Power; }
 class ACameraActor;
 class UEnhancedInputComponent;
 class UInputMappingContext;
@@ -40,6 +40,7 @@ public:
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* Tick) override;
 
     bool BuildParts(USceneComponent* Parent,FName Socket);
+    void PlacePack(const B74::Power& Power);
     void ShowPose(const B74::Pose& Pose,const B74::SuspensionSetup& Settings,bool Shell);
 
     UFUNCTION(BlueprintCallable, Category="B74") void ToggleInspection();

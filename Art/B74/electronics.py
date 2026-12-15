@@ -74,7 +74,8 @@ class _Kit:
         self.add, self.hero = add, lod == 0
 
     def mesh(self, name, verts, faces, mat, smooth=False):
-        self.add('Electronics',name,np.asarray(verts).tolist(),faces,mat,smooth)
+        group='PackLeads' if name in ('Positive','Negative') else self.group
+        self.add(group,name,np.asarray(verts).tolist(),faces,mat,smooth)
 
     def solid(self, name, rings, mat, smooth=False):
         layers, n, _ = np.shape(rings)
@@ -416,8 +417,11 @@ def create_electronics(add, lod):
     if lod >= 2:
         return
     kit = _Kit(add,lod)
+    kit.group='Electronics'
     kit.motor(kit.drive())
+    kit.group='Battery'
     kit.battery()
+    kit.group='Electronics'
     kit.esc()
     kit.radio()
     kit.wiring()

@@ -54,7 +54,8 @@ void ADriverStand::AttachPlayer(APlayerController* Player)
 {
     Controller = Player;
     Floor = GetActorTransform();
-    LevelKey = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
+    LevelKey = GetLevel()!=GetWorld()->PersistentLevel ? TEXT("/Game/ClubCircuit/Lvl_B74_NorCal_Test") :
+        UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
     if (!StoreLayoutSettings)
     {
         if (UGameplayStatics::DoesSaveGameExist(SlotName, 0))
@@ -115,6 +116,14 @@ void ADriverStand::ChangePawn(APawn* Pawn)
         if (ChaseLabel.IsValid())
         {
             SetupLabel = ChaseLabel->Text;
+            if (DriveControls.IsValid())
+            {
+                const auto P=DriveControls->AppliedSetup().power;
+                SetupLabel=FText::FromString(FString::Printf(
+                    TEXT("B74.2  /  NOR-CAL  /  4WD\n%s %.1fT %.1f°  |  %s\n%.0f / %.0f decoupled  |  %.3f:1\nPink Pin Swag F  /  Yellow Mezzo R"),
+                    *FString(UTF8_TO_TCHAR(P.motor.make.c_str())).Left(24),P.motor.wind,P.motor.timing,
+                    *FString(UTF8_TO_TCHAR(P.esc.model.c_str())).Left(28),P.gear.pinion,P.gear.spur,P.gear.Ratio()));
+            }
             bLabelWasVisible = ChaseLabel->IsVisible();
             ChaseLabel->SetVisibility(false);
         }

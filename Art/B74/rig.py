@@ -26,6 +26,12 @@ def setup(buggy, spring_pose):
         variable.targets[0].id=root
         variable.targets[0].data_path='["'+key+'"]'
         d.expression=expr
+    pack='Battery (mm)'
+    channel(pack,-4.1,.88)
+    drive(bpy.data.objects['Battery'],'location',0,pack,'v*.1')
+    leads=bpy.data.objects['PackLeads']
+    drive(leads,'scale',0,pack,'1-v/57.35')
+    drive(leads,'location',0,pack,'3.9385*v/57.35')
     bpy.context.view_layer.update()
     for corner in ('FL','FR','BL','BR'):
         front=corner[0]=='F'
