@@ -62,7 +62,7 @@ public:
     void Begin(const FCarpetLayout& Layout, FString Identity);
     void CompleteLap(double Start, double Seconds, FString Reason = {});
     static FString SlotPrefix();
-    static UPracticeRun* Read(const FString& SlotName);
+    static UPracticeRun* Read(const FString& RunSlot);
     FString Statistics() const;
     bool IsEnded() const { return EndedUtc.GetTicks()!=0; }
     FString Slot() const;
