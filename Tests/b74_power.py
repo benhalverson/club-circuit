@@ -36,6 +36,7 @@ def check():
         assert board.power_value("Offset mm") == "-4"
         assert board.power_value("Tile 1 g") == "8"
         assert "Coast" in board.power_comparison()
+        assert "Controller | Keyboard | Keyboard" in board.power_comparison()
         assert board.power_value("Radio reference") == "NB4 Pro+ / Nor-Cal"
         assert board.powertrain_test(0)
         yield from frames(30)
@@ -63,7 +64,13 @@ def check():
     assert board.change_power("Radio reference", "NB4 Pro+ / Nor-Cal")
     inertia = []
 
-    def run(mode, expected="Done"):
+    def tap(key):
+        command("Input.+key " + key)
+        yield from frames(2)
+        command("Input.-key " + key)
+        yield from frames(10)
+
+    def run(mode, expected="Done", gas="W"):
         weighted = board.power_value("Tile 1 g") == "8"
         assert board.powertrain_test(mode)
         yield from frames(65)
@@ -85,12 +92,35 @@ def check():
             assert (center-ue.Vector(-.5,0,3)).length()<.001
             assert abs(offset)<.0001
             inertia.append(tensor.y)
-        command("Input.+key W")
+        radio = gas == "Gamepad_RightY"
+        disconnected = False
+        if radio:
+            drive = car.get_component_by_class(ue.BuggyDrive)
+            yield from tap("N")
+            yield from tap("C")
+            for x, y in ((0,0),(-1,0),(1,0),(0,1),(0,-1),(0,0)):
+                for axis, value in (("Gamepad_RightX", x), ("Gamepad_RightY", y)):
+                    command(f"Input.+key {axis} {value}" if value else "Input.-key " + axis)
+                yield from frames(10)
+                yield from tap("Enter")
+            yield from tap("N")
+            yield from tap("U")
+        command(f"Input.+key {gas} 1")
         for _ in range(1000):
             yield
             if board.board_readings():
                 break
-        command("Input.-key W")
+            if radio and not disconnected and car.get_actor_location().x > 750:
+                command("Input.+key Y")  # Fixture simulates loss of USB acquisition.
+                disconnected = True
+                yield from frames(6)
+                step = drive.consume_jump_steps()[-1]
+                assert abs(step.brake - .60) < .001, step.brake
+                ue.log(f"POWER Flysky disconnected at automatic brake, demand {step.brake:.3f}")
+                command("Input.-key Y")
+        if radio:
+            assert disconnected
+        command(f"Input.-key {gas}")
         assert board.board_readings(), (board.practice_status(), car.get_actor_location())
         text = board.power_comparison()
         ue.log("POWER PASS " + text)
@@ -107,6 +137,8 @@ def check():
     assert float(text.split("7 m · m/s | ")[1].splitlines()[0].split(" | ")[2])>0
     assert float(text.split("7 m · s | ")[1].splitlines()[0].split(" | ")[2])<0
     assert "Multiple settings" not in text
+    assert "Controller | Keyboard | Keyboard" in text, text
+    assert float(text.split("Peak RPM | ")[1].splitlines()[0].split(" | ")[1]) > 0
     assert board.change_power("Pinion T","25")
     yield from run(1)
     assert board.change_power("Max brake %","60")
@@ -115,6 +147,15 @@ def check():
     assert "Max brake %" in text and "Entry speed differs" not in text, text
     first, second, delta = map(float, text.split("Brake · m | ")[1].splitlines()[0].split(" | "))
     assert second > first > 0 and delta > 0
+    yield from run(1, gas="Gamepad_RightTriggerAxis")
+    text = board.power_comparison()
+    assert "Controller | Keyboard | Xbox" in text and "Different launch controllers" in text, text
+    if "-FlyskyFixture" in args:
+        assert board.change_power("Brake EPA %", "50")
+        yield from run(1, gas="Gamepad_RightY")
+        text = board.power_comparison()
+        assert "Controller | Xbox | Flysky" in text and "controller changed during pass" in text, text
+        assert board.change_power("Brake EPA %", "100")
     yield from run(2, "Partial")
     assert board.change_power("Throttle EPA %","30")
     assert board.change_power("Offset mm","-4")

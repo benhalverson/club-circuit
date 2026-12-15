@@ -1,7 +1,19 @@
 #include "B74Board.h"
+#include <charconv>
+
+FString FB74Field::SerializedValue() const
+{
+    if (!Number || (Fallback>=-1 && *Number==-1)) return Value();
+    // Shortest representation that round-trips to the same double.
+    char Buffer[64];
+    auto Result=std::to_chars(Buffer,Buffer+sizeof(Buffer)-1,*Number,std::chars_format::general);
+    *Result.ptr='\0';
+    return UTF8_TO_TCHAR(Buffer);
+}
 
 FString FB74Field::Value() const
 {
+    if (Mount) return *Mount==B74::Mount::Chassis?TEXT("1"):TEXT("0");
     if (Label) return UTF8_TO_TCHAR(Label->c_str());
     if (Fallback>=-1 && *Number==-1) return TEXT("?");
     return FString::Printf(TEXT("%.15g"),*Number);
@@ -20,7 +32,8 @@ bool FB74Field::Assign(const FString& Text) const
     char* End=nullptr;
     double V=std::strtod(Bytes.c_str(),&End);
     if (End==Bytes.c_str() || *End || !(V>=Min && V<=Max) || (Integer && V!=std::round(V))) return false;
-    *Number=V;
+    if (Mount) *Mount=V==1?B74::Mount::Chassis:B74::Mount::Pack;
+    else *Number=V;
     return true;
 }
 
@@ -61,6 +74,7 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
     Label(TEXT("Motor model"),P.motor.model);
     Number(TEXT("Wind T"),P.motor.wind,5.5,35,.5);
     Number(TEXT("Mechanical °"),P.motor.timing,0,60);
+    Fields.Last().DisplayName=TEXT("Motor timing °");
     Number(TEXT("Base RPM"),P.motor.rpm,1000,60000,100);
     Number(TEXT("Base N·m"),P.motor.torque,.01,1,.01);
     Panel=EB74Panel::Gearing;
@@ -82,8 +96,9 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
     {
         auto& W=P.weights[I];
         Number(*FString::Printf(TEXT("Tile %d g"),I+1),W.grams,0,10);
-        Number(*FString::Printf(TEXT("Tile %d mm"),I+1),W.x,-40,22);
-        Number(*FString::Printf(TEXT("Tile %d chassis"),I+1),W.chassis,0,1,1,-2,true);
+        Number(*FString::Printf(TEXT("Tile %d mm"),I+1),W.x,B74::Ballast::Rear,B74::Ballast::Front);
+        Fields.Add(FB74Field{Panel,FString::Printf(TEXT("Tile %d chassis"),I+1),
+            nullptr,nullptr,0,1,1,-2,true,&W.mount});
     }
     return Fields;
 }
@@ -92,7 +107,7 @@ TMap<FString,FString> B74Snapshot(const B74::Setup& Setup)
 {
     auto S=Setup;
     TMap<FString,FString> Values;
-    for (const auto& F:B74Fields(S)) Values.Add(F.Name,F.Value());
+    for (const auto& F:B74Fields(S)) Values.Add(F.Key,F.SerializedValue());
     Values.Add(TEXT("Horn"),S.innerHole?TEXT("Inner"):TEXT("Outer"));
     const TCHAR* Corners[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
     for (int I=0;I<4;++I)

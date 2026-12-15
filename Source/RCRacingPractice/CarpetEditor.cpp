@@ -567,6 +567,12 @@ bool ACarpetEditor::BeginDrive(const FCarpetSketch& Pose)
     Stand->TravelHalfExtent = FVector2D(HalfLong, Travel);
     Stand->Settings = Layout.Stand;
     Stand->StoreLayoutSettings = [this](const FStandSettings& Settings) { return StoreStand(Settings); };
+    PossessBuggy();
+    return true;
+}
+
+void ACarpetEditor::PossessBuggy()
+{
     auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
     System->AddMappingContext(VehicleInput, 0);
     System->AddMappingContext(Shortcuts, 110);
@@ -576,7 +582,6 @@ bool ACarpetEditor::BeginDrive(const FCarpetSketch& Pose)
     Player->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
     Player->bShowMouseCursor = true;
     Overlay->SetDriving(true);
-    return true;
 }
 
 void ACarpetEditor::ReturnToEditor()

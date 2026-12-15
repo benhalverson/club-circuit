@@ -5,6 +5,7 @@
 
 namespace B74
 {
+enum class ControllerSource { Unknown, Keyboard, Xbox, Flysky };
 enum TestMode { Acceleration, Braking, Coast };
 enum PassState { Waiting, Running, Complete, Incomplete, Interrupted };
 enum Metric { Five, Seven, Entry, Peak, BrakeDistance, StopTime, CoastDistance, Grip, MetricCount };
@@ -14,21 +15,32 @@ struct Pass
     TestMode mode=Acceleration;
     PassState state=Waiting;
     std::array<double,MetricCount> data{};
-    double time=0, lastX=0, lastSpeed=0;
+    double time=0, lastX=0, lastSpeed=0, previousDt=0;
+    ControllerSource launch=ControllerSource::Unknown;
+    bool sourceChanged=false;
+    bool UseRadioEndpoints(bool liveRadio) const
+    {
+        return launch==ControllerSource::Unknown?liveRadio:launch==ControllerSource::Flysky;
+    }
     Pass() { data.fill(-1); }
 
     // Position in metres from the authored start stripe, speed in m/s.
-    void Sample(double dt,double x,double lateral,double speed,double rpm,double grip,double throttle)
+    void Sample(double nextDt,double x,double lateral,double speed,double rpm,double grip,double throttle,
+                ControllerSource source)
     {
         if (state>=Complete) return;
         if (state==Waiting)
         {
             if (throttle<=.02) return;
+            launch=source;
             if (std::abs(x)>.05 || speed>.1) { state=Incomplete; return; }
             state=Running;
             data[Grip]=grip;
-            dt=0;
         }
+        sourceChanged |= source!=launch;
+        // ApplyInput sees the position before nextDt is integrated.
+        const double dt=previousDt;
+        previousDt=nextDt;
         if (std::abs(lateral)>1.08 || x<-.1 || x>17.4 || time>30)
         {
             state=Incomplete;

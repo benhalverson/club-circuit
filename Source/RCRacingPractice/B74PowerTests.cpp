@@ -31,7 +31,10 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
         }
         if (Version==3)
         {
-            Save->Power.Add(TEXT("Pinion T"),TEXT("26"));
+            Stock.power.gear.pinion=26;
+            Stock.power.weights[0]={5,1.00000000000001};
+            Stock.power.weights[1]={5,13.00000000000001};
+            Save->CapturePower(Stock);
             Save->Power.Add(TEXT("Radio reference"),TEXT("NB4 / carpet"));
         }
         TArray<uint8> Bytes;
@@ -47,6 +50,9 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Nor-Cal defaults"),S.power.gear.pinion==(Version==3?26:25) &&
             S.power.motor.timing==30 && S.power.battery.offset==0 && S.power.esc.brake==-1);
         if (Version==3) TestTrue(TEXT("External reference"),S.power.radio.reference=="NB4 / carpet");
+        if (Version==3)
+            TestTrue(TEXT("Touching tiles round trip exactly"),S.power.weights[0].x==Stock.power.weights[0].x &&
+                S.power.weights[1].x==Stock.power.weights[1].x);
         auto Snapshot=B74Snapshot(S);
         S.power.gear.pinion=24;
         TestEqual(TEXT("Run values independent of later edits"),Snapshot.FindRef(TEXT("Pinion T")),
@@ -59,6 +65,26 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
     First.Settings=B74Snapshot({});
     First.Metrics.Init(1,B74::MetricCount);
     Second=First;
+    Second.Settings.Add(TEXT("Pinion T"),TEXT("26"));
+    TestTrue(TEXT("Legacy controller"),Comparison->Report().Contains(TEXT("Unknown")));
+    Second.Settings.Add(TEXT("Tile 1 mm"),TEXT("-40"));
+    TestFalse(TEXT("Removed tile ignored"),Comparison->Notes().Contains(TEXT("Tile 1")));
+    TestFalse(TEXT("Pinion only"),Comparison->Notes().Contains(TEXT("Multiple")));
+    Second=First;
+    Second.Settings.Add(TEXT("Tile 1 mm"),TEXT("-40"));
+    Second.Settings.Add(TEXT("Tile 1 g"),TEXT("5"));
+    TestTrue(TEXT("New tile"),Comparison->Notes().Contains(TEXT("5 g pack -40 mm")));
+    TestFalse(TEXT("Single addition"),Comparison->Notes().Contains(TEXT("Multiple")));
+    Swap(First,Second);
+    TestFalse(TEXT("Single removal"),Comparison->Notes().Contains(TEXT("Multiple")));
+    First=Second;
+    First.Controller=TEXT("Xbox");
+    Second.Controller=TEXT("Flysky");
+    Second.ControllerChanged=true;
+    Second.Settings.Add(TEXT("Mechanical °"),TEXT("30.4"));
+    TestTrue(TEXT("Timing precision"),Comparison->Report().Contains(TEXT("30 | 30.4 | +0.4")));
+    TestTrue(TEXT("Different sources"),Comparison->Notes().Contains(TEXT("Different launch controllers")));
+    TestTrue(TEXT("Changed in pass"),Comparison->Notes().Contains(TEXT("controller changed during pass")));
     Second.Settings.Add(TEXT("Pinion T"),TEXT("26"));
     Second.Settings.Add(TEXT("Max brake %"),TEXT("60"));
     Second.Metrics[B74::Grip]=.7;

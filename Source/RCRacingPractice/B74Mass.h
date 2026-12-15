@@ -8,7 +8,7 @@ inline Point PackCenter(const Power& p) { return FusionPack+X*p.battery.offset; 
 inline Point TileCenter(const Power& p,const Ballast& tile)
 {
     // Bare 2 mm chassis between the left guard and rear brace, CAD Y 70.5–94.5.
-    if (tile.chassis) return CAD(-25,82.5+tile.x,2+tile.Height()/2);
+    if (tile.mount==Mount::Chassis) return CAD(-25,82.5+tile.x,2+tile.Height()/2);
     return {PackCenter(p).x+tile.x,45,30.6+tile.Height()/2};
 }
 

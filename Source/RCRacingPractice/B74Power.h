@@ -42,12 +42,18 @@ struct Battery
     // at Y=64.204 and front washer clears the post at Y=170.064.
     static constexpr double Rear=-4.1, Front=.88;
 };
+enum class Mount { Pack, Chassis };
 struct Ballast
 {
     // 12 x 10 mm adhesive tungsten tiles on the outer pack shoulder,
     // clear of the fixed strap and terminals. X is relative to pack centre.
-    double grams=0, x=0, chassis=0;
-    double Height() const { return grams/(.0193*12*10); }
+    static constexpr int Rear=-40, Front=22, PadLimit=6;
+    static constexpr double Length=12, ClearanceTolerance=1.e-9;
+    double grams=0, x=0;
+    Mount mount=Mount::Pack;
+    double MinX() const { return mount==Mount::Chassis?-PadLimit:Rear; }
+    double MaxX() const { return mount==Mount::Chassis?PadLimit:Front; }
+    double Height() const { return grams/(.0193*Length*10); }
 };
 struct Power
 {
@@ -65,10 +71,10 @@ struct Power
         for (const auto& w:weights)
         {
             if (w.grams==0) continue;
-            if (!(w.grams>=1 && w.grams<=10 && w.x>=-40 && w.x<=22)) return false;
-            if (w.chassis && (w.x < -6 || w.x > 6)) return false;
+            if (!(w.grams>=1 && w.grams<=10 && w.x>=w.MinX() && w.x<=w.MaxX())) return false;
             for (const auto& other:weights)
-                if (&other!=&w && other.grams && other.chassis==w.chassis && std::abs(other.x-w.x)<12) return false;
+                if (&other!=&w && other.grams && other.mount==w.mount &&
+                    std::abs(other.x-w.x)<Ballast::Length-Ballast::ClearanceTolerance) return false;
         }
         return true;
     }
@@ -82,11 +88,28 @@ struct Output
 struct Powertrain
 {
     double demand=0;
+    static double Advance(const Power& p,double rpm,bool full)
+    {
+        return p.motor.timing-30+ESC::Effective(p.esc.boost)*std::clamp(rpm/p.motor.rpm,0.,1.)
+            +(full?ESC::Effective(p.esc.turbo):0);
+    }
+    static double UnloadedWheelRPM(const Power& p)
+    {
+        // At zero current the pack has no sag. Solve the linear boost ramp
+        // below base RPM, or use saturated boost above it.
+        const double base=p.motor.rpm;
+        const double nominal=base*(17.5/p.motor.wind)*(p.battery.volts/7.4);
+        double rpm=nominal*(1+.006*Advance(p,base,true));
+        if (rpm<base)
+            rpm=nominal*(1+.006*Advance(p,0,true))/(1-.006*ESC::Effective(p.esc.boost)*nominal/base);
+        return std::clamp(rpm,1.,65535.)/p.gear.Ratio();
+    }
     Output Step(const Power& p,double dt,double throttle,double brake,bool transmitter,double rpm)
     {
         const auto& e=p.esc;
         const auto& m=p.motor;
         const auto& b=p.battery;
+        const bool braking=brake>0;
         if (!transmitter)
         {
             throttle*=p.radio.throttleEPA*.01;
@@ -94,21 +117,20 @@ struct Powertrain
         }
         // Response is a time constant (ms), punch limits the positive slew.
         // Brake and release always cut power immediately.
-        double goal=brake>0?0:throttle;
+        double goal=braking?0:throttle;
         double tau=ESC::Effective(e.response)*.001;
         double ramp=(goal-demand)*(tau>0?1-std::exp(-dt/tau):1);
         double punch=ESC::Effective(e.punch,100);
         demand=goal<=demand?goal:demand+std::min(ramp,punch==100?1.:dt*punch*.1);
         Output out;
         out.throttle=demand;
-        out.brake=std::max(brake*ESC::Effective(e.brake,100),goal==0?ESC::Effective(e.drag):0.)*.01;
+        out.brake=(braking?brake*ESC::Effective(e.brake,100):goal==0?ESC::Effective(e.drag):0.)*.01;
         // Provisional 40 A stall draw at 17.5 turns. Resistance is pack mΩ.
         double wind=17.5/m.wind;
         double amps=40*wind*demand*std::clamp(1-rpm/(m.rpm*wind*b.volts/7.4),0.,1.);
         if (b.capacity>0 && b.discharge>0) amps=std::min(amps,b.capacity*.001*b.discharge);
         out.volts=std::max(.5*b.volts,b.volts-.001*amps*ESC::Effective(b.resistance));
-        double advance=m.timing-30+ESC::Effective(e.boost)*std::clamp(rpm/m.rpm,0.,1.)
-            +(demand>=.99?ESC::Effective(e.turbo):0);
+        double advance=Advance(p,rpm,demand>=.99);
         // Scale both axes of the existing normalized Chaos torque curve.
         out.rpmLimit=std::clamp(m.rpm*wind*(out.volts/7.4)*(1+.006*advance),1.,65535.);
         out.peakTorque=m.torque*wind*(out.volts/7.4)*(1-.003*advance);

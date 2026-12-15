@@ -61,6 +61,22 @@ int main()
     p.esc.response=100;
     assert(near(full().throttle,1-std::exp(-.1)));
 
+    p.esc.brake=20;
+    p.esc.drag=40;
+    assert(near(esc.Step(p,.01,0,1,true,0).brake,.2));
+    assert(near(esc.Step(p,.01,0,.5,true,0).brake,.1));
+    assert(near(esc.Step(p,.01,0,0,true,0).brake,.4));
+    p.esc.response=1000;
+    p.esc.punch=1;
+    p.esc.turbo=30;
+    assert(near(Powertrain::UnloadedWheelRPM(p),19000*1.18/7.2));
+    p.motor.wind=35;
+    p.esc.boost=20;
+    const double unloaded=Powertrain::UnloadedWheelRPM(p)*p.gear.Ratio();
+    Powertrain steady{1};
+    assert(near(steady.Step(p,.01,1,0,true,unloaded).rpmLimit,unloaded));
+    p={};
+
     Reading a,b;
     assert(Settle(s,a));
     assert(near(PackCenter(p).x,-53.785013) && near(PackCenter(p).y,29.983125));
@@ -78,7 +94,7 @@ int main()
     assert(!Settle(s,b));
     p.weights[1].x=-18;
     assert(Settle(s,b));
-    p.weights[1]={10,0,1};
+    p.weights[1]={10,0,Mount::Chassis};
     assert(Settle(s,b) && TileCenter(p,p.weights[1]).y<0);
     auto fixed=TileCenter(p,p.weights[1]);
     p.battery.offset=-2;
@@ -89,16 +105,51 @@ int main()
     p.battery.offset=1;
     assert(!Settle(s,b));
 
+    p={};
+    p.weights[0]={5,-39.8};
+    p.weights[1]={5,-27.8};
+    assert(Settle(s,b));
+    p.weights[1].x-=.00001;
+    assert(!Settle(s,b));
+
+    using SourceType=ControllerSource;
+    p={};
+    p.radio.brakeEPA=50;
+    for (auto input:{SourceType::Keyboard,SourceType::Xbox,SourceType::Flysky})
+    {
+        Pass stop;
+        stop.mode=Braking;
+        stop.Sample(.1,0,0,0,0,1,0,SourceType::Keyboard);
+        assert(stop.launch==SourceType::Unknown);
+        stop.Sample(.1,0,0,0,0,1,1,input);
+        stop.Sample(.1,7,0,8,13500,1,1,input);
+        assert(stop.launch==input && !stop.sourceChanged);
+        auto other=input==SourceType::Flysky?SourceType::Keyboard:SourceType::Flysky;
+        stop.Sample(.1,8,0,6,12000,1,0,other);
+        assert(stop.sourceChanged && stop.data[Peak]==13500);
+        bool endpoints=stop.UseRadioEndpoints(other==SourceType::Flysky);
+        assert(near(esc.Step(p,.01,0,1,endpoints,0).brake,input==SourceType::Flysky?1:.5));
+    }
+    Pass variable;
+    for (double t=0;t<1.5;)
+    {
+        double dt=t==0?.002:1./240;
+        variable.Sample(dt,5*t*t,0,10*t,0,1,1,SourceType::Keyboard);
+        t+=dt;
+    }
+    assert(std::abs(variable.data[Five]-1)<.000003);
+    assert(std::abs(variable.data[Seven]-std::sqrt(1.4))<.000003);
+
     for (TestMode mode:{Acceleration,Braking,Coast})
     {
         Pass pass;
         pass.mode=mode;
-        pass.Sample(.1,0,0,0,0,1,1);
-        pass.Sample(1,4,0,6,8000,1,1);
-        pass.Sample(1,8,0,10,12000,1,1);
+        pass.Sample(1,0,0,0,0,1,1,SourceType::Keyboard);
+        pass.Sample(1,4,0,6,8000,1,1,SourceType::Keyboard);
+        pass.Sample(1,8,0,10,12000,1,1,SourceType::Keyboard);
         assert(near(pass.data[Five],1.25) && near(pass.data[Seven],1.75));
         assert(near(pass.data[Entry],9) && pass.data[Peak]==12000);
-        pass.Sample(1,11,0,0,0,1,0);
+        pass.Sample(1,11,0,0,0,1,0,SourceType::Keyboard);
         assert(pass.state==Complete);
         if (mode!=Acceleration)
         {

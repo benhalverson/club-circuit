@@ -10,6 +10,8 @@ struct FB74Result
     UPROPERTY() TMap<FString,FString> Settings;
     UPROPERTY() TArray<double> Metrics;
     UPROPERTY() double Ratio=0;
+    UPROPERTY() FString Controller;
+    UPROPERTY() bool ControllerChanged=false;
     UPROPERTY() int32 Mode=0;
     UPROPERTY() int32 State=0;
     bool Valid() const { return Metrics.Num()==B74::MetricCount && Mode>=0 && Mode<=2; }

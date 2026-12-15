@@ -24,7 +24,7 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
         bool Valid=true;
         if (Version==3)
             for (auto& Field:B74Fields(Candidate))
-                if (const auto* Value=Power.Find(Field.Name)) Valid &= Field.Assign(*Value);
+                if (const auto* Value=Power.Find(Field.Key)) Valid &= Field.Assign(*Value);
         if (Valid && B74::Settle(Candidate,Reading))
         {
             Setup=Candidate;
@@ -82,8 +82,17 @@ FString DescribeB74Setup(const B74::Setup& Setup,const FString& Revision)
     }
     auto Copy=Setup;
     for (const auto& Field:B74Fields(Copy))
-        Identity+=TEXT(" / ")+Field.Name+TEXT(" ")+Field.Value();
+        Identity+=TEXT(" / ")+Field.Caption()+TEXT(" ")+Field.Value();
     return Identity;
+}
+
+void UB74BoardSave::CapturePower(const B74::Setup& Setup)
+{
+    Power.Reset();
+    auto Copy=Setup;
+    for (const auto& Field:B74Fields(Copy))
+        if (Field.Number!=&Copy.leftEPA && Field.Number!=&Copy.rightEPA)
+            Power.Add(Field.Key,Field.SerializedValue());
 }
 
 bool SaveB74Setup(const B74::Setup& Setup)
@@ -92,10 +101,7 @@ bool SaveB74Setup(const B74::Setup& Setup)
     if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
     auto* Data=NewObject<UB74BoardSave>();
     Data->Version=3;
-    auto Copy=Setup;
-    for (const auto& Field:B74Fields(Copy))
-        if (Field.Number!=&Copy.leftEPA && Field.Number!=&Copy.rightEPA)
-            Data->Power.Add(Field.Name,Field.Value());
+    Data->CapturePower(Setup);
     Data->Revision=FGuid::NewGuid();
     Data->Left=Setup.leftEPA;
     Data->Right=Setup.rightEPA;

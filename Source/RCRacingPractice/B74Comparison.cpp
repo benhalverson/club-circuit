@@ -2,14 +2,10 @@
 #include "B74Board.h"
 #include "BuggyDrive.h"
 #include "CarpetEditor.h"
-#include "CarpetOverlay.h"
 #include "DriverStand.h"
 #include "Engine/LevelStreamingDynamic.h"
-#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "Engine/Light.h"
-#include "EnhancedInputSubsystems.h"
-#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 
 namespace
@@ -20,6 +16,32 @@ FString PassName(const FB74Result& R)
     if (!R.Valid()) return TEXT("—");
     return TestNames[R.Mode];
 }
+FString ControllerName(B74::ControllerSource Source)
+{
+    switch (Source)
+    {
+    case B74::ControllerSource::Keyboard: return TEXT("Keyboard");
+    case B74::ControllerSource::Xbox: return TEXT("Xbox");
+    case B74::ControllerSource::Flysky: return TEXT("Flysky");
+    default: return {};
+    }
+}
+
+FString ControllerLabel(const FB74Result& R)
+{
+    if (!R.Valid()) return TEXT("—");
+    return R.Controller.IsEmpty()?FString(TEXT("Unknown")):R.Controller;
+}
+
+// Old saves retain position and mount even for empty slots.
+FString TileDescription(const FB74Result& R,const FString& Prefix)
+{
+    auto Grams=R.Settings.FindRef(Prefix+TEXT("g"));
+    if (FCString::Atod(*Grams)==0) return TEXT("empty");
+    const bool Chassis=R.Settings.FindRef(Prefix+TEXT("chassis"))==TEXT("1");
+    return Grams+TEXT(" g ")+(Chassis?TEXT("chassis "):TEXT("pack "))+R.Settings.FindRef(Prefix+TEXT("mm"))+TEXT(" mm");
+}
+
 FString Outcome(const FB74Result& R)
 {
     if (!R.Valid()) return TEXT("—");
@@ -48,6 +70,7 @@ TArray<TArray<FString>> UB74Comparison::Rows() const
     Table.Add({TEXT("Nor-Cal"),TEXT("Previous"),TEXT("Current"),TEXT("Δ")});
     Table.Add({TEXT("Test"),PassName(Previous),PassName(Current),TEXT("")});
     Table.Add({TEXT("Result"),Outcome(Previous),Outcome(Current),TEXT("")});
+    Table.Add({TEXT("Controller"),ControllerLabel(Previous),ControllerLabel(Current),TEXT("")});
     auto Row=[&](FString Name,double A,double B,int Places) {
         auto Value=[&](double V) -> FString { return V<0?TEXT("—"):FString::Printf(TEXT("%.*f"),Places,V); };
         FString Delta=A<0 || B<0 || A==B?TEXT("—"):FString::Printf(TEXT("%+.*f"),Places,B-A);
@@ -60,7 +83,15 @@ TArray<TArray<FString>> UB74Comparison::Rows() const
     Setting(TEXT("Pinion T"));
     Setting(TEXT("Spur T"));
     Row(TEXT("FDR"),Previous.Valid()?Previous.Ratio:-1.,Current.Valid()?Current.Ratio:-1.,3);
-    Setting(TEXT("Mechanical °"));
+    const FString Timing=TEXT("Mechanical °");
+    const auto Before=Previous.Settings.FindRef(Timing),After=Current.Settings.FindRef(Timing);
+    FString Delta=TEXT("—");
+    if (Previous.Valid() && Current.Valid() && Before!=After)
+    {
+        const double Change=FCString::Atod(*After)-FCString::Atod(*Before);
+        if (Change!=0) Delta=FString::Printf(TEXT("%+.10g"),Change);
+    }
+    Table.Add({Timing,Previous.Valid()?Before:FString(TEXT("—")),Current.Valid()?After:FString(TEXT("—")),Delta});
     const TCHAR* Labels[]={TEXT("5 m · s"),TEXT("7 m · s"),TEXT("7 m · m/s"),TEXT("Peak RPM"),
         TEXT("Brake · m"),TEXT("Stop · s"),TEXT("Coast · m"),TEXT("Grip μ")};
     for (int I=0;I<B74::MetricCount;++I)
@@ -74,7 +105,11 @@ FString UB74Comparison::Notes() const
     FString Notes;
     if (Current.State!=B74::Complete || (Previous.Valid() && Previous.State!=B74::Complete))
         Notes+=TEXT("Interrupted or incomplete pass\n");
+    if (Previous.ControllerChanged) Notes+=TEXT("Previous controller changed during pass\n");
+    if (Current.ControllerChanged) Notes+=TEXT("Current controller changed during pass\n");
     if (!Previous.Valid()) return Notes+TEXT("Run again to compare.");
+    if (!Previous.Controller.IsEmpty() && !Current.Controller.IsEmpty() && Previous.Controller!=Current.Controller)
+        Notes+=TEXT("Different launch controllers\n");
     if (Current.Mode!=Previous.Mode) Notes+=TEXT("Different tests\n");
     auto Changed=[&](int Index,double Tolerance) {
         double A=Previous.Metrics[Index],B=Current.Metrics[Index];
@@ -87,8 +122,15 @@ FString UB74Comparison::Notes() const
     TArray<FString> Differences;
     for (const auto& Pair:Current.Settings)
     {
+        if (Pair.Key.StartsWith(TEXT("Tile "))) continue;
         auto Old=Previous.Settings.FindRef(Pair.Key);
         if (Old!=Pair.Value) Differences.Add(Pair.Key+TEXT("  ")+Old+TEXT(" → ")+Pair.Value);
+    }
+    for (int I=1;I<=4;++I)
+    {
+        const auto Prefix=FString::Printf(TEXT("Tile %d "),I);
+        auto Old=TileDescription(Previous,Prefix),Now=TileDescription(Current,Prefix);
+        if (Old!=Now) Differences.Add(Prefix+Old+TEXT(" → ")+Now);
     }
     if (Differences.Num()>1) Notes+=TEXT("Multiple settings changed\n");
     return Notes+(Differences.IsEmpty()?FString(TEXT("Same setup")):FString::Join(Differences,TEXT("\n")));
@@ -125,6 +167,8 @@ void ACarpetEditor::RecordPass()
     auto& R=Comparison->Current;
     R.Settings=B74Snapshot(Setup);
     R.Ratio=Setup.power.gear.Ratio();
+    R.Controller=ControllerName(Pass.launch);
+    R.ControllerChanged=Pass.sourceChanged;
     R.Mode=Pass.mode;
     R.State=Pass.state<B74::Complete?B74::Interrupted:Pass.state;
     R.Metrics.Reset();
@@ -176,15 +220,7 @@ bool ACarpetEditor::PowertrainTest(int32 Mode)
     }
     auto* Controls=Buggy->FindComponentByClass<UBuggyDrive>();
     Controls->StartPass(B74::TestMode(Mode));
-    auto* System=ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
-    System->AddMappingContext(VehicleInput,0);
-    System->AddMappingContext(Shortcuts,110);
-    Player->Possess(Buggy);
-    AddTickPrerequisiteComponent(Controls);
-    Player->SetViewTarget(Stand);
-    Player->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
-    Player->bShowMouseCursor=true;
-    Overlay->SetDriving(true);
+    PossessBuggy();
     return true;
 }
 

@@ -25,6 +25,18 @@ constexpr float BoardWidth=456.f;
 constexpr float MarkerRadius=15.f;
 const TCHAR* CornerNames[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
 const FVector Bench(0,0,800);
+FString PowerMarker(EB74Panel Panel,int Index)
+{
+    switch (Panel)
+    {
+    case EB74Panel::Motor: return TEXT("M");
+    case EB74Panel::ESC: return TEXT("E");
+    case EB74Panel::Servo: return TEXT("S");
+    case EB74Panel::Battery: return TEXT("B");
+    case EB74Panel::Ballast: return FString::FromInt(Index+1);
+    default: return TEXT("");
+    }
+}
 FText BoardLabel(const FString& S) { return FText::FromString(S); }
 }
 
@@ -75,12 +87,12 @@ public:
         auto Candidate=Draft;
         for (const auto& F:B74Fields(Candidate))
         {
-            if (F.Name!=Name) continue;
+            if (F.Key!=Name) continue;
             if (!F.Assign(Value)) { Notice=TEXT("Invalid value for ")+Name; return false; }
             for (auto& W:Candidate.power.weights)
-                if (F.Number==&W.chassis && W.chassis) W.x=FMath::Clamp(W.x,-6.,6.);
+                if (F.Mount==&W.mount) W.x=FMath::Clamp(W.x,W.MinX(),W.MaxX());
             auto& B=Candidate.power.battery;
-            if (Name==TEXT("Cells")) B.volts*=B.cells/Draft.power.battery.cells;
+            if (F.Number==&B.cells) B.volts*=B.cells/Draft.power.battery.cells;
             if (B.volts/B.cells<2.5 || B.volts/B.cells>4.4)
             {
                 Notice=TEXT("Use 2.5–4.4 volts per cell");
@@ -112,11 +124,10 @@ public:
     {
         const auto& P=Draft.power;
         const auto M=B74::Weigh(P);
-        const auto Motor=B74::Powertrain{}.Step(P,1,1,0,true,65535);
         const auto& L=Current.load;
         double Front=100*(L[0]+L[1])/(M.grams*.0098),Left=100*(L[0]+L[2])/(M.grams*.0098);
         return FString::Printf(TEXT("%.0f / %.0f T    FDR %.3f    %.1f mm/rev\n%.0f wheel RPM · no load    %.0f g\nF/R %.2f / %.2f%%    L/R %.2f / %.2f%%\nCOM mm   X %.2f   Y %.2f   Z %.2f"),
-            P.gear.spur,P.gear.pinion,P.gear.Ratio(),P.gear.Rollout(),Motor.WheelRPM(P),M.grams,
+            P.gear.spur,P.gear.pinion,P.gear.Ratio(),P.gear.Rollout(),B74::Powertrain::UnloadedWheelRPM(P),M.grams,
             Front,100-Front,Left,100-Left,M.center.x,M.center.y,M.center.z);
     }
 
@@ -309,7 +320,7 @@ public:
             case EB74Panel::ESC:return TEXT("? = unknown · Effective defaults in brackets. Enter ? to reset.");
             case EB74Panel::Motor:return TEXT("Provisional curve at 17.5T, 30° and 7.4 V");
             case EB74Panel::Battery:return TEXT("95.8 × 46.5 × 19.8 mm · −4.10 to +0.88 mm\n? = unknown · Electrical values provisional");
-            case EB74Panel::Ballast:return Draft.power.weights[Tile].chassis?
+            case EB74Panel::Ballast:return Draft.power.weights[Tile].mount==B74::Mount::Chassis?
                 TEXT("Left chassis pad · ±6 mm · 1–10 g\nSpace tiles at least 12 mm apart"):
                 TEXT("Pack · −40 to +22 mm from center · 1–10 g\nSpace tiles at least 12 mm apart");
             default:return TEXT("Decoupled · Representative gear meshes");
@@ -342,7 +353,7 @@ public:
                     {
                         if (Weights[N].grams) continue;
                         auto Trial=Draft;
-                        for (int X=-40;X<=22;++X)
+                        for (int X=B74::Ballast::Rear;X<=B74::Ballast::Front;++X)
                         {
                             Trial.power.weights[N]={5,double(X)};
                             if (!Trial.power.Fits()) continue;
@@ -357,19 +368,19 @@ public:
                 auto Mounts=Row();
                 for (int N:{0,1}) Button(Mounts,N?TEXT("Left chassis"):TEXT("Pack"),[this,N]{
                     ChangePower(FString::Printf(TEXT("Tile %d chassis"),Tile+1),FString::FromInt(N));
-                },[this,N]{return Draft.power.weights[Tile].chassis==N;});
+                },[this,N]{return int(Draft.power.weights[Tile].mount)==N;});
             }
             int TileField=0;
             for (auto F:FieldsForPage)
             {
                 if (F.Panel!=Group) continue;
-                if (Group==EB74Panel::Ballast && F.Name.EndsWith(TEXT(" chassis"))) continue;
+                if (F.Mount) continue;
                 auto Line=Row();
                 if (Group==EB74Panel::Ballast)
                     Line->SetVisibility(TAttribute<EVisibility>::CreateLambda([this,N=TileField++/2]{
                         return N==Tile?EVisibility::Visible:EVisibility::Collapsed;
                     }));
-                FString Caption=F.Name;
+                FString Caption=F.Caption();
                 if (F.Fallback>=0) Caption+=FString::Printf(TEXT(" [%.0f]"),F.Fallback);
                 Line->AddSlot().FillWidth(4.6f).VAlign(VAlign_Center)[SNew(STextBlock).Text(BoardLabel(Caption))
                     .Font(FCoreStyle::GetDefaultFontStyle("Bold",14)).ColorAndOpacity(FLinearColor::White)];
@@ -377,12 +388,12 @@ public:
                     .Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).SelectAllTextWhenFocused(true)
                     .Text_Lambda([F]{return BoardLabel(F.Value());})
                     .OnTextCommitted_Lambda([this,F](const FText& Value,ETextCommit::Type How){
-                        if (How!=ETextCommit::OnCleared && Value.ToString()!=F.Value()) ChangePower(F.Name,Value.ToString());
+                        if (How!=ETextCommit::OnCleared && Value.ToString()!=F.Value()) ChangePower(F.Key,Value.ToString());
                     })];
                 if (F.Number) for (int Sign:{-1,1}) Button(Line,Sign<0?TEXT("−"):TEXT("+"),[this,F,Sign]{
                     double Start=*F.Number==-1 && F.Fallback>=-1?FMath::Max(F.Fallback,F.Min):*F.Number;
                     double Next=FMath::Clamp(Start+F.Step*Sign,F.Min,F.Max);
-                    ChangePower(F.Name,FString::Printf(TEXT("%.15g"),Next));
+                    ChangePower(F.Key,FString::Printf(TEXT("%.15g"),Next));
                 });
             }
             if (Group==EB74Panel::Battery)
@@ -528,8 +539,8 @@ public:
         {
             bool Active=Page==1?int(Panel)==M.Kind && (Panel!=EB74Panel::Ballast || M.Corner==Tile):
                 Axle==M.Corner/2 && (!Side || Side==1+M.Corner%2) && Tool==M.Kind;
-            FString Letter=Page==1?FString::Chr(TEXT("RSEMGB1")[M.Kind]):FString::Chr(TEXT("CLS")[M.Kind]);
-            if (Page==1 && M.Kind==int(EB74Panel::Ballast)) Letter=FString::FromInt(M.Corner+1);
+            FString Letter=Page==1?PowerMarker(EB74Panel(M.Kind),M.Corner):
+                (M.Kind==0?TEXT("C"):M.Kind==1?TEXT("L"):TEXT("S"));
             FLinearColor C=Active?Amber:M.Kind?BoardMint:FLinearColor(.27f,.74f,1);
             if ((M.Screen-M.Anchor).Size()>MarkerRadius)
             {
@@ -597,7 +608,7 @@ public:
                     auto& P=Draft.power;
                     auto Name=Pack?FString(TEXT("Offset mm")):FString::Printf(TEXT("Tile %d mm"),Tile+1);
                     double Next=Pack?FMath::Clamp(P.battery.offset+Steps*.25,B74::Battery::Rear,B74::Battery::Front):
-                        FMath::Clamp(P.weights[Tile].x+Steps,-40.,22.);
+                        FMath::Clamp(P.weights[Tile].x+Steps,P.weights[Tile].MinX(),P.weights[Tile].MaxX());
                     ChangePower(Name,FString::Printf(TEXT("%.15g"),Next));
                     Drag-=Steps*6;
                 }

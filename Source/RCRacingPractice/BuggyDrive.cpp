@@ -20,6 +20,7 @@ struct FSteeringBridge
 {
     FCriticalSection Lock;
     FFlyskySample Radio;
+    B74::ControllerSource LocalSource=B74::ControllerSource::Keyboard;
     bool bTiming = false;
     TArray<FPracticeSample> Samples;
     B74::Setup Settings;
@@ -147,6 +148,7 @@ namespace
         Chaos::FSimpleEngineConfig EngineConfig;
         Chaos::FSimpleTransmissionConfig TransmissionConfig;
         FFlyskySample RadioStep;
+        bool bRadioEndpoints=false;
         double Lateral[4]{};
         FJumpStep InProgress;
         float StepSeconds=0;
@@ -183,7 +185,7 @@ namespace
             for (int I=0;I<4;++I)
                 Trace[I]=FMath::Clamp(10.*PVehicle->GetSuspension(I).GetSuspensionOffset(),-B74::Droop,B74::Bump);
             Model.Step(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,Settings,
-                Trace[0],Trace[1],RadioStep.bOverride ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
+                Trace[0],Trace[1],bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
             B74::Pose Fitted;
             if (B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel))
             {
@@ -237,12 +239,15 @@ namespace
             // Latch a single radio sample for both drivetrain and steering.
             FControlInputs Input=LocalInput;
             B74::Power Power;
+            auto Source=B74::ControllerSource::Keyboard;
             if (Bridge)
             {
                 FScopeLock Guard(&Bridge->Lock);
                 RadioStep=Bridge->Radio;
+                Source=RadioStep.bOverride?B74::ControllerSource::Flysky:Bridge->LocalSource;
                 Power=Bridge->Settings.power;
             }
+            bRadioEndpoints=RadioStep.bOverride;
             if (RadioStep.bOverride)
             {
                 Input.SteeringInput=RadioStep.Controls.Steering;
@@ -262,7 +267,8 @@ namespace
                         auto& Test=Bridge->Pass.GetValue();
                         FVector Location=VehicleState.VehicleWorldTransform.GetLocation();
                         Test.Sample(Dt,Location.X*.01,Location.Y*.01,VehicleState.VehicleWorldVelocity.Size2D()*.01,
-                            RPM,Wheel.GetSurfaceFriction(),Input.ThrottleInput);
+                            Engine.GetEngineRPM(),Wheel.GetSurfaceFriction(),Input.ThrottleInput,Source);
+                        bRadioEndpoints=Test.UseRadioEndpoints(RadioStep.bOverride);
                         if (Test.data[B74::Seven]>=0 && Test.mode!=B74::Acceleration)
                         {
                             Input.ThrottleInput=0;
@@ -270,7 +276,7 @@ namespace
                         }
                     }
                 }
-                auto Out=Controller.Step(Power,Dt,Input.ThrottleInput,Input.BrakeInput,RadioStep.bOverride,RPM);
+                auto Out=Controller.Step(Power,Dt,Input.ThrottleInput,Input.BrakeInput,bRadioEndpoints,RPM);
                 Input.ThrottleInput=Out.throttle;
                 Input.BrakeInput=Out.brake;
                 EngineConfig.MaxRPM=uint16(FMath::RoundToInt(Out.rpmLimit));
@@ -487,7 +493,14 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     if (bMarshalHold) Sample={true,{}};
     if (Bridge)
     {
+        // Keep the last longitudinal input source through neutral and auto braking.
+        const bool Keyboard=Player && (Player->IsInputKeyDown(EKeys::W) || Player->IsInputKeyDown(EKeys::S) ||
+            Player->IsInputKeyDown(EKeys::Up) || Player->IsInputKeyDown(EKeys::Down));
+        const bool Gamepad=Player && (Player->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis)>.02f ||
+            Player->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis)>.02f);
         FScopeLock Guard(&Bridge->Lock);
+        if (Keyboard) Bridge->LocalSource=B74::ControllerSource::Keyboard;
+        else if (Gamepad) Bridge->LocalSource=B74::ControllerSource::Xbox;
         Bridge->Radio=Sample;
     }
     if (Sample.bOverride && !Sample.Controls.Neutral()) Movement->SetSleeping(false);

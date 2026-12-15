@@ -143,6 +143,7 @@ private:
     bool ApplyProfile(int32 Index, const FCarpetJump& Draft);
     bool BeginDrive(const FCarpetSketch& Pose);
     bool SpawnBuggy(const FCarpetSketch& Pose);
+    void PossessBuggy();
     int32 Practice = INDEX_NONE;
     static constexpr int32 SectionPractice = -2;
     double Delay = 3;
