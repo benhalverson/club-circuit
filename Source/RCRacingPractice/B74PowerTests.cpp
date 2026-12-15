@@ -99,6 +99,12 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
         !Comparison->Notes().Contains(TEXT("Multiple")));
     Second.Settings.Add(TEXT("Front sidewall glue"),TEXT("Off"));
     First=Second;
+    First.Settings.Add(TEXT("Front wheel"),TEXT("Mono 3353W"));
+    First.Settings.Add(TEXT("Rear wheel"),TEXT("Mono 3348W"));
+    First.Settings.Add(TEXT("Rear insert"),TEXT("Open cell"));
+    First.Settings.Add(TEXT("Front insert"),TEXT("Open cell"));
+    TestTrue(TEXT("Early v4 pass matches current stock"),Comparison->Notes().Contains(TEXT("Same setup")));
+    First=Second;
     Second.Settings.Add(TEXT("Pinion T"),TEXT("26"));
     TestTrue(TEXT("Legacy controller"),Comparison->Report().Contains(TEXT("Unknown")));
     Second.Settings.Add(TEXT("Tile 1 mm"),TEXT("-40"));

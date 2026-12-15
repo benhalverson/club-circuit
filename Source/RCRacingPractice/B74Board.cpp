@@ -37,6 +37,16 @@ bool UB74TireSet::Recall(int Index, B74::Setup& Setup)
     return true;
 }
 
+FString B74HardwareValue(const FString& Key,const FString& Value)
+{
+    // Early v4 builds named the default hardware after one tread.
+    if ((Key==TEXT("Front wheel") && Value==TEXT("Mono 3353W")) ||
+        (Key==TEXT("Rear wheel") && Value==TEXT("Mono 3348W")) ||
+        ((Key==TEXT("Front insert") || Key==TEXT("Rear insert")) && Value==TEXT("Open cell")))
+        return TEXT("As supplied");
+    return Value;
+}
+
 bool UB74BoardSave::Restore(B74::Setup& Setup) const
 {
     const bool HasMounts=Holes.Num()==2 && Spacers.Num()==2;
@@ -61,13 +71,7 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
                     if (!Value) return false;
                 }
                 if (!Value) continue;
-                // Early v4 builds named the default hardware after one tread.
-                const bool Supplied =
-                    (Field.Key == TEXT("Front wheel") && *Value == TEXT("Mono 3353W")) ||
-                    (Field.Key == TEXT("Rear wheel") && *Value == TEXT("Mono 3348W")) ||
-                    ((Field.Key == TEXT("Front insert") || Field.Key == TEXT("Rear insert")) &&
-                        *Value == TEXT("Open cell"));
-                Valid &= Field.Assign(Supplied ? FString(TEXT("As supplied")) : *Value);
+                Valid &= Field.Assign(B74HardwareValue(Field.Key,*Value));
             }
         if (Valid && B74::Settle(Candidate,Reading))
         {

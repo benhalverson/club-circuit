@@ -130,8 +130,9 @@ FString UB74Comparison::Notes() const
     for (const auto& Pair:Current.Settings)
     {
         if (Pair.Key.StartsWith(TEXT("Tile "))) continue;
-        auto Old=PriorSettings.FindRef(Pair.Key);
-        if (Old!=Pair.Value) Differences.Add(Pair.Key+TEXT("  ")+Old+TEXT(" → ")+Pair.Value);
+        auto Old=B74HardwareValue(Pair.Key,PriorSettings.FindRef(Pair.Key));
+        auto Now=B74HardwareValue(Pair.Key,Pair.Value);
+        if (Old!=Now) Differences.Add(Pair.Key+TEXT("  ")+Old+TEXT(" → ")+Now);
     }
     for (int I=1;I<=4;++I)
     {
