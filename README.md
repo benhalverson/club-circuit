@@ -91,6 +91,10 @@ Choose **Drive**. The first forward crossing starts lap one. The clock uses inte
 
 **End Run** or **E** saves the session and shows numbered completed laps. Each local `Saved/SaveGames/PracticeRun_<id>.sav` contains start and end times in UTC, simulated duration, layout ID and revision, direction, starting setup and lap times. Steering settings are locked during timed runs. The unfinished lap is omitted. `-CarpetTest` uses separate run slots. `ClubCircuit.Carpet.PracticeTiming` covers directional crossings, shortcuts and saved results.
 
+Choose **Timing loop → Valid lap range** to adjust the inclusive 11–240 second default. Save the layout to keep that range. Out-of-range laps stay visible in orange and interrupt consecutive sequences. They are excluded from all pace statistics.
+
+**Reports** reopens local runs, newest first. Choose **Compare with…** for aligned laps, equal graph scales and highlighted setup differences. The saved settings and range stay fixed after later edits. Older runs show the original setup description and keep their recorded laps. Top 5, 10 and 15 average the fastest valid laps. Best 3 consecutive sums uninterrupted laps. Consistency is 100 × (1 − population standard deviation / mean). A dash indicates insufficient samples. The C++17 test in `Tests/practice_stats.cpp` checks the [Nor-Cal practice example](https://norcalhobbies.liverc.com/practice/?p=view_session&id=25542316).
+
 ### Retry a section or marshal a timed run
 
 Select **Section**, click at the approach and drag in the direction the buggy should face. **Test section** works before the layout is finished and on closed circuits. Save the layout to remember the mark. **Delete** removes it. **T**, **Retry** or the assigned radio button puts a fresh buggy at that mark with the same car settings and camera. Jump practice uses its own approach. Section and jump attempts never create lap records.

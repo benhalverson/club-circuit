@@ -1,9 +1,87 @@
 #include "PracticeTiming.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "B74Board.h"
+#include "CarpetEditor.h"
+#include "CarpetOverlay.h"
 #include "Components/SplineComponent.h"
+#include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPracticeReportTest, "ClubCircuit.Carpet.PracticeReport",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPracticeReportTest::RunTest(const FString& Parameters)
+{
+    auto Layout = FCarpetLayout::Demo();
+    auto* A = NewObject<UPracticeRun>();
+    A->Begin(Layout, TEXT("A"));
+    B74::Setup Setup;
+    A->SetupFields = B74Snapshot(Setup);
+    for (double Seconds : {11., 240., 10.999, 240.001, 11.})
+    {
+        A->CompleteLap(A->Duration, Seconds);
+        A->Duration += Seconds;
+    }
+    A->EndedUtc = FDateTime::UtcNow();
+    TestTrue(TEXT("Inclusive range"), A->Laps[0].bValid && A->Laps[1].bValid &&
+        !A->Laps[2].bValid && !A->Laps[3].bValid && A->Laps[4].bValid);
+    TestTrue(TEXT("Save first"), UGameplayStatics::SaveGameToSlot(A, A->Slot(), 0));
+    Setup.leftEPA = 70;
+    Layout.Sketch.LapRange = {5., 60.};
+    auto* B = NewObject<UPracticeRun>();
+    B->Begin(Layout, TEXT("B"));
+    B->SetupFields = B74Snapshot(Setup);
+    B->CompleteLap(0, 8.);
+    B->Duration = 8.;
+    B->EndedUtc = FDateTime::UtcNow();
+    TestTrue(TEXT("Save second"), UGameplayStatics::SaveGameToSlot(B, B->Slot(), 0));
+    const auto* First = UPracticeRun::Read(A->Slot());
+    TestTrue(TEXT("Actual setup, range, invalidation and original course survive"), First &&
+        First->SetupFields.OrderIndependentCompareEqual(A->SetupFields) &&
+        First->SetupFields.FindRef(TEXT("Left EPA %")) != B->SetupFields.FindRef(TEXT("Left EPA %")) &&
+        First->LapRange.Minimum == 11. && First->LayoutRevision == B->LayoutRevision &&
+        First->Laps.Num() == 5 && !First->Laps[2].bValid && !First->Laps[2].Reason.IsEmpty());
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Tool = World->SpawnActor<ACarpetEditor>();
+    {
+        auto UI = SNew(SCarpetOverlay).Editor(Tool);
+        auto Captions = [&]() {
+            FString Result;
+            TFunction<void(SWidget&)> Collect = [&](SWidget& Widget) {
+                if (Widget.GetType() == TEXT("STextBlock"))
+                    Result += static_cast<STextBlock&>(Widget).GetText().ToString();
+                auto* Children = Widget.GetChildren();
+                for (int32 I = 0; I < Children->Num(); ++I) Collect(*Children->GetChildAt(I));
+            };
+            Collect(*UI->Form);
+            return Result;
+        };
+        UI->RunHistory(A->Slot());
+        TestTrue(TEXT("Can select second report"), Captions().Contains(TEXT("1 lap")));
+        UI->ShowReports(A->Slot(), B->Slot());
+        const auto Text = Captions();
+        TestTrue(TEXT("Both reports rendered"), Text.Contains(TEXT("11–240 s")) && Text.Contains(TEXT("5–60 s")) &&
+            Text.Contains(TEXT("Invalid · Below minimum")) && Text.Contains(TEXT("Lap 5     11.000 s     Fastest")) &&
+            Text.Contains(TEXT("Left EPA %    70")));
+    }
+    World->DestroyWorld(false);
+    // An earlier run had no scoring limits. Its valid sub-11-second lap must stay visible.
+    B->Version = 2;
+    B->SetupFields.Reset();
+    B->LapRange = {};
+    TestTrue(TEXT("Save legacy slot"), UGameplayStatics::SaveGameToSlot(B, B->Slot(), 0));
+    const auto* Legacy = UPracticeRun::Read(B->Slot());
+    TestTrue(TEXT("Read description and preserve validity"), Legacy && Legacy->Version == 2 &&
+        Legacy->Setup == TEXT("B") && Legacy->SetupFields.IsEmpty() && Legacy->Laps.Num() == 1 &&
+        Legacy->Laps[0].bValid && Legacy->Summary().Contains(TEXT("Unrecorded")));
+    UGameplayStatics::DeleteGameInSlot(A->Slot(), 0);
+    UGameplayStatics::DeleteGameInSlot(B->Slot(), 0);
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPracticeTimingTest, "ClubCircuit.Carpet.PracticeTiming",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

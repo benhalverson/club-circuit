@@ -10,6 +10,8 @@ struct FPracticeLap
     UPROPERTY() int32 Number = 0;
     UPROPERTY() double Start = 0;
     UPROPERTY() double Duration = 0;
+    UPROPERTY() bool bValid = true;
+    UPROPERTY() FString Reason;
 };
 
 USTRUCT()
@@ -36,6 +38,7 @@ class UPracticeRun : public USaveGame
 {
     GENERATED_BODY()
 public:
+    // Existing slots may omit the version when it matched the class default.
     UPROPERTY() int32 Version = 2;
     UPROPERTY() FGuid Id;
     UPROPERTY() FGuid LayoutId;
@@ -43,6 +46,8 @@ public:
     UPROPERTY() FString LayoutRevision;
     UPROPERTY() bool bReverse = false;
     UPROPERTY() FString Setup;
+    UPROPERTY() TMap<FString, FString> SetupFields;
+    UPROPERTY() FPracticeRange LapRange;
     UPROPERTY() FDateTime StartedUtc;
     UPROPERTY() FDateTime EndedUtc;
     UPROPERTY() double Duration = 0;
@@ -51,6 +56,10 @@ public:
     UPROPERTY() TArray<FRecoveryEvent> Recoveries;
 
     void Begin(const FCarpetLayout& Layout, FString Identity);
+    void CompleteLap(double Start, double Seconds);
+    static FString SlotPrefix();
+    static UPracticeRun* Read(const FString& SlotName);
+    FString Statistics() const;
     bool IsEnded() const { return EndedUtc.GetTicks()!=0; }
     FString Slot() const;
     FString Summary() const;

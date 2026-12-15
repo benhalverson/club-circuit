@@ -1,4 +1,6 @@
 #include "PracticeTiming.h"
+#include "PracticeStats.h"
+#include "Kismet/GameplayStatics.h"
 #include "CarpetRailGeometry.h"
 #include "Algo/BinarySearch.h"
 #include "Misc/SecureHash.h"
@@ -7,6 +9,8 @@
 void UPracticeRun::Begin(const FCarpetLayout& Layout, FString Identity)
 {
     Id = FGuid::NewGuid();
+    Version = 3;
+    LapRange = Layout.Sketch.LapRange;
     LayoutId = Layout.Id;
     LayoutName = Layout.Name;
     bReverse = Layout.Sketch.bReverseLoop;
@@ -14,6 +18,7 @@ void UPracticeRun::Begin(const FCarpetLayout& Layout, FString Identity)
     // Include unsaved course edits. Camera changes do not change the circuit.
     auto Copy = Layout;
     Copy.Stand = {};
+    Copy.Sketch.LapRange = {};
     TArray<uint8> Data;
     FMemoryWriter Archive(Data);
     Archive.SetWantBinaryPropertySerialization(true);
@@ -22,18 +27,68 @@ void UPracticeRun::Begin(const FCarpetLayout& Layout, FString Identity)
     StartedUtc = FDateTime::UtcNow();
 }
 
+FString UPracticeRun::SlotPrefix()
+{
+    return FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")) ? TEXT("CarpetTest_Run_") : TEXT("PracticeRun_");
+}
+
 FString UPracticeRun::Slot() const
 {
-    return (FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")) ?
-        TEXT("CarpetTest_Run_") : TEXT("PracticeRun_")) + Id.ToString();
+    return SlotPrefix() + Id.ToString();
+}
+
+UPracticeRun* UPracticeRun::Read(const FString& SlotName)
+{
+    FGuid Expected;
+    if (!SlotName.StartsWith(SlotPrefix()) || !FGuid::ParseExact(SlotName.RightChop(SlotPrefix().Len()),
+        EGuidFormats::Digits, Expected)) return nullptr;
+    auto* Run = Cast<UPracticeRun>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
+    if (!Run || Run->Id != Expected || !Run->IsEnded() || Run->Version < 1 || Run->Version > 3 ||
+        !Run->LapRange.IsValid()) return nullptr;
+    for (const auto& Lap : Run->Laps)
+        if (!FMath::IsFinite(Lap.Duration) || Lap.Duration <= 0) return nullptr;
+    return Run;
+}
+
+void UPracticeRun::CompleteLap(double Start, double Seconds)
+{
+    FPracticeLap Lap;
+    Lap.Number = Laps.Num()+1;
+    Lap.Start = Start;
+    Lap.Duration = Seconds;
+    if (Seconds < LapRange.Minimum) Lap.Reason = TEXT("Below minimum");
+    else if (Seconds > LapRange.Maximum) Lap.Reason = TEXT("Above maximum");
+    Lap.bValid = Lap.Reason.IsEmpty();
+    Laps.Add(MoveTemp(Lap));
+}
+
+FString UPracticeRun::Statistics() const
+{
+    const auto Stats = Practice::Calculate(Laps);
+    auto Seconds = [](double Value) -> FString {
+        if (Value <= 0.) return TEXT("—");
+        return FString::Printf(TEXT("%.3f s"), FMath::RoundToDouble(Value*1000.+1.e-9)/1000.);
+    };
+    FString Result = FString::Printf(TEXT("%s   ·   %s   ·   %s\nStart  %s UTC\nEnd    %s UTC\n")
+        TEXT("%.3f s   ·   %d completed laps   ·   %d valid\nMarshal delay %.1f s   ·   %d recoveries\n"),
+        *LayoutName, bReverse ? TEXT("Reverse") : TEXT("Forward"), *LayoutRevision.Left(8),
+        *StartedUtc.ToString(TEXT("%Y-%m-%d %H:%M:%S")), *EndedUtc.ToString(TEXT("%Y-%m-%d %H:%M:%S")),
+        Duration, Laps.Num(), Stats.valid, MarshalDelay, Recoveries.Num());
+    Result += Version < 3 ? FString(TEXT("Valid range   Unrecorded (legacy run)")) :
+        FString::Printf(TEXT("Valid range   %g–%g s"), LapRange.Minimum, LapRange.Maximum);
+    Result += FString::Printf(TEXT("\n\nFastest   %s\nBest 3 consecutive   %s\nMean   %s\n")
+        TEXT("Top 5   %s     Top 10   %s     Top 15   %s\n"), *Seconds(Stats.fastest),
+        *Seconds(Stats.consecutive), *Seconds(Stats.mean), *Seconds(Stats.top5), *Seconds(Stats.top10), *Seconds(Stats.top15));
+    Result += Stats.valid ? FString::Printf(TEXT("Std deviation   %.3f s     Consistency   %.3f%%"),
+        Stats.deviation, Stats.consistency) : FString(TEXT("Std deviation   —     Consistency   —"));
+    return Result;
 }
 
 FString UPracticeRun::Summary() const
 {
-    FString Text = FString::Printf(TEXT("%s   ·   %.3f s   ·   %d completed laps"), *LayoutName, Duration, Laps.Num());
-    Text += FString::Printf(TEXT("\nMarshal delay %.1f s   ·   %d recoveries"), MarshalDelay, Recoveries.Num());
+    FString Text = Statistics();
     for (const auto& Lap : Laps)
-        Text += FString::Printf(TEXT("\nLap %d     %.3f s"), Lap.Number, Lap.Duration);
+        Text += FString::Printf(TEXT("\nLap %d     %.3f s   %s"), Lap.Number, Lap.Duration, *Lap.Reason);
     return Text;
 }
 
@@ -244,7 +299,7 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
                     if (LapStart < 0 || Travel >= Length*.95)
                     {
                         if (LapStart >= 0)
-                            Run.Laps.Add(FPracticeLap{Run.Laps.Num()+1, LapStart, Crossing-LapStart});
+                            Run.CompleteLap(LapStart, Crossing-LapStart);
                         LapStart = Crossing;
                         BeforeExit.Reset();
                         Travel = Advance*(1.-Alpha);

@@ -6,6 +6,7 @@
 class ACarpetEditor;
 class SEditableTextBox;
 class SVerticalBox;
+class SScrollBox;
 
 class SCarpetOverlay : public SCompoundWidget
 {
@@ -33,6 +34,7 @@ public:
 
 private:
     friend class FCarpetInteractionTest;
+    friend class FPracticeReportTest;
     friend class FCarpetJumpTest;
     enum class EBarrierMode { None, Rails, Dots };
     enum class EDialog { None, New, Open, Copy, Discard, Help, Profile, Summary };
@@ -40,6 +42,10 @@ private:
     TSharedRef<SWidget> Button(FString Label, TFunction<void()> Action,
         TAttribute<bool> Enabled = true, TAttribute<FSlateColor> Tint = FSlateColor(FLinearColor::White));
     void Show(EDialog Mode);
+    void RunHistory(FString First = {});
+    void ShowReports(FString First, FString Second = {});
+    void LapRangeEditor();
+    TSharedPtr<SScrollBox> DialogScroll;
     void DrawingGuide();
     FText ToolHint() const;
     void Confirm(TFunction<bool()> Action);

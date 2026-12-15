@@ -99,6 +99,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Layout") bool Drive();
     UFUNCTION(BlueprintCallable, Category="Timing") bool PlaceTimingLoop(FVector2D Position, bool bReverse);
     UFUNCTION(BlueprintCallable, Category="Timing") void DeleteTimingLoop();
+    UFUNCTION(BlueprintCallable, Category="Timing") bool SetLapRange(double Minimum, double Maximum);
     UFUNCTION(BlueprintPure, Category="Timing") bool HasTimingLoop() const { return TimingLoop.IsSet(); }
     UFUNCTION(BlueprintPure, Category="Timing") FString PracticeStatus() const;
     UFUNCTION(BlueprintPure, Category="Timing") FString LastRunSlot() const { return SavedRun; }
