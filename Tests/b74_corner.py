@@ -94,6 +94,14 @@ def scenarios():
                 yield Scenario(side,speed,fps=fps,paced=True)
 
 
+def candidates(recoveries, rolls):
+    # Sweep speed on the same approach. Compare lateral position at the
+    # turn-in gate within half a foot and retain both speeds for inspection.
+    return [(key, slow, fast) for key, slow, line in recoveries
+            for other, fast, other_line in rolls
+            if key==other and slow<fast and abs(line-other_line)<=.5]
+
+
 def lap(world, tool, writer, scenario):
     side,speed,brush,trial,fps,paced = scenario
     # Feet from the back-left corner. Both turns use the flat line.
@@ -141,6 +149,7 @@ def lap(world, tool, writer, scenario):
     lift_corner=None
     recovery_corners=set()
     entry=None
+    lines={}
     last_time=None
     # The baseline requires about 660 frames to reach the exit.
     for tick in range(15*fps):
@@ -156,6 +165,9 @@ def lap(world, tool, writer, scenario):
             last_time=s.time
             if entry is None and s.position.x/30.48+42.5<14:
                 entry=(s.position.y/30.48+20,s.speed)
+                lines["90"]=entry[0]
+            if passed90 and "hairpin" not in lines and s.position.y/30.48+20>=26:
+                lines["hairpin"]=s.position.x/30.48+42.5
             writer.writerow([side,speed,brush,trial,s.time,s.position.x,s.position.y,s.position.z,s.speed,s.roll,
                              s.steering,s.throttle,s.contacts,len(hits),*s.travel_mm,*s.load_n,
                              *s.camber_degrees,*s.roll_center_mm, fps, paced, s.brake, s.lateral_g,
@@ -245,7 +257,8 @@ def lap(world, tool, writer, scenario):
         ue.log_warning("B74 Stress attempt excluded from clean exits")
     tool.return_to_editor()
     yield from frames(4)
-    return recovery_corners if clean and not lifted else set(), lift_corner if flat_roll else None
+    return (recovery_corners if clean and not lifted else set(),
+            lift_corner if flat_roll else None, lines)
 
 
 def check():
@@ -283,19 +296,19 @@ def check():
         flat_rolls=set()
         for scenario in scenarios():
             command(f"t.OverrideFPS {scenario.fps}")
-            recovered,rolled = yield from lap(world,tool,writer,scenario)
-            approach=(scenario.side, scenario.fps, scenario.paced, scenario.speed)
-            for corner in recovered:
-                clean_recoveries.add((corner, *approach))
-            if rolled:
-                flat_rolls.add((rolled, *approach))
+            recovered,rolled,lines = yield from lap(world,tool,writer,scenario)
+            approach=(scenario.side, scenario.fps, scenario.paced)
+            for corner in recovered.intersection(lines):
+                clean_recoveries.add(((corner, *approach), scenario.speed, lines[corner]))
+            if rolled in lines:
+                flat_rolls.add(((rolled, *approach), scenario.speed, lines[rolled]))
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()
     while levels.is_in_play_in_editor():
         yield
     ue.log("B74 CORNER REGRESSIONS PASSED")
-    matched = clean_recoveries & flat_rolls
-    ue.log(f"B74 matched corner, setup, FPS, approach and target candidates: {sorted(matched)}")
+    matched = candidates(clean_recoveries,flat_rolls)
+    ue.log(f"B74 matching corner, setup, FPS, approach and swept targets: {sorted(matched)}")
     if matched:
         ue.log_warning("Verify actual entry speeds and trajectories in CornerExits.csv before crediting handling.")
     if not matched:
