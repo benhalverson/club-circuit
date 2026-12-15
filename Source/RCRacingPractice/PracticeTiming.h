@@ -10,6 +10,8 @@ struct FPracticeLap
     UPROPERTY() int32 Number = 0;
     UPROPERTY() double Start = 0;
     UPROPERTY() double Duration = 0;
+    UPROPERTY() bool bValid = true;
+    UPROPERTY() FString Reason;
 };
 
 USTRUCT()
@@ -36,6 +38,7 @@ class UPracticeRun : public USaveGame
 {
     GENERATED_BODY()
 public:
+    // Existing slots may omit the version when it matched the class default.
     UPROPERTY() int32 Version = 2;
     UPROPERTY() FGuid Id;
     UPROPERTY() FGuid LayoutId;
@@ -43,14 +46,24 @@ public:
     UPROPERTY() FString LayoutRevision;
     UPROPERTY() bool bReverse = false;
     UPROPERTY() FString Setup;
+    UPROPERTY() TMap<FString, FString> SetupFields;
+    UPROPERTY() FPracticeRange LapRange;
     UPROPERTY() FDateTime StartedUtc;
     UPROPERTY() FDateTime EndedUtc;
     UPROPERTY() double Duration = 0;
     UPROPERTY() double MarshalDelay = 3.;
     UPROPERTY() TArray<FPracticeLap> Laps;
+    UPROPERTY() bool bInterruptedAtEnd = false;
+    int32 CompletedCount() const { return Laps.Num() - (bInterruptedAtEnd && !Laps.IsEmpty() ? 1 : 0); }
     UPROPERTY() TArray<FRecoveryEvent> Recoveries;
+    UPROPERTY() TArray<FRecoveryEvent> OutLapRecoveries;
+    void RecordMarshal(double Elapsed, double SessionStart, FVector2D From, FVector2D To);
 
     void Begin(const FCarpetLayout& Layout, FString Identity);
+    void CompleteLap(double Start, double Seconds, FString Reason = {});
+    static FString SlotPrefix();
+    static UPracticeRun* Read(const FString& SlotName);
+    FString Statistics() const;
     bool IsEnded() const { return EndedUtc.GetTicks()!=0; }
     FString Slot() const;
     FString Summary() const;
@@ -90,6 +103,12 @@ public:
     void Step(FPracticeSample Sample, const FPracticeCourse& Course, UPracticeRun& Run);
     FString Status(double Elapsed, const UPracticeRun& Run) const;
     double LastTime = 0;
+    double SessionStart = -1;
+    void Finish(UPracticeRun& Run, double Elapsed) const;
+    double TimedDuration(double Elapsed) const
+    {
+        return SessionStart < 0 ? 0. : FMath::Max(Elapsed, LastTime) - SessionStart;
+    }
     double LapStart = -1;
     TOptional<FVector2D> LastOnCourse() const;
     void MarshalAt(FVector2D Position, const FPracticeCourse& Course, bool bReverse);
@@ -100,6 +119,7 @@ private:
     TOptional<FPracticeSample> BeforeExit;
     double ExitTravel = 0;
     double ExitStart = -1;
+    double InvalidStart = -1;
     double PreviousArc = 0;
     double Travel = 0;
     bool bArmed = false;

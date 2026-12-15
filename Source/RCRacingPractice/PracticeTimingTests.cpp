@@ -1,9 +1,92 @@
 #include "PracticeTiming.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "B74Board.h"
+#include "CarpetEditor.h"
+#include "CarpetOverlay.h"
 #include "Components/SplineComponent.h"
+#include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPracticeReportTest, "ClubCircuit.Carpet.PracticeReport",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPracticeReportTest::RunTest(const FString& Parameters)
+{
+    auto Layout = FCarpetLayout::Demo();
+    auto* A = NewObject<UPracticeRun>();
+    A->Begin(Layout, TEXT("A"));
+    B74::Setup Setup;
+    A->SetupFields = B74Snapshot(Setup);
+    A->RecordMarshal(2.,-1.,{}, {});
+    A->RecordMarshal(12.,10.,{}, {});
+    for (double Seconds : {16.016-5.016, 256.004-16.004, 10.999, 240.001, 16.016-5.016})
+    {
+        A->CompleteLap(A->Duration, Seconds);
+        A->Duration += Seconds;
+    }
+    A->EndedUtc = FDateTime::UtcNow();
+    TestTrue(TEXT("Inclusive range"), A->Laps[0].bValid && A->Laps[1].bValid &&
+        !A->Laps[2].bValid && !A->Laps[3].bValid && A->Laps[4].bValid);
+    TestTrue(TEXT("Save first"), UGameplayStatics::SaveGameToSlot(A, A->Slot(), 0));
+    Setup.leftEPA = 70;
+    Layout.Sketch.LapRange = {5., 60.};
+    auto* B = NewObject<UPracticeRun>();
+    B->Begin(Layout, TEXT("B"));
+    B->SetupFields = B74Snapshot(Setup);
+    B->CompleteLap(0, 8.);
+    B->Duration = 8.;
+    B->EndedUtc = FDateTime::UtcNow();
+    TestTrue(TEXT("Save second"), UGameplayStatics::SaveGameToSlot(B, B->Slot(), 0));
+    const auto* First = UPracticeRun::Read(A->Slot());
+    TestTrue(TEXT("Only post-stripe marshals count toward the session"), First &&
+        First->Recoveries.Num()==1 && First->Recoveries[0].At==2. &&
+        First->OutLapRecoveries.Num()==1 && First->OutLapRecoveries[0].At==2.);
+    TestTrue(TEXT("Actual setup, range, invalidation and original course survive"), First &&
+        First->SetupFields.OrderIndependentCompareEqual(A->SetupFields) &&
+        First->SetupFields.FindRef(TEXT("Left EPA %")) != B->SetupFields.FindRef(TEXT("Left EPA %")) &&
+        First->LapRange.Minimum == 11. && First->LayoutRevision == B->LayoutRevision &&
+        First->Laps.Num() == 5 && !First->Laps[2].bValid && !First->Laps[2].Reason.IsEmpty());
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Tool = World->SpawnActor<ACarpetEditor>();
+    {
+        auto UI = SNew(SCarpetOverlay).Editor(Tool);
+        auto Captions = [&]() {
+            FString Result;
+            TFunction<void(SWidget&)> Collect = [&](SWidget& Widget) {
+                if (Widget.GetType() == TEXT("STextBlock"))
+                    Result += static_cast<STextBlock&>(Widget).GetText().ToString();
+                auto* Children = Widget.GetChildren();
+                for (int32 I = 0; I < Children->Num(); ++I) Collect(*Children->GetChildAt(I));
+            };
+            Collect(*UI->Form);
+            return Result;
+        };
+        UI->RunHistory(A->Slot());
+        TestTrue(TEXT("Can select second report"), Captions().Contains(TEXT("1 lap")));
+        UI->ShowReports(A->Slot(), B->Slot());
+        const auto Text = Captions();
+        TestTrue(TEXT("Both reports rendered"), Text.Contains(TEXT("11–240 s")) && Text.Contains(TEXT("5–60 s")) &&
+            Text.Contains(TEXT("Invalid · Below minimum")) && Text.Contains(TEXT("Lap 5     11.000 s     Fastest")) &&
+            Text.Contains(TEXT("Left EPA %    70")));
+    }
+    World->DestroyWorld(false);
+    // An earlier run had no scoring limits. Its valid sub-11-second lap must stay visible.
+    B->Version = 2;
+    B->SetupFields.Reset();
+    B->LapRange = {};
+    TestTrue(TEXT("Save legacy slot"), UGameplayStatics::SaveGameToSlot(B, B->Slot(), 0));
+    const auto* Legacy = UPracticeRun::Read(B->Slot());
+    TestTrue(TEXT("Read description and preserve validity"), Legacy && Legacy->Version == 2 &&
+        Legacy->Setup == TEXT("B") && Legacy->SetupFields.IsEmpty() && Legacy->Laps.Num() == 1 &&
+        Legacy->Laps[0].bValid && Legacy->Summary().Contains(TEXT("Unrecorded")));
+    UGameplayStatics::DeleteGameInSlot(A->Slot(), 0);
+    UGameplayStatics::DeleteGameInSlot(B->Slot(), 0);
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPracticeTimingTest, "ClubCircuit.Carpet.PracticeTiming",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -37,10 +120,12 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
         Clock.Start(*Loop, Lane);
         At(0, 10); At(.02, -5);
         TestTrue(TEXT("Reverse never starts"), Clock.LapStart < 0);
+        TestEqual(TEXT("Out-lap remains untimed"), Clock.TimedDuration(.02), 0.);
         At(.04, 15);
         TestTrue(TEXT("Interpolate first crossing"), FMath::IsNearlyEqual(Clock.LapStart, .025, 1.e-6));
         At(.06, -5); At(.08, 15);
         TestTrue(TEXT("Recross neither records nor restarts"), Run->Laps.IsEmpty() && FMath::IsNearlyEqual(Clock.LapStart, .025, 1.e-6));
+        TestTrue(TEXT("Report duration starts at first crossing"), FMath::IsNearlyEqual(Clock.TimedDuration(17.025), 17., 1.e-6));
         At(.10, -15);
         At(.101, 15);
         TestTrue(TEXT("Teleport across stripe invalidates"), Clock.LapStart < 0 && Run->Laps.IsEmpty());
@@ -59,6 +144,14 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Interpolated period"), FMath::IsNearlyEqual(Run->Laps.Last().Duration, N*Interval, 1.e-6));
         Clock.Step({N*3*Interval+.02, FVector2D(2000,2000), 1000.}, Course, *Run);
         TestTrue(TEXT("A shortcut cannot complete the next lap"), Clock.LapStart < 0 && Run->Laps.Num() == 2);
+        auto* Interrupted = DuplicateObject<UPracticeRun>(Run, GetTransientPackage());
+        Clock.Finish(*Interrupted, Clock.LastTime);
+        const double FrozenDuration = Interrupted->Duration;
+        Clock.Finish(*Interrupted, Clock.LastTime+5.);
+        TestTrue(TEXT("End before stripe keeps the cut once across save retries"),
+            Interrupted->CompletedCount()==2 && Interrupted->Laps.Num()==3 &&
+            Interrupted->Duration==FrozenDuration && !Interrupted->Laps.Last().bValid &&
+            Interrupted->Laps.Last().Reason.Contains(TEXT("unfinished")));
         Run->EndedUtc = FDateTime::UtcNow();
         Run->Duration = Clock.LastTime;
         const FString Slot = TEXT("CarpetAutomation_") + Run->Id.ToString();
@@ -70,6 +163,14 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
             Saved->Laps.Num() == 2 && Saved->Laps[1].Duration == Run->Laps[1].Duration &&
             Saved->Duration == Run->Duration && Saved->EndedUtc == Run->EndedUtc);
         UGameplayStatics::DeleteGameInSlot(Slot, 0);
+        // A discarded segment cannot silently join two streaks. Wait for a
+        // proper crossing and retain the original start even after more exits.
+        const double Resume = Clock.LastTime + 12.;
+        At(Resume, -10.);
+        At(Resume+.02, 10.);
+        TestTrue(TEXT("First crossing after a shortcut retains an invalid lap"),
+            Run->Laps.Num()==3 && !Run->Laps.Last().bValid &&
+            Run->Laps.Last().Reason == TEXT("Course interrupted") && Clock.LapStart>Resume);
     }
     auto NorCal = FCarpetLayout::NorCalCCW();
     Lane.Build(NorCal, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());

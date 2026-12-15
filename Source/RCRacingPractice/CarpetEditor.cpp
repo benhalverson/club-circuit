@@ -3,6 +3,7 @@
 #include "CarpetOverlay.h"
 #include "CarpetWallRide.h"
 #include "BuggyDrive.h"
+#include "B74Board.h"
 #include "Kismet/GameplayStatics.h"
 #include "ProceduralMeshComponent.h"
 #include "Camera/CameraComponent.h"
@@ -461,8 +462,18 @@ bool ACarpetEditor::Drive()
         Summary.Reset();
         ActiveRun = NewObject<UPracticeRun>(this);
         ActiveRun->Begin(Layout, DriveComponent->StartTiming());
+        ActiveRun->SetupFields = B74Snapshot(DriveComponent->AppliedSetup());
         ActiveRun->MarshalDelay = Delay;
     }
+    return true;
+}
+
+bool ACarpetEditor::SetLapRange(double Minimum, double Maximum)
+{
+    const FPracticeRange Range{Minimum, Maximum};
+    if (Stand || Preview || !Range.IsValid()) return false;
+    BeginEdit();
+    Layout.Sketch.LapRange = Range;
     return true;
 }
 
@@ -527,8 +538,7 @@ bool ACarpetEditor::EndRun()
     if (!ActiveRun->IsEnded())
     {
         UpdateTiming();
-        ActiveRun->EndedUtc = FDateTime::UtcNow();
-        ActiveRun->Duration = FMath::Max(GetWorld()->GetTimeSeconds()-WorldStart, Clock.LastTime);
+        Clock.Finish(*ActiveRun, GetWorld()->GetTimeSeconds()-WorldStart);
     }
     if (!UGameplayStatics::SaveGameToSlot(ActiveRun, ActiveRun->Slot(), 0))
     {

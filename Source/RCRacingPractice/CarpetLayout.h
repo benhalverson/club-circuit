@@ -20,6 +20,19 @@ struct FEdgeHandle
 };
 
 USTRUCT()
+struct FPracticeRange
+{
+    GENERATED_BODY()
+    UPROPERTY() double Minimum = 11.;
+    UPROPERTY() double Maximum = 240.;
+
+    bool IsValid() const
+    {
+        return FMath::IsFinite(Minimum) && FMath::IsFinite(Maximum) && Minimum > 0 && Maximum >= Minimum;
+    }
+};
+
+USTRUCT()
 struct FCarpetSketch
 {
     GENERATED_BODY()
@@ -35,6 +48,7 @@ struct FCarpetSketch
     UPROPERTY() bool bTimingLoop = false;
     UPROPERTY() bool bReverseLoop = false;
     UPROPERTY() double LoopKey = 0;
+    UPROPERTY() FPracticeRange LapRange;
     UPROPERTY() bool bHasSection = false;
     UPROPERTY() FVector2D SectionStart = FVector2D::ZeroVector;
     UPROPERTY() double SectionYaw = 0;

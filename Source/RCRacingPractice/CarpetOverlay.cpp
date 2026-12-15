@@ -80,6 +80,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             return Editor.IsValid() ? Text(Editor->Layout.Name + (Editor->bDirty ? TEXT(" *") : TEXT(""))) : FText();
         }).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
     ];
+    Add(Button(TEXT("Reports"), [this] { RunHistory(); }, LayoutEnabled));
     Add(Button(TEXT("Setup board"), [this] { Editor->OpenBoard(); }, LayoutEnabled));
     Add(Button(TEXT("Help  (?)"), [this] { Show(EDialog::Help); }), TEXT("CarpetHelp"));
     Add(Button(TEXT("Drive"), [this] { Editor->Drive(); },
@@ -199,6 +200,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             [ SNew(STextBlock).Text_Lambda([this] { return Editor.IsValid() ?
                 Text(FString::Printf(TEXT("Marshal delay   %.1f s"),Editor->Delay)) : FText(); }) ]
             + SHorizontalBox::Slot().AutoWidth()[ Button(TEXT("+ 0.5 s"), [this] { Editor->SetMarshalDelay(Editor->Delay+.5); }) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(12,0)[ Button(TEXT("Valid lap range"), [this] { LapRangeEditor(); }) ]
         ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ PreviewTools ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ BarrierTools ]
@@ -267,11 +269,11 @@ void SCarpetOverlay::Construct(const FArguments& Args)
                 [
                     SNew(SBox).WidthOverride_Lambda([this] {
                         if (Dialog == EDialog::Help) return FOptionalSize(PracticeHelp::Width);
-                        return FOptionalSize(Dialog == EDialog::Summary ? 640 : Dialog == EDialog::Profile ? 740 : 430);
+                        return FOptionalSize(Dialog == EDialog::Summary ? 980 : Dialog == EDialog::Profile ? 740 : 430);
                     })
                     .MaxDesiredHeight_Lambda([this] {
                         if (Dialog == EDialog::Help) return FOptionalSize(PracticeHelp::MaxHeight);
-                        return FOptionalSize(Dialog == EDialog::Summary ? 520 : Dialog == EDialog::Profile ? 640 : 430);
+                        return FOptionalSize(Dialog == EDialog::Summary ? 680 : Dialog == EDialog::Profile ? 640 : 430);
                     })
                     [
                         SNew(SVerticalBox)
@@ -283,7 +285,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
                             })
                             + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
                             [ SNew(STextBlock).Text_Lambda([this] {
-                                return Text(Dialog == EDialog::Help ? TEXT("Track editor and driving help") : TEXT("Practice run saved"));
+                                return Text(Dialog == EDialog::Help ? TEXT("Track editor and driving help") : TEXT("Practice reports"));
                             }).ColorAndOpacity(Mint)
                                 .Font(FCoreStyle::GetDefaultFontStyle("Bold", 24)).AutoWrapText(true) ]
                             + SHorizontalBox::Slot().AutoWidth()
@@ -292,7 +294,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
                             }), [this] { Show(EDialog::None); }) ]
                         ]
                         + SVerticalBox::Slot().FillHeight(1)
-                        [ SNew(SScrollBox) + SScrollBox::Slot()[ SAssignNew(Form, SVerticalBox) ] ]
+                        [ SAssignNew(DialogScroll, SScrollBox) + SScrollBox::Slot()[ SAssignNew(Form, SVerticalBox) ] ]
                     ]
                 ]
             ]
@@ -380,14 +382,7 @@ void SCarpetOverlay::DrawingGuide()
 
 void SCarpetOverlay::ShowSummary()
 {
-    Dialog = EDialog::Summary;
-    Form->ClearChildren();
-    Form->AddSlot().AutoHeight().Padding(0, 14, 12, 0)
-    [
-        SNew(STextBlock).Text(Text(Editor->RunSummary())).AutoWrapText(true)
-        .Font(FCoreStyle::GetDefaultFontStyle("Regular", 19)).ColorAndOpacity(FLinearColor::White)
-        .LineHeightPercentage(1.2f).WrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping)
-    ];
+    ShowReports(Editor->LastRunSlot());
 }
 
 FText SCarpetOverlay::Status() const
@@ -468,6 +463,8 @@ void SCarpetOverlay::Show(EDialog Mode)
     Dialog = Mode;
     Error.Reset();
     Form->ClearChildren();
+    DialogScroll->ScrollToStart();
+    if (Mode == EDialog::Summary) return;
     if (Mode == EDialog::None)
     {
         FSlateApplication::Get().SetKeyboardFocus(AsShared());

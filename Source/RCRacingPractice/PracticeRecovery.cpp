@@ -173,7 +173,7 @@ bool ACarpetEditor::Marshal()
     RecoveryNotice.Reset();
     const double Now = GetWorld()->GetTimeSeconds();
     ReleaseTime=Now+ActiveRun->MarshalDelay;
-    ActiveRun->Recoveries.Add({TEXT("Marshal"),Now-WorldStart,ActiveRun->MarshalDelay,From,RecoveryPose->Start});
+    ActiveRun->RecordMarshal(Now-WorldStart,Clock.SessionStart,From,RecoveryPose->Start);
     Clock.MarshalAt(RecoveryPose->Start,{Layout,Geometry},ActiveRun->bReverse);
     Controls->HoldForMarshal();
     Mesh->SetSimulatePhysics(false);
