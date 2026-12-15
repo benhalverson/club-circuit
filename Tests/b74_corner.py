@@ -139,7 +139,7 @@ def lap(world, tool, writer, scenario):
     max_gap=0.
     first_lift=None
     lift_corner=None
-    recovery_corner=None
+    recovery_corners=set()
     entry=None
     last_time=None
     # The baseline requires about 660 frames to reach the exit.
@@ -199,7 +199,7 @@ def lap(world, tool, writer, scenario):
             elif (lifted and not rolled and s.time-down>=.025
                   and s.time==samples[-1].time and all(abs(mm)<3 for mm in visible_gaps(parts))):
                 recovered=True
-                recovery_corner=lift_corner
+                recovery_corners.add(lift_corner)
                 lifted=False
                 command("Shot ShowUI")
             if abs(s.roll)>=90 and not rolled:
@@ -245,7 +245,7 @@ def lap(world, tool, writer, scenario):
         ue.log_warning("B74 Stress attempt excluded from clean exits")
     tool.return_to_editor()
     yield from frames(4)
-    return recovery_corner if clean and not lifted else None, lift_corner if flat_roll else None
+    return recovery_corners if clean and not lifted else set(), lift_corner if flat_roll else None
 
 
 def check():
@@ -284,9 +284,9 @@ def check():
         for scenario in scenarios():
             command(f"t.OverrideFPS {scenario.fps}")
             recovered,rolled = yield from lap(world,tool,writer,scenario)
-            approach=(scenario.side, scenario.fps, scenario.paced)
-            if recovered:
-                clean_recoveries.add((recovered, *approach))
+            approach=(scenario.side, scenario.fps, scenario.paced, scenario.speed)
+            for corner in recovered:
+                clean_recoveries.add((corner, *approach))
             if rolled:
                 flat_rolls.add((rolled, *approach))
     command("t.OverrideFPS 0")
@@ -295,7 +295,9 @@ def check():
         yield
     ue.log("B74 CORNER REGRESSIONS PASSED")
     matched = clean_recoveries & flat_rolls
-    ue.log(f"B74 matched corner, setup, FPS and approach candidates: {sorted(matched)}")
+    ue.log(f"B74 matched corner, setup, FPS, approach and target candidates: {sorted(matched)}")
+    if matched:
+        ue.log_warning("Verify actual entry speeds and trajectories in CornerExits.csv before crediting handling.")
     if not matched:
         ue.log_warning("B74 HANDLING INCONCLUSIVE: no matched flat lift, recovery and roll")
 
