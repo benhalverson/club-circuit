@@ -10,7 +10,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FB74SaveTest,"ClubCircuit.Carpet.Powertrain",
 
 bool FB74SaveTest::RunTest(const FString& Parameters)
 {
-    for (int Version:{1,2,3})
+    for (int Version:{1,2,3,4})
     {
         auto* Save=NewObject<UB74BoardSave>();
         Save->Version=Version;
@@ -29,8 +29,10 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
             Save->Spacers={1,2};
             Save->Holes={2,1};
         }
-        if (Version==3)
+        if (Version>=3)
         {
+            Stock.tires[0]={B74::Tread::FuzzFront,true,false,true,false,true};
+            Stock.tires[1]={B74::Tread::MiniDart,false,true,false,true,false};
             Stock.power.gear.pinion=26;
             Stock.power.weights[0]={5,1.00000000000001};
             Stock.power.weights[1]={5,13.00000000000001};
@@ -47,16 +49,32 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
             S.suspension.corner[3].collar==.25);
         TestTrue(TEXT("Retain ball studs"),S.suspension.front[0].hole==(Version==1?0:2) &&
             S.suspension.front[1].washers==(Version==1?0:2));
-        TestTrue(TEXT("Nor-Cal defaults"),S.power.gear.pinion==(Version==3?26:25) &&
+        TestTrue(TEXT("Nor-Cal defaults"),S.power.gear.pinion==(Version>=3?26:25) &&
             S.power.motor.timing==30 && S.power.battery.offset==0 && S.power.esc.brake==-1);
-        if (Version==3) TestTrue(TEXT("External reference"),S.power.radio.reference=="NB4 / carpet");
-        if (Version==3)
+        if (Version>=3) TestTrue(TEXT("External reference"),S.power.radio.reference=="NB4 / carpet");
+        if (Version>=3)
             TestTrue(TEXT("Touching tiles round trip exactly"),S.power.weights[0].x==Stock.power.weights[0].x &&
                 S.power.weights[1].x==Stock.power.weights[1].x);
         auto Snapshot=B74Snapshot(S);
+        if (Version<4)
+            TestTrue(TEXT("Legacy tire defaults"),S.tires[0].tread==B74::Tread::PinSwag &&
+                S.tires[1].tread==B74::Tread::Mezzo && !S.tires[0].glued);
+        else
+        {
+            TestTrue(TEXT("Independent tire assemblies"),S.tires[0].tread==B74::Tread::FuzzFront &&
+                S.tires[0].firm && S.tires[0].flexWheel && S.tires[0].glued &&
+                S.tires[1].tread==B74::Tread::MiniDart && S.tires[1].closedCell && S.tires[1].scrubbed &&
+                !S.tires[1].glued && !S.tires[0].closedCell);
+            S.tires[0].glued=false;
+            TestEqual(TEXT("Frozen tire preparation"),Snapshot.FindRef(TEXT("Front sidewall glue")),FString(TEXT("On")));
+            Loaded->Power.Add(TEXT("Rear tread"),Snapshot.FindRef(TEXT("Front tread")));
+            TestFalse(TEXT("Reject a front tire on rear axle"),Loaded->Restore(S));
+            Loaded->Power.Remove(TEXT("Rear tread"));
+            TestFalse(TEXT("Reject incomplete tire assembly"),Loaded->Restore(S));
+        }
         S.power.gear.pinion=24;
         TestEqual(TEXT("Run values independent of later edits"),Snapshot.FindRef(TEXT("Pinion T")),
-            FString(Version==3?TEXT("26"):TEXT("25")));
+            FString(Version>=3?TEXT("26"):TEXT("25")));
     }
     auto* Comparison=NewObject<UB74Comparison>();
     auto& First=Comparison->Previous;

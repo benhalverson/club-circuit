@@ -148,9 +148,17 @@ Choose **Setup board** in the layout editor or press **F3** while driving a layo
 
 Every edit rebalances the four corners. Ride heights are in millimetres at the underside of the plate at the axle stations, 32 mm either side of centre. A positive collar reading is travel toward the spring cup from Fusion zero.
 
-From the layout editor, **Save Setup** stores the complete setup in `B74Board.sav` and returns to the editor, even on a blank layout. Version 3 reads version 1 and 2 adjusters, studs and steering with the Nor-Cal powertrain defaults. The next drive uses that setup. **Save & Drive** also starts a drive at a clear start pose. During a drive, use **F3** and **Save & Drive** to apply the changes on a fresh start. **Cancel** discards unsaved edits.
+From the layout editor, **Save Setup** stores the complete setup in `B74Board.sav` and returns to the editor, even on a blank layout. Version 4 reads versions 1–3 with the original Pin Swag and Mezzo tires. Version 3 retains saved powertrain settings. Earlier versions receive the Nor-Cal powertrain defaults. The next drive uses that setup. **Save & Drive** also starts a drive at a clear start pose. During a drive, use **F3** and **Save & Drive** to apply the changes on a fresh start. **Cancel** discards unsaved edits.
 
 The Fusion pivots, shock motion ratios, tire inclination and a force balance at the current mass and center of mass determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The suspension model keeps the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
+
+### Carpet tires
+
+Choose **Tires**, then **Front** or **Rear**. The front choices are pink Pin Swag LP Wide (4062-101011) and [pink Fuzz Bite LP 4WD](https://blog.jconcepts.net/2022/03/jconcepts-new-release-fuzz-bite-lp-4wd-front-pre-mounted/) (3108-101011). The rears are yellow Mezzo (U6891), yellow Mini Dart (U6835) and [pink Fuzz Bite LP](https://blog.jconcepts.net/2021/12/jconcepts-new-release-pre-mounted-pin-swag-and-fuzz-bites/) (3152-101021). Part numbers identify the reference assembly. Each axle keeps its own compound override, insert, wheel, preparation and sidewall glue when changing tread.
+
+**As listed** uses the specified compound. **Firm** and **Flex** are simulation options. The firm compound and scrubbed preparation adjust the combined force limit. The insert, wheel flex and sidewall glue change cornering response. The tire shape, diameter and mass remain fixed. Surface grip stays independent. The model uses provisional ratios. Only the tendency of fresh Fuzz Bite rears to slide more than Mezzos with the same Pin Swag fronts comes from driver feedback. Compare Mini Dart and Mezzo on track.
+
+Run `Tests/b74_tires.cpp` with C++17. Run `Tests/b74_tires.py` in PIE with `-CarpetTest -BoardFixture` to reset the test board, reload both axles and compare rear slip through the flat Nor-Cal 90° turn. The fixture logs each pass and removes the test board save on success.
 
 ### Power & Electronics
 

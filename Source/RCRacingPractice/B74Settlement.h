@@ -61,7 +61,7 @@ struct Reading
 
 inline bool Settle(const Setup& s,Reading& r)
 {
-    if (!s.power.Fits()) return false;
+    if (!s.power.Fits() || !s.tires[0].Fits(true) || !s.tires[1].Fits(false)) return false;
     const auto mass=Weigh(s.power);
     for (const auto& m:s.suspension.front) if (!m.Valid()) return false;
     r=Reading{};

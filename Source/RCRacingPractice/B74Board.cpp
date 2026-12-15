@@ -12,7 +12,7 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
 {
     const bool HasMounts=Holes.Num()==2 && Spacers.Num()==2;
     const bool Legacy=Version==1 && Holes.IsEmpty() && Spacers.IsEmpty();
-    if ((Legacy || (HasMounts && Version>=1 && Version<=3)) && Revision.IsValid() &&
+    if ((Legacy || (HasMounts && Version>=1 && Version<=4)) && Revision.IsValid() &&
         Links.Num()==4 && Collars.Num()==4 &&
         Left>=0 && Left<=108 && Right>=0 && Right<=107)
     {
@@ -22,9 +22,17 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
             for (int I=0;I<2;++I) Candidate.suspension.front[I]={Holes[I],Spacers[I]};
         B74::Reading Reading;
         bool Valid=true;
-        if (Version==3)
+        if (Version>=3)
             for (auto& Field:B74Fields(Candidate))
-                if (const auto* Value=Power.Find(Field.Key)) Valid &= Field.Assign(*Value);
+            {
+                const auto* Value=Power.Find(Field.Key);
+                if (!Field.Options.IsEmpty())
+                {
+                    if (Version==3) continue;
+                    if (!Value) return false;
+                }
+                if (Value) Valid &= Field.Assign(*Value);
+            }
         if (Valid && B74::Settle(Candidate,Reading))
         {
             Setup=Candidate;
@@ -100,7 +108,7 @@ bool SaveB74Setup(const B74::Setup& Setup)
     B74::Reading Reading;
     if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
     auto* Data=NewObject<UB74BoardSave>();
-    Data->Version=3;
+    Data->Version=4;
     Data->CapturePower(Setup);
     Data->Revision=FGuid::NewGuid();
     Data->Left=Setup.leftEPA;

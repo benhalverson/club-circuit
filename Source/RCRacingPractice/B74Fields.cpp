@@ -13,6 +13,12 @@ FString FB74Field::SerializedValue() const
 
 FString FB74Field::Value() const
 {
+    if (Flag) return Options[*Flag?1:0].Name;
+    if (Pattern)
+    {
+        for (const auto& Option:Options) if (Option.Pattern==*Pattern) return Option.Name;
+        return {};
+    }
     if (Mount) return *Mount==B74::Mount::Chassis?TEXT("1"):TEXT("0");
     if (Label) return UTF8_TO_TCHAR(Label->c_str());
     if (Fallback>=-1 && *Number==-1) return TEXT("?");
@@ -21,6 +27,14 @@ FString FB74Field::Value() const
 
 bool FB74Field::Assign(const FString& Text) const
 {
+    if (!Options.IsEmpty())
+    {
+        const int Index=Options.IndexOfByPredicate([&](const FB74Option& Option){return Option.Name==Text;});
+        if (Index==INDEX_NONE) return false;
+        if (Pattern) *Pattern=Options[Index].Pattern;
+        else *Flag=Index!=0;
+        return true;
+    }
     if (Label)
     {
         if (Text.Len()>256 || Text.Contains(TEXT("\n")) || Text.Contains(TEXT("\r"))) return false;
@@ -99,6 +113,31 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
         Number(*FString::Printf(TEXT("Tile %d mm"),I+1),W.x,B74::Ballast::Rear,B74::Ballast::Front);
         Fields.Add(FB74Field{Panel,FString::Printf(TEXT("Tile %d chassis"),I+1),
             nullptr,nullptr,0,1,1,-2,true,&W.mount});
+    }
+    for (int I=0;I<2;++I)
+    {
+        auto& Tire=S.tires[I];
+        Panel=I?EB74Panel::RearTires:EB74Panel::FrontTires;
+        const FString Prefix=I?TEXT("Rear "):TEXT("Front ");
+        auto& Tread=Fields.Emplace_GetRef(FB74Field{Panel,Prefix+TEXT("tread")});
+        Tread.Pattern=&Tire.tread;
+        if (I)
+            Tread.Options={{TEXT("Mezzo yellow U6891"),B74::Tread::Mezzo},
+                {TEXT("Mini Dart yellow U6835"),B74::Tread::MiniDart},
+                {TEXT("Fuzz Bite LP pink 3152-101021"),B74::Tread::FuzzRear}};
+        else
+            Tread.Options={{TEXT("Pin Swag LP Wide pink 4062-101011"),B74::Tread::PinSwag},
+                {TEXT("Fuzz Bite LP 4WD pink 3108-101011"),B74::Tread::FuzzFront}};
+        auto Choice=[&](const TCHAR* Key,bool& Flag,const TCHAR* Stock,const TCHAR* Alternative) {
+            auto& F=Fields.Emplace_GetRef(FB74Field{Panel,Prefix+Key});
+            F.Flag=&Flag;
+            F.Options={{Stock},{Alternative}};
+        };
+        Choice(TEXT("compound"),Tire.firm,TEXT("As listed"),TEXT("Firm (sim)"));
+        Choice(TEXT("insert"),Tire.closedCell,TEXT("Open cell"),TEXT("Closed cell"));
+        Choice(TEXT("wheel"),Tire.flexWheel,I?TEXT("Mono 3348W"):TEXT("Mono 3353W"),TEXT("Flex (sim)"));
+        Choice(TEXT("preparation"),Tire.scrubbed,TEXT("Fresh"),TEXT("Scrubbed"));
+        Choice(TEXT("sidewall glue"),Tire.glued,TEXT("Off"),TEXT("On"));
     }
     return Fields;
 }

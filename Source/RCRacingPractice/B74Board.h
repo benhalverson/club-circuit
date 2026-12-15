@@ -24,17 +24,25 @@ public:
     bool Restore(B74::Setup& Setup) const;
 };
 
-enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast };
+enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast, FrontTires, RearTires };
+struct FB74Option
+{
+    FString Name;
+    B74::Tread Pattern=B74::Tread::PinSwag;
+};
 struct FB74Field
 {
     EB74Panel Panel;
-    FString Key; // Version 3 identifier, independent of UI copy.
+    FString Key; // Stable identifier, independent of UI copy.
     double* Number=nullptr;
     std::string* Label=nullptr;
     double Min=0, Max=0, Step=0, Fallback=-2;
     bool Integer=false;
     B74::Mount* Mount=nullptr;
     FString DisplayName;
+    B74::Tread* Pattern=nullptr;
+    bool* Flag=nullptr;
+    TArray<FB74Option> Options;
     const FString& Caption() const { return DisplayName.IsEmpty()?Key:DisplayName; }
     FString Value() const;
     FString SerializedValue() const;
