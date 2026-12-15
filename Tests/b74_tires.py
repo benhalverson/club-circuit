@@ -101,11 +101,13 @@ def check():
     assert tool.open_board()
     assert not tool.change_power("Rear tread", PIN)
     assert not tool.change_power("Front tread", MEZZO)
+    assert tool.tire_set(0, True)
     custom = {"Front tread": "Fuzz Bite LP 4WD pink 3108-101011", "Front sidewall glue": "On",
               "Front insert": "Closed cell", "Rear tread": DART, "Rear wheel": "Flex (sim)",
               "Rear preparation": "Scrubbed", "Rear compound": "Firm (sim)"}
     for key, value in custom.items():
         assert tool.change_power(key, value)
+    assert tool.tire_set(1, True)
     assert tool.close_board(True)
     yield from frames(15)
     tool.return_to_editor()
@@ -114,6 +116,14 @@ def check():
     for key, value in custom.items():
         assert tool.power_value(key) == value, key
     assert tool.power_value("Rear sidewall glue") == "Off"
+    assert tool.change_power("Pinion T", "26")
+    assert tool.tire_set(0, False)
+    assert tool.power_value("Rear tread") == MEZZO and tool.power_value("Front tread") == PIN
+    assert tool.tire_set(1, False) and tool.power_value("Pinion T") == "26"
+    for key, value in custom.items():
+        assert tool.power_value(key) == value, key
+    for suffix in ("A", "B"):
+        assert game.delete_game_in_slot("B74BoardTest_Tires"+suffix, 0)
     assert tool.close_board(False)
     assert game.delete_game_in_slot("B74BoardTest", 0)
     slip = {}

@@ -413,6 +413,12 @@ public:
         for (int I=0;I<2;++I) Button(TireAxles,I?TEXT("Rear"):TEXT("Front"),
             [this,I]{Axle=I;},[this,I]{return Axle==I;});
         Text([]{return TEXT("Carpet response is provisional. Firm overrides the listed compound for this axle.");},Amber,14);
+        auto Sets=Row();
+        for (int I=0;I<2;++I)
+        {
+            Button(Sets,I?TEXT("Save pair B"):TEXT("Save pair A"),[this,I]{Editor->TireSet(I,true);});
+            Button(Sets,I?TEXT("Load B"):TEXT("Load A"),[this,I]{Editor->TireSet(I,false);});
+        }
         auto TireColumn=Column;
         for (int I=0;I<2;++I)
         {
@@ -792,6 +798,17 @@ void ACarpetEditor::BoardView(int32 View,bool bShell)
 void ACarpetEditor::ShowComparison()
 {
     if (OpenBoard()) Board->SelectPage(2);
+}
+
+bool ACarpetEditor::TireSet(int32 Index,bool bSave)
+{
+    if (!Board) return false;
+    auto Candidate=Board->Draft;
+    const bool Success=bSave ? UB74TireSet::Store(Index,Candidate) :
+        UB74TireSet::Recall(Index,Candidate) && Board->ApplyPower(Candidate);
+    Board->Notice=bSave ? (Success?TEXT("Tire pair saved"):TEXT("Cannot save tire pair")) :
+        (Success?TEXT("Tire pair loaded into setup"):TEXT("Tire pair missing or invalid"));
+    return Success;
 }
 
 bool ACarpetEditor::ChangePower(const FString& Name,const FString& Value)

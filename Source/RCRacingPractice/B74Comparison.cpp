@@ -120,10 +120,17 @@ FString UB74Comparison::Notes() const
     if (Changed(B74::Grip,.001))
         Notes+=TEXT("Grip changed\n");
     TArray<FString> Differences;
+    // Pre-tire power passes always ran the factory carpet assemblies.
+    auto PriorSettings=Previous.Settings;
+    if (!PriorSettings.Contains(TEXT("Front tread")) && !PriorSettings.Contains(TEXT("Rear tread")))
+    {
+        B74::Setup Stock;
+        PriorSettings.Append(B74TireFields(Stock));
+    }
     for (const auto& Pair:Current.Settings)
     {
         if (Pair.Key.StartsWith(TEXT("Tile "))) continue;
-        auto Old=Previous.Settings.FindRef(Pair.Key);
+        auto Old=PriorSettings.FindRef(Pair.Key);
         if (Old!=Pair.Value) Differences.Add(Pair.Key+TEXT("  ")+Old+TEXT(" → ")+Pair.Value);
     }
     for (int I=1;I<=4;++I)

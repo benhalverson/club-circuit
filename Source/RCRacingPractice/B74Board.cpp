@@ -6,6 +6,35 @@ namespace
 bool TestSession() { return FParse::Param(FCommandLine::Get(),TEXT("CarpetTest")); }
 FString Slot() { return TestSession()?TEXT("B74BoardTest"):TEXT("B74Board"); }
 bool UseSlot() { return !TestSession() || FParse::Param(FCommandLine::Get(),TEXT("BoardFixture")); }
+FString TireSlot(int Index) { return Slot()+(Index==0?TEXT("_TiresA"):TEXT("_TiresB")); }
+}
+
+TMap<FString,FString> B74TireFields(B74::Setup& Setup)
+{
+    TMap<FString,FString> Result;
+    for (const auto& Field:B74Fields(Setup))
+        if (!Field.Options.IsEmpty()) Result.Add(Field.Key,Field.SerializedValue());
+    return Result;
+}
+
+bool UB74TireSet::Store(int Index, B74::Setup& Setup)
+{
+    if (!UseSlot() || Index<0 || Index>1) return false;
+    auto* Set=NewObject<UB74TireSet>();
+    Set->Assemblies=B74TireFields(Setup);
+    return UGameplayStatics::SaveGameToSlot(Set,TireSlot(Index),0);
+}
+
+bool UB74TireSet::Recall(int Index, B74::Setup& Setup)
+{
+    if (!UseSlot() || Index<0 || Index>1) return false;
+    const auto* Set=Cast<UB74TireSet>(UGameplayStatics::LoadGameFromSlot(TireSlot(Index),0));
+    if (!Set) return false;
+    auto Candidate=Setup;
+    for (const auto& Field:B74Fields(Candidate))
+        if (!Field.Options.IsEmpty() && !Field.Assign(Set->Assemblies.FindRef(Field.Key))) return false;
+    Setup=Candidate;
+    return true;
 }
 
 bool UB74BoardSave::Restore(B74::Setup& Setup) const

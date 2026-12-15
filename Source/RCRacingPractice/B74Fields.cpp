@@ -121,21 +121,17 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
         const FString Prefix=I?TEXT("Rear "):TEXT("Front ");
         auto& Tread=Fields.Emplace_GetRef(FB74Field{Panel,Prefix+TEXT("tread")});
         Tread.Pattern=&Tire.tread;
-        if (I)
-            Tread.Options={{TEXT("Mezzo yellow U6891"),B74::Tread::Mezzo},
-                {TEXT("Mini Dart yellow U6835"),B74::Tread::MiniDart},
-                {TEXT("Fuzz Bite LP pink 3152-101021"),B74::Tread::FuzzRear}};
-        else
-            Tread.Options={{TEXT("Pin Swag LP Wide pink 4062-101011"),B74::Tread::PinSwag},
-                {TEXT("Fuzz Bite LP 4WD pink 3108-101011"),B74::Tread::FuzzFront}};
+        for (const auto& Product:B74::TireCatalog)
+            if (Product.front==(I==0))
+                Tread.Options.Add(FB74Option{UTF8_TO_TCHAR(Product.name),Product.tread});
         auto Choice=[&](const TCHAR* Key,bool& Flag,const TCHAR* Stock,const TCHAR* Alternative) {
             auto& F=Fields.Emplace_GetRef(FB74Field{Panel,Prefix+Key});
             F.Flag=&Flag;
             F.Options={{Stock},{Alternative}};
         };
         Choice(TEXT("compound"),Tire.firm,TEXT("As listed"),TEXT("Firm (sim)"));
-        Choice(TEXT("insert"),Tire.closedCell,TEXT("Open cell"),TEXT("Closed cell"));
-        Choice(TEXT("wheel"),Tire.flexWheel,I?TEXT("Mono 3348W"):TEXT("Mono 3353W"),TEXT("Flex (sim)"));
+        Choice(TEXT("insert"),Tire.closedCell,TEXT("As supplied"),TEXT("Closed cell"));
+        Choice(TEXT("wheel"),Tire.flexWheel,TEXT("As supplied"),TEXT("Flex (sim)"));
         Choice(TEXT("preparation"),Tire.scrubbed,TEXT("Fresh"),TEXT("Scrubbed"));
         Choice(TEXT("sidewall glue"),Tire.glued,TEXT("Off"),TEXT("On"));
     }

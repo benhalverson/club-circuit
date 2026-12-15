@@ -24,6 +24,16 @@ public:
     bool Restore(B74::Setup& Setup) const;
 };
 
+UCLASS()
+class UB74TireSet : public USaveGame
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY() TMap<FString,FString> Assemblies;
+    static bool Store(int Index, B74::Setup& Setup);
+    static bool Recall(int Index, B74::Setup& Setup);
+};
+
 enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast, FrontTires, RearTires };
 struct FB74Option
 {
@@ -49,6 +59,7 @@ struct FB74Field
     bool Assign(const FString& Text) const;
 };
 TArray<FB74Field> B74Fields(B74::Setup& Setup);
+TMap<FString,FString> B74TireFields(B74::Setup& Setup);
 TMap<FString,FString> B74Snapshot(const B74::Setup& Setup);
 FString DescribeB74Setup(const B74::Setup& Setup,const FString& Identity);
 

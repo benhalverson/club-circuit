@@ -4,6 +4,21 @@ namespace B74
 {
 enum class Tread { PinSwag, FuzzFront, Mezzo, MiniDart, FuzzRear };
 
+struct TireProduct
+{
+    Tread tread;
+    bool front;
+    const char* name;
+};
+
+inline constexpr TireProduct TireCatalog[] = {
+    {Tread::PinSwag, true, "Pin Swag LP Wide pink 4062-101011"},
+    {Tread::FuzzFront, true, "Fuzz Bite LP 4WD pink 3108-101011"},
+    {Tread::Mezzo, false, "Mezzo yellow U6891"},
+    {Tread::MiniDart, false, "Mini Dart yellow U6835"},
+    {Tread::FuzzRear, false, "Fuzz Bite LP pink 3152-101021"}
+};
+
 struct TireResponse
 {
     float grip=1.f;
@@ -17,8 +32,9 @@ struct TireAssembly
 
     bool Fits(bool front) const
     {
-        if (front) return tread==Tread::PinSwag || tread==Tread::FuzzFront;
-        return tread==Tread::Mezzo || tread==Tread::MiniDart || tread==Tread::FuzzRear;
+        for (const auto& product:TireCatalog)
+            if (product.tread==tread) return product.front==front;
+        return false;
     }
 
     // Provisional ratios relative to the fitted Pin Swag / Mezzo wheel assets.

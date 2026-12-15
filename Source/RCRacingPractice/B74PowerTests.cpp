@@ -83,6 +83,14 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
     First.Settings=B74Snapshot({});
     First.Metrics.Init(1,B74::MetricCount);
     Second=First;
+    B74::Setup Factory;
+    for (const auto& Field:B74TireFields(Factory)) First.Settings.Remove(Field.Key);
+    TestTrue(TEXT("Legacy stock pass keeps stock tires"),Comparison->Notes().Contains(TEXT("Same setup")));
+    Second.Settings.Add(TEXT("Front sidewall glue"),TEXT("On"));
+    TestTrue(TEXT("Legacy tire change"),Comparison->Notes().Contains(TEXT("Off → On")) &&
+        !Comparison->Notes().Contains(TEXT("Multiple")));
+    Second.Settings.Add(TEXT("Front sidewall glue"),TEXT("Off"));
+    First=Second;
     Second.Settings.Add(TEXT("Pinion T"),TEXT("26"));
     TestTrue(TEXT("Legacy controller"),Comparison->Report().Contains(TEXT("Unknown")));
     Second.Settings.Add(TEXT("Tile 1 mm"),TEXT("-40"));

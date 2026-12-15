@@ -6,6 +6,11 @@ int main()
 {
     using namespace B74;
     Setup setup;
+    for (const auto& product:TireCatalog)
+    {
+        const TireAssembly assembly{product.tread};
+        assert(assembly.Fits(product.front) && !assembly.Fits(!product.front));
+    }
     Reading stock;
     assert(Settle(setup,stock));
     for (auto& axle:setup.tires)
