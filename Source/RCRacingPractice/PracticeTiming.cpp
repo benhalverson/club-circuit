@@ -50,14 +50,18 @@ UPracticeRun* UPracticeRun::Read(const FString& SlotName)
     return Run;
 }
 
-void UPracticeRun::CompleteLap(double Start, double Seconds)
+void UPracticeRun::CompleteLap(double Start, double Seconds, FString Reason)
 {
     FPracticeLap Lap;
     Lap.Number = Laps.Num()+1;
     Lap.Start = Start;
     Lap.Duration = Seconds;
-    if (Seconds < LapRange.Minimum) Lap.Reason = TEXT("Below minimum");
-    else if (Seconds > LapRange.Maximum) Lap.Reason = TEXT("Above maximum");
+    // Subtracting two interpolated crossing times can move an exact
+    // boundary by a few floating-point units.
+    constexpr double TimeTolerance = 1.e-9;
+    if (!Reason.IsEmpty()) Lap.Reason = MoveTemp(Reason);
+    else if (Seconds < LapRange.Minimum-TimeTolerance) Lap.Reason = TEXT("Below minimum");
+    else if (Seconds > LapRange.Maximum+TimeTolerance) Lap.Reason = TEXT("Above maximum");
     Lap.bValid = Lap.Reason.IsEmpty();
     Laps.Add(MoveTemp(Lap));
 }
@@ -216,6 +220,9 @@ double FPracticeClock::Station(const FPracticeCourse& Course, FVector2D P) const
 
 void FPracticeClock::Invalidate()
 {
+    // Preserve a started attempt until the next genuine crossing. A marshal
+    // back to its last legal pose can still restore the original lap.
+    if (LapStart >= 0) InvalidStart = LapStart;
     Previous.Reset();
     Travel = 0;
     LapStart = -1;
@@ -298,8 +305,16 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
                     const double Crossing = FMath::Lerp(A.Time, S.Time, Alpha);
                     if (LapStart < 0 || Travel >= Length*.95)
                     {
+                        if (SessionStart < 0)
+                        {
+                            SessionStart = Crossing;
+                            Run.StartedUtc = FDateTime::UtcNow();
+                        }
                         if (LapStart >= 0)
                             Run.CompleteLap(LapStart, Crossing-LapStart);
+                        else if (InvalidStart >= 0 && Crossing > InvalidStart)
+                            Run.CompleteLap(InvalidStart, Crossing-InvalidStart, TEXT("Course interrupted"));
+                        InvalidStart = -1;
                         LapStart = Crossing;
                         BeforeExit.Reset();
                         Travel = Advance*(1.-Alpha);
@@ -325,6 +340,7 @@ void FPracticeClock::MarshalAt(FVector2D Position, const FPracticeCourse& Course
     if (BeforeExit)
     {
         LapStart = ExitStart;
+        if (LapStart >= 0) InvalidStart = -1;
         Travel = ExitTravel;
     }
     // A reset cannot advance the lap or count as crossing the stripe.

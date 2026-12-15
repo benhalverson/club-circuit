@@ -21,7 +21,7 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
     A->Begin(Layout, TEXT("A"));
     B74::Setup Setup;
     A->SetupFields = B74Snapshot(Setup);
-    for (double Seconds : {11., 240., 10.999, 240.001, 11.})
+    for (double Seconds : {16.016-5.016, 256.004-16.004, 10.999, 240.001, 16.016-5.016})
     {
         A->CompleteLap(A->Duration, Seconds);
         A->Duration += Seconds;
@@ -115,10 +115,12 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
         Clock.Start(*Loop, Lane);
         At(0, 10); At(.02, -5);
         TestTrue(TEXT("Reverse never starts"), Clock.LapStart < 0);
+        TestEqual(TEXT("Out-lap remains untimed"), Clock.TimedDuration(.02), 0.);
         At(.04, 15);
         TestTrue(TEXT("Interpolate first crossing"), FMath::IsNearlyEqual(Clock.LapStart, .025, 1.e-6));
         At(.06, -5); At(.08, 15);
         TestTrue(TEXT("Recross neither records nor restarts"), Run->Laps.IsEmpty() && FMath::IsNearlyEqual(Clock.LapStart, .025, 1.e-6));
+        TestTrue(TEXT("Report duration starts at first crossing"), FMath::IsNearlyEqual(Clock.TimedDuration(17.025), 17., 1.e-6));
         At(.10, -15);
         At(.101, 15);
         TestTrue(TEXT("Teleport across stripe invalidates"), Clock.LapStart < 0 && Run->Laps.IsEmpty());
@@ -148,6 +150,14 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
             Saved->Laps.Num() == 2 && Saved->Laps[1].Duration == Run->Laps[1].Duration &&
             Saved->Duration == Run->Duration && Saved->EndedUtc == Run->EndedUtc);
         UGameplayStatics::DeleteGameInSlot(Slot, 0);
+        // A discarded segment cannot silently join two streaks. Wait for a
+        // proper crossing and retain the original start even after more exits.
+        const double Resume = Clock.LastTime + 12.;
+        At(Resume, -10.);
+        At(Resume+.02, 10.);
+        TestTrue(TEXT("First crossing after a shortcut retains an invalid lap"),
+            Run->Laps.Num()==3 && !Run->Laps.Last().bValid &&
+            Run->Laps.Last().Reason == TEXT("Course interrupted") && Clock.LapStart>Resume);
     }
     auto NorCal = FCarpetLayout::NorCalCCW();
     Lane.Build(NorCal, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());

@@ -539,7 +539,13 @@ bool ACarpetEditor::EndRun()
     {
         UpdateTiming();
         ActiveRun->EndedUtc = FDateTime::UtcNow();
-        ActiveRun->Duration = FMath::Max(GetWorld()->GetTimeSeconds()-WorldStart, Clock.LastTime);
+        ActiveRun->Duration = Clock.TimedDuration(GetWorld()->GetTimeSeconds()-WorldStart);
+        if (Clock.SessionStart < 0) ActiveRun->StartedUtc = ActiveRun->EndedUtc;
+        else
+        {
+            for (auto& Lap : ActiveRun->Laps) Lap.Start -= Clock.SessionStart;
+            for (auto& Event : ActiveRun->Recoveries) Event.At -= Clock.SessionStart;
+        }
     }
     if (!UGameplayStatics::SaveGameToSlot(ActiveRun, ActiveRun->Slot(), 0))
     {
