@@ -14,6 +14,11 @@ FString FB74Field::SerializedValue() const
 FString FB74Field::Value() const
 {
     if (Flag) return Options[*Flag?1:0].Name;
+    if (Part)
+    {
+        for (const auto& Option:Options) if (Option.Part==*Part) return Option.Name;
+        return {};
+    }
     if (Pattern)
     {
         for (const auto& Option:Options) if (Option.Pattern==*Pattern) return Option.Name;
@@ -32,6 +37,7 @@ bool FB74Field::Assign(const FString& Text) const
         const int Index=Options.IndexOfByPredicate([&](const FB74Option& Option){return Option.Name==Text;});
         if (Index==INDEX_NONE) return false;
         if (Pattern) *Pattern=Options[Index].Pattern;
+        else if (Part) *Part=Options[Index].Part;
         else *Flag=Index!=0;
         return true;
     }
@@ -130,8 +136,18 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
             F.Options={{Stock},{Alternative}};
         };
         Choice(TEXT("compound"),Tire.firm,TEXT("As listed"),TEXT("Firm (sim)"));
-        Choice(TEXT("insert"),Tire.closedCell,TEXT("As supplied"),TEXT("Closed cell"));
-        Choice(TEXT("wheel"),Tire.flexWheel,TEXT("As supplied"),TEXT("Flex (sim)"));
+        auto Hardware=[&](const TCHAR* Key,B74::TirePart& Item,const auto& Options) {
+            auto& F=Fields.Emplace_GetRef(FB74Field{Panel,Prefix+Key});
+            F.Part=&Item;
+            for (const auto& Option:Options)
+            {
+                auto& Entry=F.Options.Emplace_GetRef();
+                Entry.Name=UTF8_TO_TCHAR(Option.name);
+                Entry.Part=Option.part;
+            }
+        };
+        Hardware(TEXT("insert"),Tire.insert,B74::Inserts[I]);
+        Hardware(TEXT("wheel"),Tire.wheel,B74::Wheels[I]);
         Choice(TEXT("preparation"),Tire.scrubbed,TEXT("Fresh"),TEXT("Scrubbed"));
         Choice(TEXT("sidewall glue"),Tire.glued,TEXT("Off"),TEXT("On"));
     }

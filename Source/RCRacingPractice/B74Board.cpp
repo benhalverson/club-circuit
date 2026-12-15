@@ -60,7 +60,14 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
                     if (Version==3) continue;
                     if (!Value) return false;
                 }
-                if (Value) Valid &= Field.Assign(*Value);
+                if (!Value) continue;
+                // Early v4 builds named the default hardware after one tread.
+                const bool Supplied =
+                    (Field.Key == TEXT("Front wheel") && *Value == TEXT("Mono 3353W")) ||
+                    (Field.Key == TEXT("Rear wheel") && *Value == TEXT("Mono 3348W")) ||
+                    ((Field.Key == TEXT("Front insert") || Field.Key == TEXT("Rear insert")) &&
+                        *Value == TEXT("Open cell"));
+                Valid &= Field.Assign(Supplied ? FString(TEXT("As supplied")) : *Value);
             }
         if (Valid && B74::Settle(Candidate,Reading))
         {

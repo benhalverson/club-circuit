@@ -31,8 +31,8 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
         }
         if (Version>=3)
         {
-            Stock.tires[0]={B74::Tread::FuzzFront,true,false,true,false,true};
-            Stock.tires[1]={B74::Tread::MiniDart,false,true,false,true,false};
+            Stock.tires[0]={B74::Tread::FuzzFront,true,B74::TirePart::Supplied,B74::TirePart::Flex,false,true};
+            Stock.tires[1]={B74::Tread::MiniDart,false,B74::TirePart::ClosedCell,B74::TirePart::Schumacher,true,false};
             Stock.power.gear.pinion=26;
             Stock.power.weights[0]={5,1.00000000000001};
             Stock.power.weights[1]={5,13.00000000000001};
@@ -62,11 +62,19 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
         else
         {
             TestTrue(TEXT("Independent tire assemblies"),S.tires[0].tread==B74::Tread::FuzzFront &&
-                S.tires[0].firm && S.tires[0].flexWheel && S.tires[0].glued &&
-                S.tires[1].tread==B74::Tread::MiniDart && S.tires[1].closedCell && S.tires[1].scrubbed &&
-                !S.tires[1].glued && !S.tires[0].closedCell);
+                S.tires[0].firm && S.tires[0].wheel==B74::TirePart::Flex && S.tires[0].glued &&
+                S.tires[1].tread==B74::Tread::MiniDart && S.tires[1].insert==B74::TirePart::ClosedCell &&
+                S.tires[1].wheel==B74::TirePart::Schumacher && S.tires[1].scrubbed &&
+                !S.tires[1].glued && S.tires[0].insert==B74::TirePart::Supplied);
             S.tires[0].glued=false;
             TestEqual(TEXT("Frozen tire preparation"),Snapshot.FindRef(TEXT("Front sidewall glue")),FString(TEXT("On")));
+            Loaded->Power.Add(TEXT("Front insert"),TEXT("Open cell"));
+            Loaded->Power.Add(TEXT("Front wheel"),TEXT("Mono 3353W"));
+            Loaded->Power.Add(TEXT("Rear wheel"),TEXT("Mono 3348W"));
+            TestTrue(TEXT("Early v4 default hardware keeps the rest of the setup"),Loaded->Restore(S) &&
+                S.tires[0].wheel==B74::TirePart::Supplied && S.tires[0].insert==B74::TirePart::Supplied &&
+                S.tires[1].wheel==B74::TirePart::Supplied && S.tires[1].insert==B74::TirePart::ClosedCell &&
+                S.power.gear.pinion==26);
             Loaded->Power.Add(TEXT("Rear tread"),Snapshot.FindRef(TEXT("Front tread")));
             TestFalse(TEXT("Reject a front tire on rear axle"),Loaded->Restore(S));
             Loaded->Power.Remove(TEXT("Rear tread"));

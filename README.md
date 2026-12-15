@@ -158,6 +158,8 @@ Choose **Tires**, then **Front** or **Rear**. The front choices are pink Pin Swa
 
 Use **Save pair A** and **Save pair B** to keep two sets of front and rear tires. These buttons save immediately. **Load A** or **Load B** changes only the tires in the working setup. Choose **Save & Drive** to apply them.
 
+Select a named insert or wheel to keep that part when changing the tread. The [Pin Swag reference](https://jconcepts.net/pin-swag--wide-2wd-front--pre-mounted) uses a scalloped insert and 3347W wheel. The [Mezzo reference](https://www.racing-cars.com/wheels-tyres/mezzo-tyre-rear-yellow-pre-glued-pr-u6891) uses a Tubby insert and Schumacher 12 mm wheel. These identifiers describe the setup. Their individual force responses and physical fit on the B74.2 have not been measured.
+
 **As listed** uses the specified compound. **As supplied** follows the reference product's insert or wheel. **Firm** and **Flex** are simulation options. The firm compound and scrubbed preparation adjust the combined force limit. The insert, wheel flex and sidewall glue change cornering response. The tire shape, diameter and mass remain fixed. Surface grip stays independent. The model uses provisional ratios. Only the tendency of fresh Fuzz Bite rears to slide more than Mezzos with the same Pin Swag fronts comes from driver feedback. Compare Mini Dart and Mezzo on track.
 
 Run `Tests/b74_tires.cpp` with C++17. Run `Tests/b74_tires.py` in PIE with `-CarpetTest -BoardFixture` to reset the test board, reload both axles and compare rear slip through the flat Nor-Cal 90° turn. The fixture logs each pass and removes the test board save on success.

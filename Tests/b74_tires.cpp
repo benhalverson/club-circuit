@@ -29,11 +29,15 @@ int main()
     rear.tread=Tread::MiniDart;
     auto mini=rear.Response();
     assert(mini.grip==1 && mini.cornering!=1);
-    rear.closedCell=true;
+    rear.insert=TirePart::ClosedCell;
     assert(rear.Response().cornering>mini.cornering);
-    rear.flexWheel=true;
-    rear.closedCell=false;
+    rear.wheel=TirePart::Flex;
+    rear.insert=TirePart::Tubby;
     assert(rear.Response().cornering<mini.cornering);
+    rear.wheel=TirePart::Mono3353;
+    assert(!Settle(setup,current));
+    rear.wheel=TirePart::Schumacher;
+    assert(Settle(setup,current));
     rear.firm=true;
     auto firm=rear.Response();
     assert(firm.grip<mini.grip);

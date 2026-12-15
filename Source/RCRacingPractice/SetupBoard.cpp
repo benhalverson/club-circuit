@@ -431,11 +431,13 @@ public:
                 if (F.Panel!=(I?EB74Panel::RearTires:EB74Panel::FrontTires)) continue;
                 Text([Key=F.Key]{return Key;},BoardMint,15);
                 auto Line=Row();
+                int Count=0;
                 for (const auto& Option:F.Options)
                 {
+                    if (Count && Count%(F.Pattern?1:2)==0) Line=Row();
+                    ++Count;
                     Button(Line,Option.Name,[this,Key=F.Key,Name=Option.Name]{ChangePower(Key,Name);},
                         [F,Name=Option.Name]{return F.Value()==Name;});
-                    if (F.Pattern) Line=Row();
                 }
             }
         }

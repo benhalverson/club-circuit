@@ -102,6 +102,9 @@ def check():
     assert not tool.change_power("Rear tread", PIN)
     assert not tool.change_power("Front tread", MEZZO)
     assert tool.tire_set(0, True)
+    assert tool.change_power("Front wheel", "3347W")
+    assert tool.change_power("Rear insert", "Tubby")
+    assert not tool.change_power("Rear wheel", "3353W")
     custom = {"Front tread": "Fuzz Bite LP 4WD pink 3108-101011", "Front sidewall glue": "On",
               "Front insert": "Closed cell", "Rear tread": DART, "Rear wheel": "Flex (sim)",
               "Rear preparation": "Scrubbed", "Rear compound": "Firm (sim)"}
@@ -120,6 +123,7 @@ def check():
     assert tool.tire_set(0, False)
     assert tool.power_value("Rear tread") == MEZZO and tool.power_value("Front tread") == PIN
     assert tool.tire_set(1, False) and tool.power_value("Pinion T") == "26"
+    assert tool.power_value("Front wheel") == "3347W" and tool.power_value("Rear insert") == "Tubby"
     for key, value in custom.items():
         assert tool.power_value(key) == value, key
     for suffix in ("A", "B"):

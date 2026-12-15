@@ -39,6 +39,7 @@ struct FB74Option
 {
     FString Name;
     B74::Tread Pattern=B74::Tread::PinSwag;
+    B74::TirePart Part=B74::TirePart::Supplied;
 };
 struct FB74Field
 {
@@ -51,6 +52,7 @@ struct FB74Field
     B74::Mount* Mount=nullptr;
     FString DisplayName;
     B74::Tread* Pattern=nullptr;
+    B74::TirePart* Part=nullptr;
     bool* Flag=nullptr;
     TArray<FB74Option> Options;
     const FString& Caption() const { return DisplayName.IsEmpty()?Key:DisplayName; }
