@@ -92,6 +92,10 @@ public:
     UFUNCTION(BlueprintCallable, Category="Setup") bool ChangeBoard(int32 Axle,int32 Side,int32 Field,double Value,bool bRelative);
     UFUNCTION(BlueprintPure, Category="Setup") TArray<double> BoardReadings() const;
     UFUNCTION(BlueprintCallable, Category="Setup") void BoardView(int32 View,bool bShell);
+    UFUNCTION(BlueprintCallable, Category="Setup") bool ChangePower(const FString& Name,const FString& Value);
+    UFUNCTION(BlueprintPure, Category="Setup") FString PowerValue(const FString& Name) const;
+    UFUNCTION(BlueprintCallable, Category="Setup") bool PowertrainTest(int32 Mode);
+    UFUNCTION(BlueprintPure, Category="Setup") FString PowerComparison() const;
     UFUNCTION(BlueprintCallable, Category="Layout") bool Drive();
     UFUNCTION(BlueprintCallable, Category="Timing") bool PlaceTimingLoop(FVector2D Position, bool bReverse);
     UFUNCTION(BlueprintCallable, Category="Timing") void DeleteTimingLoop();
@@ -104,9 +108,16 @@ public:
 private:
     friend class SCarpetOverlay;
     friend class SB74Board;
-    enum class EBoardExit { Cancel, Save, SaveAndDrive };
+    enum class EBoardExit { Cancel, Save, SaveAndDrive, Test };
     bool FinishBoard(EBoardExit Action);
     TSharedPtr<class SB74Board> Board;
+    UPROPERTY() TObjectPtr<class ULevelStreamingDynamic> Straight;
+    UPROPERTY() TObjectPtr<class UB74Comparison> Comparison;
+    void LoadComparison();
+    void RecordPass();
+    void UnloadStraight();
+    void UpdatePass();
+    void ShowComparison();
     bool StartReady() const;
     void RemoveBoard();
     void OpenDrivingBoard() { OpenBoard(); }
@@ -132,6 +143,7 @@ private:
     bool ApplyProfile(int32 Index, const FCarpetJump& Draft);
     bool BeginDrive(const FCarpetSketch& Pose);
     bool SpawnBuggy(const FCarpetSketch& Pose);
+    void PossessBuggy();
     int32 Practice = INDEX_NONE;
     static constexpr int32 SectionPractice = -2;
     double Delay = 3;

@@ -19,7 +19,30 @@ public:
     UPROPERTY() double Left=100;
     UPROPERTY() double Right=100;
     UPROPERTY() bool Inner=false;
+    UPROPERTY() TMap<FString,FString> Power;
+    void CapturePower(const B74::Setup& Setup);
+    bool Restore(B74::Setup& Setup) const;
 };
+
+enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast };
+struct FB74Field
+{
+    EB74Panel Panel;
+    FString Key; // Version 3 identifier, independent of UI copy.
+    double* Number=nullptr;
+    std::string* Label=nullptr;
+    double Min=0, Max=0, Step=0, Fallback=-2;
+    bool Integer=false;
+    B74::Mount* Mount=nullptr;
+    FString DisplayName;
+    const FString& Caption() const { return DisplayName.IsEmpty()?Key:DisplayName; }
+    FString Value() const;
+    FString SerializedValue() const;
+    bool Assign(const FString& Text) const;
+};
+TArray<FB74Field> B74Fields(B74::Setup& Setup);
+TMap<FString,FString> B74Snapshot(const B74::Setup& Setup);
+FString DescribeB74Setup(const B74::Setup& Setup,const FString& Identity);
 
 B74::Setup LoadB74Setup(FString* Identity=nullptr);
 bool SaveB74Setup(const B74::Setup& Setup);

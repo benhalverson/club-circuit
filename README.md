@@ -144,9 +144,31 @@ Choose **Setup board** in the layout editor or press **F3** while driving a layo
 
 Every edit rebalances the four corners. Ride heights are in millimetres at the underside of the plate at the axle stations, 32 mm either side of centre. A positive collar reading is travel toward the spring cup from Fusion zero.
 
-From the layout editor, **Save Setup** stores the adjusters and steering settings in `B74Board.sav` and returns to the editor, even on a blank layout. The next drive uses that setup. **Save & Drive** also starts a drive at a clear start pose. During a drive, use **F3** and **Save & Drive** to apply the changes on a fresh start. **Cancel** discards unsaved edits.
+From the layout editor, **Save Setup** stores the complete setup in `B74Board.sav` and returns to the editor, even on a blank layout. Version 3 reads version 1 and 2 adjusters, studs and steering with the Nor-Cal powertrain defaults. The next drive uses that setup. **Save & Drive** also starts a drive at a clear start pose. During a drive, use **F3** and **Save & Drive** to apply the changes on a fresh start. **Cancel** discards unsaved edits.
 
-The Fusion pivots, shock motion ratios, tire inclination and a force balance at 1.62 kg determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The suspension model keeps the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
+The Fusion pivots, shock motion ratios, tire inclination and a force balance at the current mass and center of mass determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The suspension model keeps the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
+
+### Power & Electronics
+
+Select **Power** for a top view with the shell removed. Click **M** for the motor, **E** for the ESC, **S** for the servo and **B** for the battery. Drag **B** or a numbered ballast tile up to move it forward. The panel reports spur / pinion, final drive ratio, rollout per motor revolution, unloaded wheel RPM, static loads, ride height and camber. The center of mass is in millimetres forward, right and up from nominal ground at the axle midpoint.
+
+The NB4 Pro+ supplies its own EPA, dual rate and expo. In-game endpoints apply to keyboard and Xbox. The ProTek 160T starts at 7.4 V with the PTK-7819-BK outer hole. Servo response scales provisionally with the independent BEC voltage. Radio and ESC reference fields accept external setup references. Enter **?** for an unknown ESC setting. Bracketed values are simulation defaults.
+
+The starting 17.5T, 30° and 7.4 V scale the existing 0.18 N·m and 19,000 RPM curve at unity. Wind, voltage and timing change the torque and RPM scales. Boost ramps with motor RPM and turbo activates at full demand. The board calculates unloaded wheel RPM at steady full demand with no voltage sag. Punch and response affect how quickly the motor gets there. Drag brake applies at neutral. An active brake command uses the maximum brake setting scaled by the command. Punch limits rising throttle and response sets a smoothing time in milliseconds. The optional pack resistance uses an estimated 40 A stall current, limited by capacity and C rating when known. The zero-resistance fallback preserves the baseline. These settings are provisional pending measurements.
+
+The 95.8 × 46.5 × 19.8 mm Cayote 2S LCG pack defaults to the position of Fusion part 9. **Fusion position** resets its offset. The 2.5 mm stop washers must clear the right guard at 64.204 mm and the front post at 170.064 mm. The simulated travel is −4.10 to +0.88 mm. The provisional 200 g pack is included in 1,620 g. The model subtracts that pack before adding the configured one and shifts the diagonal inertia about the new center of mass. **Ballast** supports four provisional 12 × 10 mm tungsten tiles on the outer pack shoulder or left chassis pad. Tile offsets are relative to each mounting area.
+
+### Powertrain Test
+
+Select **Test**, choose **Accel**, **Brake** or **Coast**, then **Start / Repeat Pass**. This saves the draft and loads the existing Nor-Cal straight while retaining the layout. Let the buggy settle, then drive straight from rest. Acceleration ends at 10 m. Brake and coast take over longitudinal input at the first physics sample across 7 m. The clock interpolates marker crossings and the 0.05 m/s stop threshold using the elapsed physics interval. Peak RPM records the highest motor speed reported by the Chaos engine. The simulation uses the flat runoff past the 10 m stripe. Use less throttle if you reach the end wall before stopping.
+
+The test keeps the launch controller’s endpoint policy for the pass. Keyboard and Xbox apply the saved endpoints, including brake EPA during automatic braking. Flysky uses the transmitter’s processed input and skips the local endpoints. The automatic command at 7 m requests full braking from the ESC on a Flysky launch. USB input does not expose the transmitter’s programmed endpoint values. Changing controllers or losing USB acquisition leaves the original policy in place.
+
+The comparison shows the launch controller and flags a change during a pass or a different controller between passes. For local inputs the last throttle or brake key or trigger identifies the controller. Older passes show Unknown. Each ballast tile counts as one change and empty slots ignore position and mount.
+
+The comparison opens after a pass. **Edit Setup** returns to Power. Change just the pinion to 26T, then repeat. Restore 25T for the brake tests and match the 7 m speed within 0.05 m/s. The table flags differing grip, speeds, test modes and multiple changes. Leaving with **E** records an interrupted pass. An excursion or insufficient stopping room gives a partial result. **Clear Comparison** removes the two local results in `PowerPass.sav`.
+
+Run `Tests/b74_power.cpp` with C++17, the `ClubCircuit.Carpet.Powertrain` automation check and `Tests/b74_power.py` with `-CarpetTest -BoardFixture`. Include `-FlyskyFixture` for a simulated USB disconnect during braking. Add `-PowerReopen` in a fresh process to verify persistence. The first run resets only the board and comparison test slots.
 
 ### Front inner studs
 
@@ -186,7 +208,7 @@ In the 0:21 GoPro frame, green dots sit closer to the bottom of the image, sever
 
 ### Nor-Cal setup
 
-The level spawns `BP_B74_NorCal`, the local setup for the Team Powers 17.5T at about 27°, Hobbywing ESC, 25T pinion and 72T spur. The single-speed reduction is 2.88 × 2.50 = 7.20:1. The mounted front and rear wheel classes represent pink Pin Swags and yellow Mezzos respectively. [B74.2 kit specifications](https://www.teamaj.jp/pdf/RC10B74.2_RC10B74.2D_Products%20Information.pdf)
+The level spawns `BP_B74_NorCal`, the local setup for the Team Powers 17.5T at 30°, Hobbywing ESC, 25T pinion and 72T spur. The single-speed reduction is 2.88 × 2.50 = 7.20:1. The mounted front and rear wheel classes represent pink Pin Swags and yellow Mezzos respectively. [B74.2 kit specifications](https://www.teamaj.jp/pdf/RC10B74.2_RC10B74.2D_Products%20Information.pdf)
 
 | Geometry or setup | Basis |
 | --- | --- |

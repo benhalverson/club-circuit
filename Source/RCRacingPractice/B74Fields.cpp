@@ -1,0 +1,125 @@
+#include "B74Board.h"
+#include <charconv>
+
+FString FB74Field::SerializedValue() const
+{
+    if (!Number || (Fallback>=-1 && *Number==-1)) return Value();
+    // Shortest representation that round-trips to the same double.
+    char Buffer[64];
+    auto Result=std::to_chars(Buffer,Buffer+sizeof(Buffer)-1,*Number,std::chars_format::general);
+    *Result.ptr='\0';
+    return UTF8_TO_TCHAR(Buffer);
+}
+
+FString FB74Field::Value() const
+{
+    if (Mount) return *Mount==B74::Mount::Chassis?TEXT("1"):TEXT("0");
+    if (Label) return UTF8_TO_TCHAR(Label->c_str());
+    if (Fallback>=-1 && *Number==-1) return TEXT("?");
+    return FString::Printf(TEXT("%.15g"),*Number);
+}
+
+bool FB74Field::Assign(const FString& Text) const
+{
+    if (Label)
+    {
+        if (Text.Len()>256 || Text.Contains(TEXT("\n")) || Text.Contains(TEXT("\r"))) return false;
+        *Label=TCHAR_TO_UTF8(*Text);
+        return true;
+    }
+    if (Fallback>=-1 && (Text.IsEmpty() || Text==TEXT("?"))) { *Number=-1; return true; }
+    std::string Bytes=TCHAR_TO_UTF8(*Text);
+    char* End=nullptr;
+    double V=std::strtod(Bytes.c_str(),&End);
+    if (End==Bytes.c_str() || *End || !(V>=Min && V<=Max) || (Integer && V!=std::round(V))) return false;
+    if (Mount) *Mount=V==1?B74::Mount::Chassis:B74::Mount::Pack;
+    else *Number=V;
+    return true;
+}
+
+// One definition for editor ranges, stable save keys and pass differences.
+TArray<FB74Field> B74Fields(B74::Setup& S)
+{
+    TArray<FB74Field> Fields;
+    auto Panel=EB74Panel::Radio;
+    auto Label=[&](const TCHAR* Name,std::string& Value) {
+        Fields.Add(FB74Field{Panel,Name,nullptr,&Value});
+    };
+    auto Number=[&](const TCHAR* Name,double& Value,double Min,double Max,double Step=1,double Fallback=-2,bool Whole=false) {
+        Fields.Add(FB74Field{Panel,Name,&Value,nullptr,Min,Max,Step,Fallback,Whole});
+    };
+    auto& P=S.power;
+    Label(TEXT("Transmitter"),P.radio.transmitter);
+    Label(TEXT("Radio reference"),P.radio.reference);
+    Number(TEXT("Throttle EPA %"),P.radio.throttleEPA,0,100);
+    Number(TEXT("Brake EPA %"),P.radio.brakeEPA,0,100);
+    Number(TEXT("Left EPA %"),S.leftEPA,0,100.*14/13);
+    Number(TEXT("Right EPA %"),S.rightEPA,0,100.*13/12.2);
+    Panel=EB74Panel::Servo;
+    Label(TEXT("Servo model"),P.servo.model);
+    Number(TEXT("BEC volts"),P.servo.volts,4.8,8.4,.1);
+    Number(TEXT("Speed °/s at 7.4 V"),P.servo.speed,100,2000,50);
+    Number(TEXT("Deadband"),P.servo.deadband,0,.2,.005);
+    Panel=EB74Panel::ESC;
+    Label(TEXT("ESC model"),P.esc.model);
+    Label(TEXT("ESC reference"),P.esc.reference);
+    Number(TEXT("Max brake %"),P.esc.brake,0,100,5,100);
+    Number(TEXT("Drag brake %"),P.esc.drag,0,100,1,0);
+    Number(TEXT("Punch %"),P.esc.punch,1,100,5,100);
+    Number(TEXT("Response ms"),P.esc.response,0,1000,5,0);
+    Number(TEXT("Boost °"),P.esc.boost,0,60,1,0);
+    Number(TEXT("Turbo °"),P.esc.turbo,0,60,1,0);
+    Panel=EB74Panel::Motor;
+    Label(TEXT("Manufacturer"),P.motor.make);
+    Label(TEXT("Motor model"),P.motor.model);
+    Number(TEXT("Wind T"),P.motor.wind,5.5,35,.5);
+    Number(TEXT("Mechanical °"),P.motor.timing,0,60);
+    Fields.Last().DisplayName=TEXT("Motor timing °");
+    Number(TEXT("Base RPM"),P.motor.rpm,1000,60000,100);
+    Number(TEXT("Base N·m"),P.motor.torque,.01,1,.01);
+    Panel=EB74Panel::Gearing;
+    Number(TEXT("Pinion T"),P.gear.pinion,15,40,1,-2,true);
+    Number(TEXT("Spur T"),P.gear.spur,60,100,1,-2,true);
+    Number(TEXT("Internal"),P.gear.internal,1,5,.05);
+    Panel=EB74Panel::Battery;
+    Label(TEXT("Battery model"),P.battery.model);
+    Label(TEXT("Chemistry"),P.battery.chemistry);
+    Number(TEXT("Cells"),P.battery.cells,1,4,1,-2,true);
+    Number(TEXT("Capacity mAh"),P.battery.capacity,100,15000,100,-1);
+    Number(TEXT("Pack V"),P.battery.volts,2.5,17.6,.1);
+    Number(TEXT("Discharge C"),P.battery.discharge,1,250,5,-1);
+    Number(TEXT("Pack mΩ"),P.battery.resistance,0,100,.5,0);
+    Number(TEXT("Pack g"),P.battery.grams,80,400,5);
+    Number(TEXT("Offset mm"),P.battery.offset,B74::Battery::Rear,B74::Battery::Front,.25);
+    Panel=EB74Panel::Ballast;
+    for (int I=0;I<4;++I)
+    {
+        auto& W=P.weights[I];
+        Number(*FString::Printf(TEXT("Tile %d g"),I+1),W.grams,0,10);
+        Number(*FString::Printf(TEXT("Tile %d mm"),I+1),W.x,B74::Ballast::Rear,B74::Ballast::Front);
+        Fields.Add(FB74Field{Panel,FString::Printf(TEXT("Tile %d chassis"),I+1),
+            nullptr,nullptr,0,1,1,-2,true,&W.mount});
+    }
+    return Fields;
+}
+
+TMap<FString,FString> B74Snapshot(const B74::Setup& Setup)
+{
+    auto S=Setup;
+    TMap<FString,FString> Values;
+    for (const auto& F:B74Fields(S)) Values.Add(F.Key,F.SerializedValue());
+    Values.Add(TEXT("Horn"),S.innerHole?TEXT("Inner"):TEXT("Outer"));
+    const TCHAR* Corners[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
+    for (int I=0;I<4;++I)
+    {
+        FString Name=Corners[I];
+        const auto& A=S.suspension.corner[I];
+        Values.Add(Name+TEXT(" collar"),FString::Printf(TEXT("%.15g"),A.collar));
+        Values.Add(Name+TEXT(" link"),FString::Printf(TEXT("%.15g"),A.length));
+        if (I>=2) continue;
+        const auto& M=S.suspension.front[I];
+        Values.Add(Name+TEXT(" hole"),FString::FromInt(M.hole+1));
+        Values.Add(Name+TEXT(" spacers"),FString::FromInt(M.washers));
+    }
+    return Values;
+}

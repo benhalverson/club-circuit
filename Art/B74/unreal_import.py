@@ -112,8 +112,9 @@ if not parts.get_editor_property('used_with_instanced_static_meshes'):
     assert assets.save_loaded_asset(parts,False)
 if '-TexturesOnly' not in cmd:
     files=sorted((art/'FBX'/'LOD0').glob('SM_B74_*.fbx'))
-    assert len(files)==57
+    assert len(files)==59
     for file in files:
+        if '-PowerOnly' in cmd and file.stem[7:] not in {'Chassis','Battery','Electronics','PackLeads'}:continue
         if '-StudsOnly' in cmd and file.stem[7:] not in {'Chassis','Stud_FL','Stud_FR','Nut_FL','Nut_FR','Spacer'}:continue
         if '-CollarsOnly' in cmd and not file.stem.startswith(('SM_B74_Collar_', 'SM_B74_Shock_')):continue
         if '-HornOnly' in cmd and file.stem!='SM_B74_Horn':continue
@@ -121,6 +122,6 @@ if '-TexturesOnly' not in cmd:
                 'Chassis','Hub_FL','Hub_FR','Caster_FL','Caster_FR','Horn','HornBall',
                 'ServoLink','CrankL','CrankR','Rack'}:continue
         part=mesh(file,mats['Shell' if '_Shell' in file.stem else 'Parts'])
-        assert meshes.get_lod_count(part)==(2 if 'Electronics' in file.stem else 4)
+        assert meshes.get_lod_count(part)==(2 if file.stem[7:] in ('Electronics','PackLeads') else 4)
         assert part.get_material(0) is not None
 ue.log('HERO IMPORT DONE')

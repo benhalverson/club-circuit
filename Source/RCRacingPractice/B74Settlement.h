@@ -1,5 +1,5 @@
 #pragma once
-#include "B74Steering.h"
+#include "B74Mass.h"
 
 namespace B74
 {
@@ -61,6 +61,8 @@ struct Reading
 
 inline bool Settle(const Setup& s,Reading& r)
 {
+    if (!s.power.Fits()) return false;
+    const auto mass=Weigh(s.power);
     for (const auto& m:s.suspension.front) if (!m.Valid()) return false;
     r=Reading{};
     const SuspensionSetup stock;
@@ -81,7 +83,7 @@ inline bool Settle(const Setup& s,Reading& r)
             trace[i]=-r.heave-c.x*r.pitch-c.y*r.roll;
         }
         if (!Fit(r.pose,s,0,Calibration{},trace,r.travel,normal)) return false;
-        double vertical=-Weight, pitch=0, roll=0;
+        double vertical=-mass.grams*.0098, pitch=0, roll=0;
         bool supported=true;
         for (int i=0;i<4;++i)
         {
@@ -89,8 +91,8 @@ inline bool Settle(const Setup& s,Reading& r)
             auto patch=Contact(wheel,normal);
             r.load[i]=Spring(i,r.travel[i],s.suspension.corner[i].collar);
             vertical+=r.load[i];
-            pitch+=r.load[i]*(patch.x+5);
-            roll+=r.load[i]*patch.y;
+            pitch+=r.load[i]*(patch.x-mass.center.x);
+            roll+=r.load[i]*(patch.y-mass.center.y);
             auto c=Suspension(i).center;
             r.height[i]=8.5+r.heave+c.x*r.pitch+(i%2?32:-32)*r.roll;
             r.camber[i]=(i%2?-1:1)*std::asin(Axle(wheel).Dot(normal))/Rad;

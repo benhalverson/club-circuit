@@ -59,8 +59,8 @@ namespace
         for (const auto& Piece : Layout.Barriers)
         {
             if (Piece.IsDot()) continue;
-            const double Radius = Piece.IsBend() ? 2.*CarpetRail::Radius : Piece.Length()*.5;
-            if ((P-Piece.Position).SizeSquared() > FMath::Square(Range+Radius)) continue;
+            const double PieceRadius = Piece.IsBend() ? 2.*CarpetRail::Radius : Piece.Length()*.5;
+            if ((P-Piece.Position).SizeSquared() > FMath::Square(Range+PieceRadius)) continue;
             if (!Piece.IsBend())
             {
                 if (Matches(Piece.Point(0),Piece.Point(1))) return true;
@@ -216,8 +216,8 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
         // displacement and divider checks above still have to pass.
         if (Continuous && ProjectionJump)
         {
-            const double Radius = CarpetRail::Buggy(Course.Layout.Sketch).Half.Size();
-            if (Course.NearBoundary(A.Position,Radius) && Course.NearBoundary(S.Position,Radius))
+            const double BuggyRadius = CarpetRail::Buggy(Course.Layout.Sketch).Half.Size();
+            if (Course.NearBoundary(A.Position,BuggyRadius) && Course.NearBoundary(S.Position,BuggyRadius))
             {
                 // Keep checking physical motion along the wall. A projection
                 // onto a distant lane must return before leaving the wall.

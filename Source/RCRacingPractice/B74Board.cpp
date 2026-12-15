@@ -8,6 +8,32 @@ FString Slot() { return TestSession()?TEXT("B74BoardTest"):TEXT("B74Board"); }
 bool UseSlot() { return !TestSession() || FParse::Param(FCommandLine::Get(),TEXT("BoardFixture")); }
 }
 
+bool UB74BoardSave::Restore(B74::Setup& Setup) const
+{
+    const bool HasMounts=Holes.Num()==2 && Spacers.Num()==2;
+    const bool Legacy=Version==1 && Holes.IsEmpty() && Spacers.IsEmpty();
+    if ((Legacy || (HasMounts && Version>=1 && Version<=3)) && Revision.IsValid() &&
+        Links.Num()==4 && Collars.Num()==4 &&
+        Left>=0 && Left<=108 && Right>=0 && Right<=107)
+    {
+        B74::Setup Candidate{Left,Right,Inner};
+        for (int I=0;I<4;++I) Candidate.suspension.corner[I]={Collars[I],Links[I]};
+        if (HasMounts)
+            for (int I=0;I<2;++I) Candidate.suspension.front[I]={Holes[I],Spacers[I]};
+        B74::Reading Reading;
+        bool Valid=true;
+        if (Version==3)
+            for (auto& Field:B74Fields(Candidate))
+                if (const auto* Value=Power.Find(Field.Key)) Valid &= Field.Assign(*Value);
+        if (Valid && B74::Settle(Candidate,Reading))
+        {
+            Setup=Candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
 B74::Setup LoadB74Setup(FString* Identity)
 {
     B74::Setup Setup;
@@ -15,22 +41,10 @@ B74::Setup LoadB74Setup(FString* Identity)
     if (UseSlot() && UGameplayStatics::DoesSaveGameExist(Slot(),0))
     {
         auto* Data=Cast<UB74BoardSave>(UGameplayStatics::LoadGameFromSlot(Slot(),0));
-        const bool HasMounts=Data && Data->Holes.Num()==2 && Data->Spacers.Num()==2;
-        const bool Legacy=Data && Data->Version==1 && Data->Holes.IsEmpty() && Data->Spacers.IsEmpty();
-        if (Data && (Legacy || (HasMounts && (Data->Version==1 || Data->Version==2))) && Data->Revision.IsValid() &&
-            Data->Links.Num()==4 && Data->Collars.Num()==4 &&
-            Data->Left>=0 && Data->Left<=108 && Data->Right>=0 && Data->Right<=107)
+        if (Data && Data->Restore(Setup))
         {
-            B74::Setup Candidate{Data->Left,Data->Right,Data->Inner};
-            for (int I=0;I<4;++I) Candidate.suspension.corner[I]={Data->Collars[I],Data->Links[I]};
-            if (HasMounts)
-                for (int I=0;I<2;++I) Candidate.suspension.front[I]={Data->Holes[I],Data->Spacers[I]};
-            B74::Reading Reading;
-            if (B74::Settle(Candidate,Reading))
-            {
-                if (Identity) *Identity=TEXT("B74.2 / ")+Data->Revision.ToString();
-                return Candidate;
-            }
+            if (Identity) *Identity=TEXT("B74.2 / ")+Data->Revision.ToString();
+            return Setup;
         }
         UE_LOG(LogTemp,Warning,TEXT("Invalid B74 board save. Restoring Fusion geometry."));
     }
@@ -47,6 +61,12 @@ FString B74SetupIdentity()
 {
     FString Identity;
     auto Setup=LoadB74Setup(&Identity);
+    return DescribeB74Setup(Setup,Identity);
+}
+
+FString DescribeB74Setup(const B74::Setup& Setup,const FString& Revision)
+{
+    FString Identity=Revision;
     // The local slot may be overwritten after End Run. Preserve enough
     // information to identify the actual hardware positions in that run.
     const TCHAR* Names[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
@@ -60,7 +80,19 @@ FString B74SetupIdentity()
             Identity+=FString::Printf(TEXT(" H%d +%d mm"),M.hole+1,M.washers);
         }
     }
+    auto Copy=Setup;
+    for (const auto& Field:B74Fields(Copy))
+        Identity+=TEXT(" / ")+Field.Caption()+TEXT(" ")+Field.Value();
     return Identity;
+}
+
+void UB74BoardSave::CapturePower(const B74::Setup& Setup)
+{
+    Power.Reset();
+    auto Copy=Setup;
+    for (const auto& Field:B74Fields(Copy))
+        if (Field.Number!=&Copy.leftEPA && Field.Number!=&Copy.rightEPA)
+            Power.Add(Field.Key,Field.SerializedValue());
 }
 
 bool SaveB74Setup(const B74::Setup& Setup)
@@ -68,7 +100,8 @@ bool SaveB74Setup(const B74::Setup& Setup)
     B74::Reading Reading;
     if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
     auto* Data=NewObject<UB74BoardSave>();
-    Data->Version=2;
+    Data->Version=3;
+    Data->CapturePower(Setup);
     Data->Revision=FGuid::NewGuid();
     Data->Left=Setup.leftEPA;
     Data->Right=Setup.rightEPA;

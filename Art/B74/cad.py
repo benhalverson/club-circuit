@@ -12,6 +12,9 @@ def corner(x,y):
 
 def group(n, k, p):
     x,y,z=p
+    # The posts and hold-down stay bolted to the chassis. The stop
+    # washers and their countersunk screws follow the ends of the pack.
+    if n in (9,13) or (n in (14,15) and k==1 and x>0):return 'Battery'
     if n in (81,83,179) or (n,k) in ((147,5),(183,3),(184,3)):return 'CrankL'
     if n==82:return 'CrankR'
     if n in (84,85,145) and y>260 or n==180 and abs(x)<30 or (n,k) in ((144,3),(144,6),(146,3),(146,7)):return 'Rack'
@@ -92,7 +95,7 @@ def create_cad(add,lod):
             v,f=fastener(n,lod)
         else:
             if lod>=2 and not (n in (183,184) and k in (4,5)) and n in (10,11,12,13,21,27,28,29,30,32,84,89,90,98,99,100,115,116,144,145,153,154,155,156,157,160,161,165,166,167,183,184,185,186):continue
-            if lod==3 and n in (1,2,3,4,7,8,9,18,22,23,31,51,78,79,101,102,103,104,105,163,164):continue
+            if lod==3 and n in (1,2,3,4,7,8,18,22,23,31,51,78,79,101,102,103,104,105,163,164):continue
             v=source['v'+str(n)]
             f=source['f'+str(n)]
         if n==142:

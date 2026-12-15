@@ -20,13 +20,56 @@ struct FSteeringBridge
 {
     FCriticalSection Lock;
     FFlyskySample Radio;
+    B74::ControllerSource LocalSource=B74::ControllerSource::Keyboard;
     bool bTiming = false;
     TArray<FPracticeSample> Samples;
     B74::Setup Settings;
+    TOptional<B74::Pass> Pass;
+    FVector StockInertia=FVector::ZeroVector;
     // Published Chaos output can trail the physics thread by several substeps.
     TStaticArray<FB74Frame,32> Frames{};
     uint32 Head=0;
 };
+
+B74::Setup UBuggyDrive::AppliedSetup() const
+{
+    FScopeLock Guard(&Bridge->Lock);
+    return Bridge->Settings;
+}
+
+void UBuggyDrive::StartPass(B74::TestMode Mode)
+{
+    FScopeLock Guard(&Bridge->Lock);
+    Bridge->Pass.Emplace().mode=Mode;
+}
+
+B74::Pass UBuggyDrive::PassStatus() const
+{
+    FScopeLock Guard(&Bridge->Lock);
+    return Bridge->Pass.IsSet()?Bridge->Pass.GetValue():B74::Pass{};
+}
+
+namespace
+{
+void ApplyMass(UChaosVehicleMovementComponent& Component,FSteeringBridge& Bridge)
+{
+    auto* Root=Cast<UPrimitiveComponent>(Component.GetOwner()->GetRootComponent());
+    auto* Body=Root?Root->GetBodyInstance():nullptr;
+    if (!Body) return;
+    auto Mass=B74::Weigh(Bridge.Settings.power);
+    auto Vector=[](B74::Point P){return FVector(P.x,P.y,P.z);};
+    Component.Mass=Mass.grams*.001;
+    Component.CenterOfMassOverride=Vector(Mass.center)*.1;
+    FPhysicsCommand::ExecuteWrite(Body->GetPhysicsActor(),[&](const FPhysicsActorHandle& Actor){
+        if (Bridge.StockInertia.IsZero()) Bridge.StockInertia=Body->GetBodyInertiaTensor();
+        auto COM=FPhysicsInterface::GetComTransformLocal_AssumesLocked(Actor);
+        COM.SetTranslation(Component.CenterOfMassOverride+Body->COMNudge);
+        FPhysicsInterface::SetComLocalPose_AssumesLocked(Actor,COM);
+        FPhysicsInterface::SetMass_AssumesLocked(Actor,Component.Mass);
+        FPhysicsInterface::SetMassSpaceInertiaTensor_AssumesLocked(Actor,Bridge.StockInertia+Vector(Mass.inertiaDelta));
+    });
+}
+}
 
 void UBuggyDrive::AdoptControls(UBuggyDrive& Old)
 {
@@ -39,7 +82,12 @@ void UBuggyDrive::AdoptControls(UBuggyDrive& Old)
             FScopeLock Guard(&Old.Bridge->Lock);
             Settings = Old.Bridge->Settings;
         }
-        ApplySettings(Settings.leftEPA, Settings.rightEPA, Settings.innerHole, false);
+        SetupRevision=Old.SetupRevision;
+        {
+            FScopeLock Guard(&Bridge->Lock);
+            Bridge->Settings=Settings;
+        }
+        ApplyMass(*Movement,*Bridge);
     }
 }
 
@@ -54,16 +102,16 @@ bool UBuggyDrive::TimedRun() const
 {
     if (!Bridge) return false;
     FScopeLock Guard(&Bridge->Lock);
-    return Bridge->bTiming;
+    return Bridge->bTiming || Bridge->Pass.IsSet();
 }
 
 FString UBuggyDrive::StartTiming()
 {
     if (!Bridge) return {};
-    const FString Identity = B74SetupIdentity();
     FScopeLock Guard(&Bridge->Lock);
     Bridge->bTiming = true;
     const auto& S = Bridge->Settings;
+    const FString Identity = DescribeB74Setup(S,SetupRevision);
     return FString::Printf(TEXT("%s / EPA %.6f %.6f / %s horn hole"), *Identity, S.leftEPA, S.rightEPA,
         S.innerHole ? TEXT("inner") : TEXT("outer"));
 }
@@ -96,7 +144,11 @@ namespace
         TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
         TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
         B74::Steering SteeringModel;
+        B74::Powertrain Controller;
+        Chaos::FSimpleEngineConfig EngineConfig;
+        Chaos::FSimpleTransmissionConfig TransmissionConfig;
         FFlyskySample RadioStep;
+        bool bRadioEndpoints=false;
         double Lateral[4]{};
         FJumpStep InProgress;
         float StepSeconds=0;
@@ -126,11 +178,14 @@ namespace
                 Settings=Bridge->Settings;
             }
             auto& Model=SteeringModel;
+            const auto& Servo=Settings.power.servo;
+            Model.cal.speed=Servo.speed*Servo.volts/7.4;
+            Model.cal.deadband=Servo.deadband;
             double Trace[4],Travel[4];
             for (int I=0;I<4;++I)
                 Trace[I]=FMath::Clamp(10.*PVehicle->GetSuspension(I).GetSuspensionOffset(),-B74::Droop,B74::Bump);
             Model.Step(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,Settings,
-                Trace[0],Trace[1],RadioStep.bOverride ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
+                Trace[0],Trace[1],bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
             B74::Pose Fitted;
             if (B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel))
             {
@@ -183,17 +238,51 @@ namespace
         {
             // Latch a single radio sample for both drivetrain and steering.
             FControlInputs Input=LocalInput;
+            B74::Power Power;
+            auto Source=B74::ControllerSource::Keyboard;
             if (Bridge)
             {
                 FScopeLock Guard(&Bridge->Lock);
                 RadioStep=Bridge->Radio;
+                Source=RadioStep.bOverride?B74::ControllerSource::Flysky:Bridge->LocalSource;
+                Power=Bridge->Settings.power;
             }
+            bRadioEndpoints=RadioStep.bOverride;
             if (RadioStep.bOverride)
             {
                 Input.SteeringInput=RadioStep.Controls.Steering;
                 Input.ThrottleInput=RadioStep.Controls.Throttle;
                 Input.BrakeInput=RadioStep.Controls.Brake;
                 Input.HandbrakeInput=0;
+            }
+            if (Bridge && PVehicle->HasEngine() && PVehicle->HasTransmission() && PVehicle->Wheels.Num()==4)
+            {
+                auto& Engine=PVehicle->GetEngine();
+                auto& Wheel=PVehicle->Wheels.Last();
+                double RPM=FMath::Abs(Wheel.GetWheelRPM())*Power.gear.Ratio();
+                {
+                    FScopeLock Guard(&Bridge->Lock);
+                    if (Bridge->Pass)
+                    {
+                        auto& Test=Bridge->Pass.GetValue();
+                        FVector Location=VehicleState.VehicleWorldTransform.GetLocation();
+                        Test.Sample(Dt,Location.X*.01,Location.Y*.01,VehicleState.VehicleWorldVelocity.Size2D()*.01,
+                            Engine.GetEngineRPM(),Wheel.GetSurfaceFriction(),Input.ThrottleInput,Source);
+                        bRadioEndpoints=Test.UseRadioEndpoints(RadioStep.bOverride);
+                        if (Test.data[B74::Seven]>=0 && Test.mode!=B74::Acceleration)
+                        {
+                            Input.ThrottleInput=0;
+                            Input.BrakeInput=Test.mode==B74::Braking?1:0;
+                        }
+                    }
+                }
+                auto Out=Controller.Step(Power,Dt,Input.ThrottleInput,Input.BrakeInput,bRadioEndpoints,RPM);
+                Input.ThrottleInput=Out.throttle;
+                Input.BrakeInput=Out.brake;
+                EngineConfig.MaxRPM=uint16(FMath::RoundToInt(Out.rpmLimit));
+                Engine.SetMaxTorque(Out.peakTorque);
+                TransmissionConfig.FinalDriveRatio=Power.gear.internal;
+                TransmissionConfig.ForwardRatios[0]=TransmissionConfig.ReverseRatios[0]=Power.gear.spur/Power.gear.pinion;
             }
             StepSeconds=Dt;
             UChaosWheeledVehicleSimulation::ApplyInput(Input, Dt);
@@ -305,6 +394,7 @@ namespace
             if (Component.GetClass() != UChaosWheeledVehicleMovementComponent::StaticClass()) return;
             auto* Body = Cast<UPrimitiveComponent>(Component.GetOwner()->GetRootComponent());
             if (!Body || !Body->GetBodyInstance()) return;
+            ApplyMass(Component,*Bridge);
             FPhysicsCommand::ExecuteWrite(Body->GetBodyInstance()->GetPhysicsActor(), [&](const FPhysicsActorHandle&) {
                 auto& Slot = Component.*(&FSimulationAccess::VehicleSimulationPT);
                 if (!Slot || !Slot->PVehicle) return;
@@ -313,6 +403,17 @@ namespace
                 auto Replacement = MakeUnique<FBuggySimulation>();
                 Replacement->Bridge = Bridge;
                 Replacement->Recorder = Recorder;
+                // Chaos configs may be shared with the Blueprint. Own the
+                // mutable curves and ratios for this simulation only.
+                if (Slot->PVehicle->HasEngine() && Slot->PVehicle->HasTransmission())
+                {
+                    auto& Engine=Slot->PVehicle->GetEngine();
+                    auto& Box=Slot->PVehicle->GetTransmission();
+                    Replacement->EngineConfig=Engine.Setup();
+                    Replacement->TransmissionConfig=Box.Setup();
+                    Engine.SetupPtr=&Replacement->EngineConfig;
+                    Box.SetupPtr=&Replacement->TransmissionConfig;
+                }
                 Replacement->bBaseline = Recorder.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("JumpBaseline"));
                 // The inherited vehicle may request legacy forces at hub
                 // height. Apply tire force at the moving ground patch.
@@ -392,7 +493,14 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
     if (bMarshalHold) Sample={true,{}};
     if (Bridge)
     {
+        // Keep the last longitudinal input source through neutral and auto braking.
+        const bool Keyboard=Player && (Player->IsInputKeyDown(EKeys::W) || Player->IsInputKeyDown(EKeys::S) ||
+            Player->IsInputKeyDown(EKeys::Up) || Player->IsInputKeyDown(EKeys::Down));
+        const bool Gamepad=Player && (Player->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis)>.02f ||
+            Player->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis)>.02f);
         FScopeLock Guard(&Bridge->Lock);
+        if (Keyboard) Bridge->LocalSource=B74::ControllerSource::Keyboard;
+        else if (Gamepad) Bridge->LocalSource=B74::ControllerSource::Xbox;
         Bridge->Radio=Sample;
     }
     if (Sample.bOverride && !Sample.Controls.Neutral()) Movement->SetSleeping(false);
@@ -474,7 +582,7 @@ TArray<double> UBuggyDrive::SteeringTelemetry() const
 
 void UBuggyDrive::LoadSteeringSetup()
 {
-    Bridge->Settings=LoadB74Setup();
+    Bridge->Settings=LoadB74Setup(&SetupRevision);
     auto S=Bridge->Settings;
     ApplySettings(S.leftEPA,S.rightEPA,S.innerHole,false);
 }
@@ -492,7 +600,9 @@ void UBuggyDrive::ApplySettings(double L,double R,bool bInner,bool bSave)
     R=FMath::Clamp(R,0.,100*(C.rightStop-C.center)/C.rightTravel);
     {
         FScopeLock Guard(&Bridge->Lock);
-        Bridge->Settings={L,R,bInner,Bridge->Settings.suspension};
+        Bridge->Settings.leftEPA=L;
+        Bridge->Settings.rightEPA=R;
+        Bridge->Settings.innerHole=bInner;
     }
     SteeringAwakeTime=.45f;
     SetSteeringAwake(true);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include "B74Power.h"
 
 namespace B74
 {
@@ -113,6 +114,7 @@ struct Setup
     double leftEPA=100, rightEPA=100;
     bool innerHole=false;
     SuspensionSetup suspension{};
+    Power power{};
 };
 
 // Provisional until measured at 7.4 V. No load feedback in this model.
