@@ -176,7 +176,9 @@ Select **Both** for a paired change or pick an **S** marker to select that side.
 
 The 92314 tower's installed inner column has three bore centers 0, 2.6284 and 5.1426 mm down its plane. A spacer follows the 91048 stud toward the back of the car and slightly down. The simulation permits 0–3 one-millimetre washers per side. This is a simulation range. The upper link constrains the upright at each travel sample. The front-view instant center sets the vertical reaction to lateral tire force from the preceding physics step. The tire model uses the inclined contact point and nonnegative wheel load. Spring, tire and load-transfer magnitudes remain provisional.
 
-The B74 uses the suspension trace to distinguish a tire still touching carpet during rebound from a tire in the air. The anti-roll bar shifts load between supported tires on an axle. That shift is limited by the unloading tire’s available normal force and applies equally to chassis roll and tire grip.
+The B74 uses the suspension trace to distinguish a tire still touching carpet during rebound from a tire in the air. The anti-roll bar shifts load between supported tires on an axle. That shift is limited by the unloading tire’s available normal force and applies equally to chassis roll and tire grip. If the linkage cannot close, the stock spring and damper remain subject to the same load limits.
+
+The corner regression checks route completion and force limits separately from handling validation. Visible lift requires clearance beyond the 3 mm grounded mesh tolerance on a corner exit. The test counts clean recoveries separately from rail-free rolls on flat carpet. A handling result marked inconclusive leaves driver validation open.
 
 Run `Tests/b74_corner.py` with `-CarpetTest -BoardFixture` to compare the Nor-Cal 90° and hairpin. It resets only the B74 board test slot. The original 60 FPS passes include two repeats at 500 cm/s, a 550–700 cm/s stress sweep and a separate rail brush. Paced runs at 30, 60 and 120 FPS accelerate on exit and brake before the hairpin. The speed target is the straight-line demand. Use the recorded speed to compare actual corner entries.
 

@@ -1,5 +1,6 @@
 """Nor-Cal flat 90 and hairpin. Run with -CarpetTest -BoardFixture."""
 import csv
+from typing import NamedTuple
 import math
 from pathlib import Path
 import traceback
@@ -69,7 +70,32 @@ def visible_gaps(parts):
         yield 10*(center.z-3.25*math.hypot(axis.x,axis.y))
 
 
-def lap(world, tool, side, speed, writer, brush=False, trial=1, fps=60, paced=False):
+class Scenario(NamedTuple):
+    side: int
+    speed: int
+    brush: bool = False
+    trial: int = 1
+    fps: int = 60
+    paced: bool = False
+
+
+def scenarios():
+    for speed in (185,310,500):
+        for side in ((-1,0,1,2) if speed==185 else (-1,0)):
+            yield Scenario(side,speed)
+    for side in (-1,0):
+        yield Scenario(side,500,trial=2)
+        for speed in (550,600,650,700):
+            yield Scenario(side,speed)
+    yield Scenario(-1,185,brush=True)
+    for fps in (30,60,120):
+        for speed in ((500,550,600,650,700) if fps==60 else (500,700)):
+            for side in (-1,0):
+                yield Scenario(side,speed,fps=fps,paced=True)
+
+
+def lap(world, tool, writer, scenario):
+    side,speed,brush,trial,fps,paced = scenario
     # Feet from the back-left corner. Both turns use the flat line.
     path = [(13,4),(10,4),(7,5),(5,7),(4,11),(4,16),(4,21),(4,26),
             (4,31),(4.8,34),(6,35.5),(8.15,36),(10.5,35.3),(12,33),
@@ -150,15 +176,24 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1, fps=60, paced=Fa
                     gaps[i]=None
                 elif gaps[i] is None:
                     gaps[i]=s.time
-                elif not lifted and s.time-gaps[i]>=.025:
-                    first_lift=(i,round(gaps[i],4),round(list(visible_gaps(parts))[i],2))
+                elif not lifted and s.time-gaps[i]>=.025 and s.time==samples[-1].time:
+                    # Only the flat 90 and hairpin exits are relevant. A
+                    # straight-line or bank excursion cannot validate lift.
+                    if not ((2<x<7 and 6<y<20) or (apex and 9<x<16 and 18<y<36)):
+                        continue
+                    clearance=list(visible_gaps(parts))[i]
+                    # Exclude the same mesh tolerance accepted while grounded.
+                    if clearance<=3:
+                        continue
+                    first_lift=(i,round(gaps[i],4),round(clearance,2))
                     lifted=True
                     command("Shot ShowUI")
-            if s.contacts!=15:
+            if s.contacts!=15 or min(s.load_n)<=0:
                 down=None
             elif down is None:
                 down=s.time
-            elif lifted and not recovered and not rolled and s.time-down>=.025:
+            elif (lifted and not recovered and not rolled and s.time-down>=.025
+                  and s.time==samples[-1].time and all(abs(mm)<3 for mm in visible_gaps(parts))):
                 recovered=True
                 command("Shot ShowUI")
             if abs(s.roll)>=90 and not rolled:
@@ -189,9 +224,10 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1, fps=60, paced=Fa
     release_controls()
     # The chassis can stay below 2 cm while a tire is already on the bank.
     clean=exited and not hits and height<2 and peak_slope<1 and not brush and not rolled
+    flat_roll=rolled and lifted and not hits and peak_slope<1 and not brush
     ue.log(f"B74 EXIT fps={fps} paced={paced} trial={trial} side={side} speed={speed} brush={brush} "
            f"quarter={passed90} hairpin={exited} clean={clean} height={height:.2f} slope={peak_slope:.2f} "
-           f"lift={first_lift} recovery={recovered} roll={rolled} peak={maxroll:.2f} hit={hits[:1]} "
+           f"lift={first_lift} recovery={recovered} roll={rolled} flatRoll={flat_roll} peak={maxroll:.2f} hit={hits[:1]} "
            f"maxG={peak_g:.2f} rearSlip={peak_slip:.2f} speedPeak={peak_speed:.1f} meshGapMM={max_gap:.2f}")
     if brush:
         assert hits
@@ -203,6 +239,7 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1, fps=60, paced=Fa
         ue.log_warning("B74 Stress attempt excluded from clean exits")
     tool.return_to_editor()
     yield from frames(4)
+    return clean and lifted and recovered, flat_roll
 
 
 def check():
@@ -236,24 +273,20 @@ def check():
                         [key+"_"+c for key in ("travel_mm","load_n","camber_deg","center_mm")
                          for c in ("FL","FR","RL","RR")]+
                         ["fps","paced","brake","lateral_g","surface_deg","slip_FL","slip_FR","slip_RL","slip_RR"])
-        for speed in (185,310,500):
-            for side in ((-1,0,1,2) if speed==185 else (-1,0)):
-                yield from lap(world,tool,side,speed,writer)
-        for side in (-1,0):
-            yield from lap(world,tool,side,500,writer,trial=2)
-            for speed in (550,600,650,700):
-                yield from lap(world,tool,side,speed,writer)
-        yield from lap(world,tool,-1,185,writer,True)
-        for fps in (30,60,120):
-            command(f"t.OverrideFPS {fps}")
-            for speed in ((500,550,600,650,700) if fps==60 else (500,700)):
-                for side in (-1,0):
-                    yield from lap(world,tool,side,speed,writer,fps=fps,paced=True)
+        clean_recoveries=flat_rolls=0
+        for scenario in scenarios():
+            command(f"t.OverrideFPS {scenario.fps}")
+            recovered,rolled = yield from lap(world,tool,writer,scenario)
+            clean_recoveries += recovered
+            flat_rolls += rolled
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()
     while levels.is_in_play_in_editor():
         yield
-    ue.log("B74 CORNER PASSED")
+    ue.log("B74 CORNER REGRESSIONS PASSED")
+    ue.log(f"B74 visible recoveries={clean_recoveries} flat rolls={flat_rolls}")
+    if not clean_recoveries or not flat_rolls:
+        ue.log_warning("B74 HANDLING INCONCLUSIVE: flat lift, recovery and roll not all observed")
 
 
 sequence = check()

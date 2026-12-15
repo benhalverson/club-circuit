@@ -190,34 +190,30 @@ namespace
             Model.Step(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,Settings,
                 Trace[0],Trace[1],bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
             B74::Pose Fitted;
-            if (B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel))
-            {
-                Model.pose=Fitted;
-                float StockLoad[4]{};
-                for (int I=0;I<4;++I)
-                {
-                    auto& Wheel=PVehicle->Wheels[I];
-                    // Chaos has already replaced InContact with the sign
-                    // of the stock load. A rebounding wheel may still be on
-                    // the carpet and needs the fitted load and force clamp.
-                    if (!WheelState.TraceResult[I].bBlockingHit) continue;
-                    StockLoad[I]=Wheel.GetWheelLoadForce();
-                    // Replace only the elastic term of the force-based Chaos
-                    // spring, keeping its damper and anti-roll bar. N to cN.
-                    const auto& Spring=PVehicle->GetSuspension(I);
-                    const auto Path=B74::Reaction(I,Settings.suspension,Fitted.Wheel(I));
-                    double Delta=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar)
-                        - B74::WheelRate*(Trace[I]+B74::Droop));
-                    // The previous substep's tire force closes the load path
-                    // through the wishbones. Unloaded tires cannot pull down.
-                    double Normal=FMath::Max(0.,Spring.GetSuspensionForce()+Delta+Lateral[I]*Path.slope);
-                    AddForceAtPosition(VehicleState.VehicleUpAxis*(Normal-Spring.GetSuspensionForce()),
-                        WheelState.WheelWorldLocation[I]+Spring.Setup().SuspensionForceOffset);
-                    Wheel.SetWheelLoadForce(Normal);
-                }
-                BalanceRollBars(StockLoad);
-            }
+            const bool FitOK=B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel);
+            if (FitOK) Model.pose=Fitted;
             else Model.failed=true;
+            float StockLoad[4]{};
+            for (int I=0;I<4;++I)
+            {
+                auto& Wheel=PVehicle->Wheels[I];
+                // InContact now describes stock load, not geometric contact.
+                if (!WheelState.TraceResult[I].bBlockingHit) continue;
+                StockLoad[I]=Wheel.GetWheelLoadForce();
+                const auto& Spring=PVehicle->GetSuspension(I);
+                double Correction=0.;
+                if (FitOK)
+                {
+                    const auto Path=B74::Reaction(I,Settings.suspension,Fitted.Wheel(I));
+                    Correction=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar)
+                        - B74::WheelRate*(Trace[I]+B74::Droop))+Lateral[I]*Path.slope;
+                }
+                const double Normal=B74::SupportedLoad(Spring.GetSuspensionForce(),Correction,FitOK);
+                AddForceAtPosition(VehicleState.VehicleUpAxis*(Normal-Spring.GetSuspensionForce()),
+                    WheelState.WheelWorldLocation[I]+Spring.Setup().SuspensionForceOffset);
+                Wheel.SetWheelLoadForce(Normal);
+            }
+            BalanceRollBars(StockLoad);
             for (int32 I=0; I<4; ++I)
                 PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
             UpdateContactPatches();
