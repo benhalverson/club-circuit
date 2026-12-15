@@ -1,4 +1,5 @@
 #include "PracticeTiming.h"
+#include "CarpetRailGeometry.h"
 #include "Algo/BinarySearch.h"
 #include "Misc/SecureHash.h"
 #include "Serialization/MemoryWriter.h"
@@ -48,6 +49,98 @@ TOptional<FTimingLoop> FTimingLoop::Resolve(const FCarpetSketch& S, const FCarpe
     return Result;
 }
 
+namespace
+{
+    // Ignore the low green dots. Use the same chords as the collision mesh
+    // for bends, and reject distant pieces before doing any tessellation.
+    template<typename Predicate>
+    bool AnyRail(const FCarpetLayout& Layout, FVector2D P, double Range, Predicate Matches)
+    {
+        for (const auto& Piece : Layout.Barriers)
+        {
+            if (Piece.IsDot()) continue;
+            const double Radius = Piece.IsBend() ? 2.*CarpetRail::Radius : Piece.Length()*.5;
+            if ((P-Piece.Position).SizeSquared() > FMath::Square(Range+Radius)) continue;
+            if (!Piece.IsBend())
+            {
+                if (Matches(Piece.Point(0),Piece.Point(1))) return true;
+                continue;
+            }
+            const auto Points = Piece.Points();
+            for (int32 I=1; I<Points.Num(); ++I)
+                if (Matches(Points[I-1],Points[I])) return true;
+        }
+        return false;
+    }
+}
+
+bool FPracticeCourse::NearBoundary(FVector2D P, double Margin) const
+{
+    const FVector2D Clearance = Layout.Room*.5-P.GetAbs();
+    if (Clearance.X<0. || Clearance.Y<0.) return false;
+    if (FMath::Min(Clearance.X,Clearance.Y)<=Margin && Layout.bNorCalWallRides) return true;
+    const double Reach = Margin + CarpetRail::Width*.5;
+    return AnyRail(Layout,P,Reach,[&](FVector2D A, FVector2D B)
+    {
+        return (P-FMath::ClosestPointOnSegment2D(P,A,B)).SizeSquared() <= FMath::Square(Reach);
+    });
+}
+
+bool FPracticeCourse::OnCourse(FVector2D P) const
+{
+    if (Lane.OnCourse(P)) return true;
+    // The sketch can end before a physical boundary. Bridge the gap next
+    // to a rail or the Nor-Cal perimeter, keeping painted courses strict.
+    if (!NearBoundary(P,Layout.Lane*.5)) return false;
+    if (Layout.bNorCalWallRides) return true;
+    double Distance;
+    Lane.Paths[0].NearestKey(P,Distance);
+    return Distance <= Layout.Lane;
+}
+
+bool FPracticeCourse::CrossesRail(FVector2D From, FVector2D To) const
+{
+    // A tire can climb the face. Reject a passage through the divider
+    // only when the chassis origin moves across its centerline.
+    const FVector2D Motion = To-From;
+    return AnyRail(Layout,From,Motion.Size(),[&](FVector2D A, FVector2D B)
+    {
+        const FVector2D Axis = B-A;
+        const double Denom = Motion ^ Axis;
+        if (FMath::Abs(Denom)<1.e-9) return false;
+        const double Along = ((A-From)^Axis)/Denom;
+        const double Across = ((A-From)^Motion)/Denom;
+        return Along>0. && Along<=1. && Across>=0. && Across<=1.;
+    });
+}
+
+double FPracticeCourse::NearestKey(FVector2D P) const
+{
+    const auto& Path = Lane.Paths[0];
+    double Distance;
+    const double Key = Path.NearestKey(P,Distance);
+    if (Layout.Barriers.IsEmpty()) return Key;
+    const int32 End = FMath::Clamp(Algo::UpperBound(Path.Keys,Key),1,Path.Points.Num()-1);
+    const auto Closest = FMath::ClosestPointOnSegment2D(P,Path.Points[End-1],Path.Points[End]);
+    if (!CrossesRail(P,Closest)) return Key;
+
+    // Beside a shared rail the geometrically nearest point can belong to
+    // the opposite lane. Project onto the nearest unobstructed segment.
+    double Best = FMath::Square(Distance + Layout.Lane);
+    double Result = Key;
+    for (int32 I=1; I<Path.Points.Num(); ++I)
+    {
+        const auto A = Path.Points[I-1], B = Path.Points[I];
+        const auto Q = FMath::ClosestPointOnSegment2D(P,A,B);
+        const double D = (P-Q).SizeSquared();
+        if (D>=Best || CrossesRail(P,Q)) continue;
+        Best = D;
+        const double T = ((Q-A)|(B-A)) / FMath::Max((B-A).SizeSquared(),1.e-9);
+        Result = FMath::Lerp(Path.Keys[I-1],Path.Keys[I],T);
+    }
+    return Result;
+}
+
 void FPracticeClock::Start(const FTimingLoop& Loop, const FCarpetGeometry& Lane)
 {
     *this = FPracticeClock();
@@ -58,10 +151,10 @@ void FPracticeClock::Start(const FTimingLoop& Loop, const FCarpetGeometry& Lane)
         Arc.Add(Arc.Last() + FVector2D::Distance(Points[I-1], Points[I]));
 }
 
-double FPracticeClock::Station(const FCarpetPathSamples& Path, FVector2D P) const
+double FPracticeClock::Station(const FPracticeCourse& Course, FVector2D P) const
 {
-    double Distance;
-    const double Key = Path.NearestKey(P, Distance);
+    const auto& Path = Course.Lane.Paths[0];
+    const double Key = Course.NearestKey(P);
     const int32 I = FMath::Clamp(Algo::UpperBound(Path.Keys, Key), 1, Arc.Num()-1);
     return FMath::Lerp(Arc[I-1], Arc[I], (Key-Path.Keys[I-1])/(Path.Keys[I]-Path.Keys[I-1]));
 }
@@ -74,7 +167,7 @@ void FPracticeClock::Invalidate()
     bArmed = false;
 }
 
-void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPracticeRun& Run)
+void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPracticeRun& Run)
 {
     if (!FMath::IsFinite(S.Time) || S.Time < LastTime || S.Position.ContainsNaN() || !FMath::IsFinite(S.Speed))
     {
@@ -83,7 +176,7 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
     }
     const bool FirstSample = !Previous && LastTime == 0.;
     LastTime = S.Time;
-    if (!Lane.OnCourse(S.Position))
+    if (!Course.OnCourse(S.Position) || (Previous && Course.CrossesRail(Previous->Position,S.Position)))
     {
         if (Previous && !BeforeExit)
         {
@@ -96,7 +189,7 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
     }
     // A crash can bounce back into the lane while the driver reaches
     // for Marshal. Preserve its original exit until a fresh lap begins.
-    const double Current = Station(Lane.Paths[0], S.Position);
+    const double Current = Station(Course, S.Position);
     const double Side = (S.Position - Gate.Center) | Gate.Forward;
     if (Previous)
     {
@@ -113,9 +206,28 @@ void FPracticeClock::Step(FPracticeSample S, const FCarpetGeometry& Lane, UPract
         // Bound displacement by measured speed. Never join distant samples
         // across a teleport, an infield cut or a change to an adjacent lane.
         bool Continuous = Dt > 0 && Distance <= 3. + Dt * FMath::Max(A.Speed, S.Speed) * 1.25 &&
-            Distance < Length*.1 && FMath::Abs(Advance) < FMath::Min(Length*.15, Distance*12.+15.);
+            Distance < Length*.1;
         for (double D = 3; Continuous && D < Distance; D += 3)
-            Continuous = Lane.OnCourse(FMath::Lerp(A.Position, S.Position, D/Distance));
+            Continuous = Course.OnCourse(FMath::Lerp(A.Position, S.Position, D/Distance));
+        const bool ProjectionJump = FMath::Abs(Advance) >= FMath::Min(Length*.15, Distance*12.+15.);
+        // At a tight apex two visible points on the same turn can trade
+        // places as the nearest projection. A slide against the boundary
+        // earns no distance or crossing on that sample. The physical
+        // displacement and divider checks above still have to pass.
+        if (Continuous && ProjectionJump)
+        {
+            const double Radius = CarpetRail::Buggy(Course.Layout.Sketch).Half.Size();
+            if (Course.NearBoundary(A.Position,Radius) && Course.NearBoundary(S.Position,Radius))
+            {
+                // Keep checking physical motion along the wall. A projection
+                // onto a distant lane must return before leaving the wall.
+                Previous = S;
+                if (FMath::Abs(Advance) < FMath::Min(Length*.15,Course.Layout.Lane*2.))
+                    PreviousArc = Current;
+                return;
+            }
+            Continuous = false;
+        }
         if (!Continuous) Invalidate();
         else
         {
@@ -153,7 +265,7 @@ TOptional<FVector2D> FPracticeClock::LastOnCourse() const
     return {};
 }
 
-void FPracticeClock::MarshalAt(FVector2D Position, const FCarpetGeometry& Lane, bool bReverse)
+void FPracticeClock::MarshalAt(FVector2D Position, const FPracticeCourse& Course, bool bReverse)
 {
     if (BeforeExit)
     {
@@ -163,7 +275,7 @@ void FPracticeClock::MarshalAt(FVector2D Position, const FCarpetGeometry& Lane, 
     // A reset cannot advance the lap or count as crossing the stripe.
     if (LastOnCourse())
     {
-        double Delta = Station(Lane.Paths[0], Position) - Station(Lane.Paths[0], LastOnCourse().GetValue());
+        double Delta = Station(Course, Position) - Station(Course, LastOnCourse().GetValue());
         if (bReverse) Delta *= -1;
         if (Delta > Arc.Last()*.5) Delta -= Arc.Last();
         if (Delta < -Arc.Last()*.5) Delta += Arc.Last();
@@ -172,7 +284,7 @@ void FPracticeClock::MarshalAt(FVector2D Position, const FCarpetGeometry& Lane, 
     // Seed the new segment at the actual recovery pose. The reset itself
     // never crosses the gate. A short remaining run-up still counts.
     Previous = FPracticeSample{LastTime,Position,0.};
-    PreviousArc = Station(Lane.Paths[0], Position);
+    PreviousArc = Station(Course, Position);
     BeforeExit.Reset();
     bArmed = ((Position-Gate.Center)|Gate.Forward) < 0.;
 }

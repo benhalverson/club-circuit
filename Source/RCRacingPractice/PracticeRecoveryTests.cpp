@@ -15,6 +15,7 @@ bool FPracticeRecoveryTest::RunTest(const FString& Parameters)
     auto& S = Layout.Sketch;
     FCarpetGeometry Lane;
     Lane.Build(Layout, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());
+    const FPracticeCourse Course{Layout,Lane};
     const auto& Path = Lane.Paths[0];
     double Distance;
     S.LoopKey = Path.NearestKey({-350,450}, Distance);
@@ -40,11 +41,11 @@ bool FPracticeRecoveryTest::RunTest(const FString& Parameters)
         auto* Run = NewObject<UPracticeRun>();
         Run->Begin(Layout,TEXT("recovery test"));
         const auto Near = Loop->Center-Loop->Forward*2.;
-        Clock.Step({.7,Near,0},Lane,*Run);
-        Clock.MarshalAt(Near,Lane,Reverse);
+        Clock.Step({.7,Near,0},Course,*Run);
+        Clock.MarshalAt(Near,Course,Reverse);
         TestTrue(TEXT("Preserve position before first new physics tick"), Clock.LastOnCourse() && Clock.LastOnCourse()->Equals(Near,.001));
-        Clock.Step({3.7,Near,0},Lane,*Run);
-        Clock.Step({3.72,Loop->Center+Loop->Forward*2.,200},Lane,*Run);
+        Clock.Step({3.7,Near,0},Course,*Run);
+        Clock.Step({3.72,Loop->Center+Loop->Forward*2.,200},Course,*Run);
         TestTrue(TEXT("Short post-marshal run-up counts"), FMath::IsNearlyEqual(Clock.LapStart,3.71,1.e-6));
         Clock.Start(*Loop,Lane);
         const int32 N = Path.Points.Num()-1;
@@ -52,17 +53,17 @@ bool FPracticeRecoveryTest::RunTest(const FString& Parameters)
         for (int32 I=0; I<=N*2; ++I)
         {
             const auto Position = Path.Points[Reverse ? N-I%N : I%N];
-            Clock.Step({Time,Position,1000},Lane,*Run);
+            Clock.Step({Time,Position,1000},Course,*Run);
             if (I==N)
             {
                 const double Started = Clock.LapStart;
-                Clock.Step({Time+.01,FVector2D(2500,0),1000},Lane,*Run);
-                Clock.Step({Time+.02,Position+FVector2D(2,2),0},Lane,*Run);
+                Clock.Step({Time+.01,FVector2D(2500,0),1000},Course,*Run);
+                Clock.Step({Time+.02,Position+FVector2D(2,2),0},Course,*Run);
                 TestTrue(TEXT("Remember the last on-course position"), Clock.LastOnCourse() &&
                     Clock.LastOnCourse()->Equals(Position,.1));
-                Clock.MarshalAt(Position,Lane,Reverse);
+                Clock.MarshalAt(Position,Course,Reverse);
                 Time += 3.;
-                Clock.Step({Time,Position,0},Lane,*Run);
+                Clock.Step({Time,Position,0},Course,*Run);
                 TestTrue(TEXT("Marshal retains live lap"), Started>=0 && Clock.LapStart==Started && Run->Laps.IsEmpty());
             }
             Time += .02;

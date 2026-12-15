@@ -497,7 +497,7 @@ void ACarpetEditor::UpdateTiming()
         if (ActiveRun->IsEnded() || RecoveryPose) break;
         if (!PhysicsStart) PhysicsStart = Sample.Time;
         Sample.Time -= PhysicsStart.GetValue();
-        Clock.Step(Sample, Geometry, *ActiveRun);
+        Clock.Step(Sample, {Layout,Geometry}, *ActiveRun);
     }
 }
 

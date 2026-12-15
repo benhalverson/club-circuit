@@ -32,9 +32,28 @@ def check():
     assert tool
     yield from frames(15)
     assert tool.new_layout("Steering", ue.Vector2D(85, 40), 8)
+    assert "-BoardFixture" in ue.SystemLibrary.get_command_line()
+    # A blank layout must allow saving a setup without starting a drive.
+    assert not tool.can_drive()
+    assert tool.open_board()
+    original = list(tool.board_readings())
+    assert tool.change_board(0, 1, 0, .5 if original[0] != .5 else 0., False)
+    draft = list(tool.board_readings())
+    assert draft[0] != original[0]
+    assert tool.close_board(True)
+    yield from frames(3)
+    assert not tool.board_readings() and not game.get_player_pawn(world, 0)
+    assert not tool.drive()
+    assert tool.open_board()
+    assert tool.board_readings()[0] == draft[0]
+    assert tool.change_board(0, 1, 0, original[0], False)
+    assert tool.close_board(False)
+    assert tool.open_board()
+    assert tool.board_readings()[0] == draft[0]
+    assert tool.change_board(0, 1, 0, original[0], False)
+    assert tool.close_board(True)
     tool.add_center(ue.Vector2D(-1000, 0))
     tool.add_center(ue.Vector2D(1000, 0))
-    assert "-BoardFixture" in ue.SystemLibrary.get_command_line()
     tool.place_start(ue.Vector2D(0, 0), 0)
     assert tool.open_board()
     yield from frames(20)

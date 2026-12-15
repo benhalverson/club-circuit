@@ -12,9 +12,9 @@ TOptional<FCarpetSketch> PracticeRecovery::FindPose(const FCarpetLayout& Layout,
 {
     using namespace CarpetRail;
     const auto& Path = Lane.Paths[0];
-    if (!Layout.Sketch.bClosed || Path.Keys.Num()<3 || !Lane.OnCourse(Anchor)) return {};
-    double Distance;
-    const double Key = Path.NearestKey(Anchor, Distance);
+    const FPracticeCourse Course{Layout,Lane};
+    if (!Layout.Sketch.bClosed || Path.Keys.Num()<3 || !Course.OnCourse(Anchor)) return {};
+    const double Key = Course.NearestKey(Anchor);
     const int32 N = Path.Keys.Num()-1;
     const bool Reverse = Layout.Sketch.bReverseLoop;
     int32 Index = Algo::UpperBound(Path.Keys, Key) - (Reverse ? 0 : 1);
@@ -49,7 +49,7 @@ TOptional<FCarpetSketch> PracticeRecovery::FindPose(const FCarpetLayout& Layout,
             }
         }
         for (double D=3.; D<Delta.Size(); D+=3.)
-            if (!Lane.OnCourse(Anchor + Delta*(D/Delta.Size()))) return false;
+            if (!Course.OnCourse(Anchor + Delta*(D/Delta.Size()))) return false;
         return FJumpValidation::InsideLane(Body, Lane, true);
     };
     // Try the actual crash station first, then only upstream cross sections.
@@ -174,7 +174,7 @@ bool ACarpetEditor::Marshal()
     const double Now = GetWorld()->GetTimeSeconds();
     ReleaseTime=Now+ActiveRun->MarshalDelay;
     ActiveRun->Recoveries.Add({TEXT("Marshal"),Now-WorldStart,ActiveRun->MarshalDelay,From,RecoveryPose->Start});
-    Clock.MarshalAt(RecoveryPose->Start,Geometry,ActiveRun->bReverse);
+    Clock.MarshalAt(RecoveryPose->Start,{Layout,Geometry},ActiveRun->bReverse);
     Controls->HoldForMarshal();
     Mesh->SetSimulatePhysics(false);
     return true;

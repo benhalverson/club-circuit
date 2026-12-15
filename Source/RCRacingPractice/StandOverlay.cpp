@@ -1,6 +1,8 @@
 #include "StandOverlay.h"
 #include "DrivingHelp.h"
+#include "PracticeHelp.h"
 #include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "BuggyDrive.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -27,12 +29,7 @@ void SStandOverlay::Construct(const FArguments& Args)
     auto Help=SNew(SVerticalBox);
     auto Section=[&](const TCHAR* Title,const FString& Body)
     {
-        Help->AddSlot().AutoHeight().Padding(0,10,0,3)
-        [ SNew(STextBlock).Text(FText::FromString(Title)).ColorAndOpacity(HelpColor)
-            .Font(FCoreStyle::GetDefaultFontStyle("Bold",12)) ];
-        Help->AddSlot().AutoHeight()
-        [ SNew(STextBlock).Text(FText::FromString(Body)).WrapTextAt(465)
-            .Font(FCoreStyle::GetDefaultFontStyle("Regular",11)) ];
+        PracticeHelp::AddSection(*Help, Title, Body, HelpColor);
     };
     FString Driving=DrivingHelp::Driving;
     if (Stand.IsValid() && Stand->StoreLayoutSettings)
@@ -74,7 +71,7 @@ void SStandOverlay::Construct(const FArguments& Args)
                             ? FText::FromString(Stand->DriveControls->SourceLabel()) : FText();
                     }) ]
                 + SVerticalBox::Slot().AutoHeight()
-                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",10))
+                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",14))
                     .Text(FText::FromString(DrivingHelp::Shortcut(DrivingHelp::Action::Panel).Label()+TEXT("    [F1 / ?] Help"))) ]
             ]
         ]
@@ -111,14 +108,42 @@ void SStandOverlay::Construct(const FArguments& Args)
                 ]
             ]
         ]
+        + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(12,12,12,76)
+        [
+            SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(FLinearColor(.012f,.019f,.027f,.98f)).Padding(18)
+            .Visibility_Lambda([this] { return HelpVisible() ? EVisibility::Visible : EVisibility::Collapsed; })
+            [
+                SNew(SBox).WidthOverride(PracticeHelp::Width).MaxDesiredHeight(PracticeHelp::MaxHeight)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth()
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Controls")))
+                            .Font(FCoreStyle::GetDefaultFontStyle("Bold",24)) ]
+                        + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(14,0,0,0)
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("F1 / ? / Esc to close")))
+                            .Font(FCoreStyle::GetDefaultFontStyle("Regular",16))
+                            .Justification(ETextJustify::Right).AutoWrapText(true) ]
+                    ]
+                    + SVerticalBox::Slot().FillHeight(1)
+                    [ SNew(SScrollBox).ConsumeMouseWheel(EConsumeMouseWheel::Always) + SScrollBox::Slot()[ Help ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",16)).ColorAndOpacity(HelpColor)
+                        .AutoWrapText(true).Text_Lambda([this] {
+                            return HelpVisible() ? FText::FromString(Stand->DriveControls->SourceLabel()) : FText();
+                        }) ]
+                ]
+            ]
+        ]
         + SOverlay::Slot().Padding(12,12,12,58)
         [
             SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
             .HAlign(HAlign_Right).VAlign(VAlign_Top)
             .Visibility_Lambda([this] {
                 if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return EVisibility::Collapsed;
-                return (Stand->DriveControls->DrivingHelpVisible() ||
-                    (!Stand->bEditing && Stand->DriveControls->RadioPanelOpen()))
+                return !HelpVisible() && !Stand->bEditing && Stand->DriveControls->RadioPanelOpen()
                     ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
             })
             [
@@ -127,21 +152,12 @@ void SStandOverlay::Construct(const FArguments& Args)
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight()
                     [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",14))
-                        .Text_Lambda([this]() {
-                            const bool Open=HelpVisible();
-                            return FText::FromString(Open?TEXT("Controls      ·      F1 / ? / Esc to close"):TEXT("Flysky   /   USB radio"));
-                        }) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SBox).WidthOverride(470).Visibility_Lambda([this] {
-                        return HelpVisible()
-                            ? EVisibility::Visible : EVisibility::Collapsed;
-                    })[ Help ] ]
+                        .Text(FText::FromString(TEXT("Flysky   /   USB radio"))) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)
                     [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",11))
                         .Text_Lambda([this] {
                             if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return FText();
-                            return FText::FromString(Stand->DriveControls->DrivingHelpVisible()?
-                                Stand->DriveControls->SourceLabel():Stand->DriveControls->RadioPanel());
+                            return FText::FromString(Stand->DriveControls->RadioPanel());
                         }).ColorAndOpacity(HelpColor) ]
                 ]
             ]

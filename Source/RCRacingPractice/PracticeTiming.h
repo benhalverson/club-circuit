@@ -70,17 +70,29 @@ struct FTimingLoop
     static TOptional<FTimingLoop> Resolve(const FCarpetSketch& S, const FCarpetGeometry& G);
 };
 
+// The sketch supplies lap progress. The current layout supplies the white
+// barriers, which can move independently of the sketch in the editor.
+struct FPracticeCourse
+{
+    const FCarpetLayout& Layout;
+    const FCarpetGeometry& Lane;
+    bool OnCourse(FVector2D Position) const;
+    bool NearBoundary(FVector2D Position, double Margin) const;
+    bool CrossesRail(FVector2D From, FVector2D To) const;
+    double NearestKey(FVector2D Position) const;
+};
+
 // All geometry and run object access stays on the game thread.
 class FPracticeClock
 {
 public:
     void Start(const FTimingLoop& Loop, const FCarpetGeometry& Lane);
-    void Step(FPracticeSample Sample, const FCarpetGeometry& Lane, UPracticeRun& Run);
+    void Step(FPracticeSample Sample, const FPracticeCourse& Course, UPracticeRun& Run);
     FString Status(double Elapsed, const UPracticeRun& Run) const;
     double LastTime = 0;
     double LapStart = -1;
     TOptional<FVector2D> LastOnCourse() const;
-    void MarshalAt(FVector2D Position, const FCarpetGeometry& Lane, bool bReverse);
+    void MarshalAt(FVector2D Position, const FPracticeCourse& Course, bool bReverse);
 private:
     FTimingLoop Gate;
     TArray<double> Arc;
@@ -91,6 +103,6 @@ private:
     double PreviousArc = 0;
     double Travel = 0;
     bool bArmed = false;
-    double Station(const FCarpetPathSamples& Path, FVector2D P) const;
+    double Station(const FPracticeCourse& Course, FVector2D P) const;
     void Invalidate();
 };
