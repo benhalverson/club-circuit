@@ -103,6 +103,9 @@ public:
 
 private:
     friend class SCarpetOverlay;
+    friend class SB74Board;
+    enum class EBoardExit { Cancel, Save, SaveAndDrive };
+    bool FinishBoard(EBoardExit Action);
     TSharedPtr<class SB74Board> Board;
     bool StartReady() const;
     void RemoveBoard();

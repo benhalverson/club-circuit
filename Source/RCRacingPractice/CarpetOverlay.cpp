@@ -1,5 +1,6 @@
 #include "CarpetOverlay.h"
 #include "DrivingHelp.h"
+#include "PracticeHelp.h"
 #include "CarpetEditor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Styling/CoreStyle.h"
@@ -27,6 +28,15 @@ namespace
     const FLinearColor Mint(.24f, .92f, .62f);
 
     FText Text(const FString& Value) { return FText::FromString(Value); }
+
+    TSharedRef<SButton> PracticeButton(TAttribute<FText> Label, TFunction<void()> Action,
+        TAttribute<bool> Enabled = true)
+    {
+        return SNew(SButton).IsFocusable(false).ContentPadding(FMargin(14, 8))
+            .IsEnabled(Enabled).HAlign(HAlign_Center)
+            .OnClicked_Lambda([Action] { Action(); return FReply::Handled(); })
+            [ SNew(STextBlock).Text(Label).Font(FCoreStyle::GetDefaultFontStyle("Bold", 16)) ];
+    }
 
     FString Dimensions(const FCarpetLayout& Layout)
     {
@@ -199,6 +209,29 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         + SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
         [ SNew(STextBlock).Text(this, &SCarpetOverlay::Status).Justification(ETextJustify::Center).AutoWrapText(true) ]);
 
+    auto PracticeControls = SNew(SHorizontalBox);
+    PracticeControls->AddSlot().AutoWidth()
+    [
+        SNew(SBox).Padding(0, 0, 8, 0).Visibility_Lambda([this] {
+            return Editor.IsValid() && Editor->Practice != INDEX_NONE ? EVisibility::Visible : EVisibility::Collapsed;
+        })
+        [ PracticeButton(Text(TEXT("Retry   [T]")), [this] { if (Editor.IsValid()) Editor->RetryJump(); }) ]
+    ];
+    PracticeControls->AddSlot().AutoWidth()
+    [
+        SNew(SBox).Padding(0, 0, 8, 0).Visibility_Lambda([this] {
+            return Editor.IsValid() && Editor->ActiveRun ? EVisibility::Visible : EVisibility::Collapsed;
+        })
+        [ PracticeButton(Text(TEXT("Marshal")), [this] { if (Editor.IsValid()) Editor->Marshal(); },
+            TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->IsMarshalling(); })) ]
+    ];
+    PracticeControls->AddSlot().AutoWidth()
+    [
+        PracticeButton(TAttribute<FText>::CreateLambda([this] {
+            return Text(Editor.IsValid() && Editor->ActiveRun ? TEXT("End Run   [E]") : TEXT("Return to editor   [E]"));
+        }), [this] { if (Editor.IsValid()) Editor->ReturnToEditor(); })
+    ];
+
     ChildSlot
     [
         SNew(SOverlay)
@@ -206,36 +239,23 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         + SOverlay::Slot().VAlign(VAlign_Bottom)[ Footer ]
         + SOverlay::Slot().VAlign(VAlign_Bottom).HAlign(HAlign_Right).Padding(16)
         [
-            SNew(SBox).Visibility_Lambda([this] {
+            SNew(SVerticalBox).Visibility_Lambda([this] {
                 return Editor.IsValid() && Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed;
             })
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [
-                SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10,0)
+                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(14, 8)
+                .Visibility_Lambda([this] {
+                    return Editor.IsValid() && (Editor->ActiveRun || Editor->Practice != INDEX_NONE)
+                        ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+                })
                 [
                     SNew(STextBlock).Text_Lambda([this] { return Editor.IsValid() ? Text(Editor->PracticeStatus()) : FText(); })
-                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 13)).ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(FLinearColor::Black)
-                ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
-                [
-                    SNew(SBox).Visibility_Lambda([this] {
-                        return Editor.IsValid() && Editor->Practice != INDEX_NONE ? EVisibility::Visible : EVisibility::Collapsed;
-                    })[ Button(TEXT("Retry   [T]"), [this] { Editor->RetryJump(); }) ]
-                ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(4,0)
-                [
-                    SNew(SBox).Visibility_Lambda([this] {
-                        return Editor.IsValid() && Editor->ActiveRun ? EVisibility::Visible : EVisibility::Collapsed;
-                    })[ Button(TEXT("Marshal"), [this] { Editor->Marshal(); },
-                        TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && !Editor->IsMarshalling(); })) ]
-                ]
-                + SHorizontalBox::Slot().AutoWidth()
-                [
-                    SNew(SButton).IsFocusable(false).ContentPadding(FMargin(10,6))
-                    .Text_Lambda([this] { return Text(Editor.IsValid() && Editor->ActiveRun ? TEXT("End Run   [E]") : TEXT("Return to editor   [E]")); })
-                    .OnClicked_Lambda([this] { if (Editor.IsValid()) Editor->ReturnToEditor(); return FReply::Handled(); })
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 24)).ColorAndOpacity(FLinearColor::White)
+                    .Justification(ETextJustify::Right).WrapTextAt(520).AutoWrapText(true)
                 ]
             ]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0, 6, 0, 0)[ PracticeControls ]
         ]
         + SOverlay::Slot()
         [
@@ -245,9 +265,35 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             [
                 SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(18)
                 [
-                    SNew(SBox).WidthOverride_Lambda([this] { return FOptionalSize(Dialog == EDialog::Profile ? 740 : 430); })
-                    .MaxDesiredHeight_Lambda([this] { return FOptionalSize(Dialog == EDialog::Profile ? 640 : 430); })
-                    [ SNew(SScrollBox) + SScrollBox::Slot()[ SAssignNew(Form, SVerticalBox) ] ]
+                    SNew(SBox).WidthOverride_Lambda([this] {
+                        if (Dialog == EDialog::Help) return FOptionalSize(PracticeHelp::Width);
+                        return FOptionalSize(Dialog == EDialog::Summary ? 640 : Dialog == EDialog::Profile ? 740 : 430);
+                    })
+                    .MaxDesiredHeight_Lambda([this] {
+                        if (Dialog == EDialog::Help) return FOptionalSize(PracticeHelp::MaxHeight);
+                        return FOptionalSize(Dialog == EDialog::Summary ? 520 : Dialog == EDialog::Profile ? 640 : 430);
+                    })
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight()
+                        [
+                            SNew(SHorizontalBox).Visibility_Lambda([this] {
+                                return Dialog == EDialog::Summary || Dialog == EDialog::Help
+                                    ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+                            [ SNew(STextBlock).Text_Lambda([this] {
+                                return Text(Dialog == EDialog::Help ? TEXT("Track editor and driving help") : TEXT("Practice run saved"));
+                            }).ColorAndOpacity(Mint)
+                                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 24)).AutoWrapText(true) ]
+                            + SHorizontalBox::Slot().AutoWidth()
+                            [ PracticeButton(TAttribute<FText>::CreateLambda([this] {
+                                return Text(Dialog == EDialog::Help ? TEXT("Close  (?)") : TEXT("Close"));
+                            }), [this] { Show(EDialog::None); }) ]
+                        ]
+                        + SVerticalBox::Slot().FillHeight(1)
+                        [ SNew(SScrollBox) + SScrollBox::Slot()[ SAssignNew(Form, SVerticalBox) ] ]
+                    ]
                 ]
             ]
         ]
@@ -282,25 +328,14 @@ FText SCarpetOverlay::ToolHint() const
 
 void SCarpetOverlay::DrawingGuide()
 {
-    Form->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
-    [
-        SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-        [ SNew(STextBlock).Text(Text(TEXT("Track editor and driving help"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 15)) ]
-        + SHorizontalBox::Slot().AutoWidth()
-        [ Button(TEXT("Close  (?)"), [this] { Show(EDialog::None); }) ]
-    ];
-    auto Section = [this](const TCHAR* Heading, const TCHAR* Instructions)
+    auto Section = [this](const TCHAR* Heading, const FString& Instructions)
     {
-        Form->AddSlot().AutoHeight().Padding(0, 3)
-        [ SNew(STextBlock).Text(Text(Heading)).ColorAndOpacity(Mint).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)) ];
-        Form->AddSlot().AutoHeight().Padding(0, 0, 0, 7)
-        [ SNew(STextBlock).Text(Text(Instructions)).AutoWrapText(true) ];
+        PracticeHelp::AddSection(*Form, Heading, Instructions, Mint);
     };
     Section(TEXT("Driving and camera  ·  F1 or ? while driving"),DrivingHelp::Driving);
     Section(TEXT("Steering setup"),DrivingHelp::Steering);
-    Section(TEXT("Flysky radio  ·  while driving"),*DrivingHelp::RadioKeys());
-    Section(TEXT("Calibration"),*DrivingHelp::CalibrationGuide());
+    Section(TEXT("Flysky radio  ·  while driving"),DrivingHelp::RadioKeys());
+    Section(TEXT("Calibration"),DrivingHelp::CalibrationGuide());
     Section(TEXT("Track editor  ·  Draw the centerline"),
         TEXT("Select Centerline and left-click two spots on the carpet. Keep clicking to extend the cyan line. ")
         TEXT("Both edges follow automatically. After three points, choose Close loop to connect the ends."));
@@ -326,7 +361,8 @@ void SCarpetOverlay::DrawingGuide()
         TEXT("Enter absolute yaw when free or an offset when attached. Detach keeps the current pose. Duplicate creates a free copy. ")
         TEXT("Double-click for the side view. Drag handles or type dimensions. Apply commits one edit. Red shapes show conflicts."));
     Section(TEXT("Setup board"),
-        TEXT("Select a spring collar or upper link, or enter height and camber targets. F3 opens the board while driving."));
+        TEXT("Select a spring collar or upper link, or enter ride height and camber targets. ")
+        TEXT("Save Setup works before you load a track. Save & Drive starts at a clear start pose. F3 opens the board while driving."));
     Section(TEXT("Practice a jump"),
         TEXT("Select a double, choose Set approach and drag from the buggy position toward the jump. Test jump starts manual driving. ")
         TEXT("W adds throttle, S brakes. In flight these pitch up and down. T retries, Tab changes camera, F2 adjusts the stand and E returns."));
@@ -346,9 +382,12 @@ void SCarpetOverlay::ShowSummary()
 {
     Dialog = EDialog::Summary;
     Form->ClearChildren();
-    Form->AddSlot().AutoHeight()[ SNew(STextBlock).Text(Text(TEXT("Practice run saved"))).ColorAndOpacity(Mint) ];
-    Form->AddSlot().AutoHeight().Padding(0, 8)[ SNew(STextBlock).Text(Text(Editor->RunSummary())).AutoWrapText(true) ];
-    Form->AddSlot().AutoHeight()[ Button(TEXT("Close"), [this] { Show(EDialog::None); }) ];
+    Form->AddSlot().AutoHeight().Padding(0, 14, 12, 0)
+    [
+        SNew(STextBlock).Text(Text(Editor->RunSummary())).AutoWrapText(true)
+        .Font(FCoreStyle::GetDefaultFontStyle("Regular", 19)).ColorAndOpacity(FLinearColor::White)
+        .LineHeightPercentage(1.2f).WrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping)
+    ];
 }
 
 FText SCarpetOverlay::Status() const
