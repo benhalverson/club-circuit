@@ -12,6 +12,20 @@ int main()
         front.oil=invalid;
         assert(!d.Valid());
     }
+    front.oil=200;
+    front.type="Open";
+    assert(front.Transfer(25,.01,.26)==0);
+    front.type="Spool";
+    assert(std::abs(25-2*front.Transfer(25,.01,.26)*.01/.26)<1.e-9);
+    front.type="Gear";
+    double last=0;
+    for (double oil:{1.,12.5,30.,100.,200.})
+    {
+        front.oil=oil;
+        const double torque=front.Transfer(25,.01,.26);
+        assert(torque>last && torque<.5*25*.26/.01);
+        last=torque;
+    }
     d.layout="Center diff";
     d.center.oil=35;
     for (int fps:{30,60,120})

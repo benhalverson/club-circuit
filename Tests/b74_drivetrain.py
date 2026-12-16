@@ -37,6 +37,13 @@ def check():
         assert board.power_value(front) == "200K" and board.power_value(rear) == "10K"
         assert "200K" in board.power_comparison()
         assert board.package_set(5, 0, False) and board.power_value(front) == "30K"
+        assert board.power_value("Turns from locked") == "?"
+        assert board.power_value("Pad stack") == "Two pads"
+        assert board.change_power("Center drive", "Center diff")
+        assert board.power_value("Center diff oil") == "20K"
+        assert board.power_value("Turns from locked") == "N/A"
+        assert board.package_set(5, 1, False) and board.power_value(front) == "200K"
+        assert board.power_value("Center drive") == "Decoupled"
     else:
         assert board.power_value(front) == "?"
         assert board.power_value("Center diff oil") == "N/A"
@@ -44,12 +51,21 @@ def check():
         assert board.change_power("Center drive", "Center diff")
         assert board.change_power("Center diff oil", "20K")
         assert not board.change_power("Pad count", "4")
+        assert board.change_power("Center drive", "Slipper")
+        assert board.change_power("Pad stack", "Two pads")
+        assert board.change_power("Turns from locked", "1.125")
         assert board.change_power("Center drive", "Decoupled")
+        assert board.power_value("Turns from locked") == "1.125"
+        assert board.change_power("Turns from locked", "?")
         for raw, expected in (("1","1K"),("200k","200K"),("12.5K","12.5K"),("30","30K")):
             assert board.change_power(front, raw) and board.power_value(front)==expected
         for invalid in ("0","200.1K","nan","30000","30KK"):
             assert not board.change_power(front, invalid)
             assert board.power_value(front)=="30K"
+        for kind in ("Open", "Spool"):
+            assert board.change_power("Front diff type", kind)
+            assert board.power_value(front) == "N/A" and not board.change_power(front, "40K")
+        assert board.change_power("Front diff type", "Gear") and board.power_value(front) == "30K"
         assert board.change_power(rear, "10K")
         assert board.package_set(5, 0, True)
         assert board.change_power(front, "200K")
