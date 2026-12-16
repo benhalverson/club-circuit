@@ -19,6 +19,26 @@ def command(value):
     ue.SystemLibrary.execute_console_command(editor.get_game_world(), value)
 
 
+def tap(key):
+    command("Input.+key " + key)
+    yield from frames(2)
+    command("Input.-key " + key)
+    yield from frames(8)
+
+
+def check_driving_hud(world):
+    # The stand attaches on tick, after Drive has already returned.
+    yield from frames(10)
+    car = game.get_player_pawn(world, 0)
+    assert car and isinstance(game.get_player_controller(world, 0).get_view_target(), ue.DriverStand)
+    drive = car.get_component_by_class(ue.BuggyDrive)
+    yield from tap("F1")
+    assert drive.driving_help_visible()
+    yield from tap("F1")
+    assert not drive.driving_help_visible()
+    return car
+
+
 def check():
     assert "-CarpetTest" in ue.SystemLibrary.get_command_line()
     assert levels.load_level("/Game/ClubCircuit/Lvl_Carpet_Editor")
@@ -55,6 +75,11 @@ def check():
     tool.add_center(ue.Vector2D(-1000, 0))
     tool.add_center(ue.Vector2D(1000, 0))
     tool.place_start(ue.Vector2D(0, 0), 0)
+    # Save Setup followed by a separate Drive must also construct the HUD.
+    assert tool.drive()
+    yield from check_driving_hud(world)
+    tool.return_to_editor()
+    yield from frames(5)
     assert tool.open_board()
     yield from frames(20)
     if "-BoardReopen" in ue.SystemLibrary.get_command_line():
@@ -100,11 +125,12 @@ def check():
     assert tool.close_board(False)
     yield from frames(5)
     assert game.get_player_pawn(world,0)==car
-    assert tool.open_board()
+    yield from tap("F3")
+    assert tool.board_readings(), "F3 did not open the setup board"
     assert abs(tool.board_readings()[1]-target[1])<1.e-6
     assert tool.close_board(True)
-    yield from frames(10)
-    assert game.get_player_pawn(world,0)!=car
+    restarted = yield from check_driving_hud(world)
+    assert restarted != car
     tool.return_to_editor()
     levels.editor_request_end_play()
     while levels.is_in_play_in_editor():
