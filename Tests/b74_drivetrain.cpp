@@ -38,6 +38,29 @@ int main()
             assert((spread-2*f.transfer[0]*dt/inertia)*spread>=-1e-6);
         }
     }
+    d.layout="Decoupled";
+    front.oil=30;
+    const double lifted[4]={100,80,80,80};
+    B74::DriveForces coast;
+    coast.Resolve(d,lifted,.01,.26);
+    double after=B74::FreeSpin(lifted[0],coast.drive[0],0,.01,.26,30);
+    assert(after<100 && std::abs(100-after-coast.drive[1]*.01/.26)<1.e-9);
+    for (double direction:{-1.,1.})
+    for (double torque:{90.,110.})
+    {
+        B74::DriveForces braked;
+        braked.brake[0]=braked.brake[1]=100;
+        braked.drive[0]=-direction*torque;
+        braked.drive[1]=direction*torque;
+        for (int i:{0,1}) braked.BlendBrake(i,direction*500);
+        assert(braked.brake[0]==100+torque && braked.drive[0]==0);
+        assert(braked.drive[1]*direction-braked.brake[1]==torque-100);
+    }
+    B74::DriveStats stats;
+    stats.Corner(3,42);
+    stats.Corner(4,10);
+    stats.Corner(3,55);
+    assert(stats.data[B74::DriveStats::EntryYaw]==42 && stats.data[B74::DriveStats::ExitSpeed]==14.4);
     double omega[4]={1,2,3,4};
     d.layout="Slipper";
     d.turns=2;

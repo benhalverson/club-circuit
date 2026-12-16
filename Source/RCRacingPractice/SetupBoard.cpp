@@ -60,6 +60,7 @@ public:
     EB74Panel Panel=EB74Panel::Gearing;
     TSharedPtr<SScrollBox> Scroll;
     TArray<TArray<FString>> ComparisonRows;
+    FString DriveSummary;
     double Azimuth=-55,Elevation=31,Zoom=1;
     FVector Pan=FVector::ZeroVector;
     FVector2f ViewSize=FVector2f::ZeroVector;
@@ -489,7 +490,8 @@ public:
         }
         Section(5);
         Packages(5);
-        Text([Report=Owner->Comparison->DriveReport()]{return Report;},Amber,14);
+        DriveSummary=Owner->Comparison->DriveReport();
+        Text([this]{return DriveSummary;},Amber,14);
         Text([this]{return Draft.drivetrain.CenterDiff()?TEXT("Slipper · N/A"):TEXT("Center differential · N/A");},BoardMint,14);
         for (auto F:FieldsForPage)
         {
@@ -533,7 +535,12 @@ public:
         Button(Actions,TEXT("Edit Setup"),[this]{SelectPage(1);});
         Button(Row(),TEXT("Clear Comparison"),[this]{
             if (!Editor->Comparison->Clear()) Notice=TEXT("Could not clear saved comparison");
-            else { ComparisonRows=Editor->Comparison->Rows(); Notice=TEXT("Comparison cleared"); }
+            else
+            {
+                ComparisonRows=Editor->Comparison->Rows();
+                DriveSummary=Editor->Comparison->DriveReport();
+                Notice=TEXT("Comparison cleared");
+            }
         });
         ComparisonRows=Owner->Comparison->Rows();
         for (int J=0;J<ComparisonRows.Num();++J)

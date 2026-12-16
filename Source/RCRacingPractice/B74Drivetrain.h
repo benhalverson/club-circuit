@@ -57,6 +57,7 @@ struct DriveStats
     enum Index { FL,FR,RL,RR,FrontRPM,RearRPM,FrontTorque,RearTorque,SlipMS,EntryYaw,ExitSpeed,ExitYaw,Count };
     std::array<double,Count> data{};
     bool turning=false;
+    double pendingYaw=0;
     DriveStats() { data[EntryYaw]=data[ExitSpeed]=data[ExitYaw]=-1; }
     void Corner(double speed,double yaw)
     {
@@ -64,20 +65,38 @@ struct DriveStats
         if (!turning && yaw>=30)
         {
             turning=true;
-            data[EntryYaw]=yaw;
-            data[ExitSpeed]=data[ExitYaw]=-1;
+            pendingYaw=yaw;
         }
         else if (turning && yaw<15)
         {
             turning=false;
+            data[EntryYaw]=pendingYaw;
             data[ExitSpeed]=speed*3.6;
             data[ExitYaw]=yaw;
         }
     }
 };
 
+// Unloaded wheels must still exchange torque above the stock spin cap.
+inline double FreeSpin(double omega,double drive,double brake,double dt,double inertia,double limit)
+{
+    const double cap=std::max(limit,std::abs(omega));
+    const double driven=std::clamp(omega+drive*dt/inertia,-cap,cap);
+    return std::copysign(std::max(0.,std::abs(driven)-std::max(0.,brake)*dt/inertia),driven);
+}
+
 struct DriveForces
 {
+    // Chaos chooses brake or drive. Give it one net demand, preserving
+    // its stop clamp for deceleration and static braking at zero speed.
+    void BlendBrake(int i,double speed)
+    {
+        if (brake[i]<=0 || drive[i]==0) return;
+        const double direction=std::copysign(1.,speed==0?drive[i]:speed);
+        const double net=direction*drive[i]-brake[i];
+        drive[i]=direction*std::max(0.,net);
+        brake[i]=std::max(0.,-net);
+    }
     double drive[4]{}, brake[4]{}, transfer[3]{};
     bool slipping=false;
     void Resolve(const Drivetrain& d,const double* omega,double dt,double inertia)

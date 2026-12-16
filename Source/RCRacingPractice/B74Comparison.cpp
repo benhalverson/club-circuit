@@ -99,12 +99,14 @@ TArray<TArray<FString>> UB74Comparison::Rows() const
         Row(Labels[I],Previous.Valid()?Previous.Metrics[I]:-1,Current.Valid()?Current.Metrics[I]:-1,I==B74::Peak?0:3);
     for (const TCHAR* Key:{TEXT("Front diff oil"),TEXT("Rear diff oil"),TEXT("Center drive")})
         Table.Add({Key,Previous.Settings.FindRef(Key),Current.Settings.FindRef(Key),TEXT("")});
-    if (Current.Drive.Num()==B74::DriveStats::Count)
+    // Slate keeps the row bindings alive when the player clears a pass.
     {
         const TCHAR* Stats[]={TEXT("FL slip %"),TEXT("FR slip %"),TEXT("RL slip %"),TEXT("RR slip %"),
             TEXT("Front Δ rpm"),TEXT("Rear Δ rpm"),TEXT("Front N·m"),TEXT("Rear N·m"),TEXT("Slip ms")};
+        static_assert(UE_ARRAY_COUNT(Stats)==B74::DriveStats::SlipMS+1);
         for (int I=0;I<UE_ARRAY_COUNT(Stats);++I)
-            Row(Stats[I],Previous.Drive.Num()==B74::DriveStats::Count?Previous.Drive[I]:-1,Current.Drive[I],4);
+            Row(Stats[I],Previous.Drive.Num()==B74::DriveStats::Count?Previous.Drive[I]:-1,
+                Current.Drive.Num()==B74::DriveStats::Count?Current.Drive[I]:-1,4);
     }
     return Table;
 }
@@ -196,6 +198,7 @@ FString UB74Comparison::DriveReport() const
     const TCHAR* Labels[]={TEXT("FL slip %"),TEXT("FR slip %"),TEXT("RL slip %"),TEXT("RR slip %"),
         TEXT("Front Δ rpm"),TEXT("Rear Δ rpm"),TEXT("Front N·m"),TEXT("Rear N·m"),TEXT("Slipper ms"),
         TEXT("Entry °/s"),TEXT("Exit km/h"),TEXT("Exit °/s")};
+    static_assert(UE_ARRAY_COUNT(Labels)==B74::DriveStats::Count);
     auto Format=[](double X){return X<0?FString(TEXT("—")):FString::Printf(TEXT("%.5g"),X);};
     for (int I=0;I<B74::DriveStats::Count;++I)
         Result+=FString::Printf(TEXT("\n%s  %s / %s"),Labels[I],HasPrior?*Format(LastCorner.Drive[I]):TEXT("—"),*Format(Corner.Drive[I]));

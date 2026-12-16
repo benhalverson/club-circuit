@@ -154,6 +154,10 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
     Second.Metrics[B74::Grip]=.7;
     Second.Metrics[B74::Entry]=2;
     Second.State=B74::Interrupted;
+    Second.Drive.Init(1.,B74::DriveStats::Count);
+    const int32 BoundRows=Comparison->Rows().Num();
+    Second.Drive.Reset();
+    TestEqual(TEXT("Removing drive telemetry preserves bound row indices"),Comparison->Rows().Num(),BoundRows);
     auto Warnings=Comparison->Notes();
     for (auto Word:{TEXT("Pinion"),TEXT("Max brake"),TEXT("Grip"),TEXT("Entry speed"),TEXT("Multiple"),TEXT("Interrupted")})
         TestTrue(Word,Warnings.Contains(Word));
