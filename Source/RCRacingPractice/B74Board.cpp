@@ -60,6 +60,20 @@ bool B74Package(EB74Group Group,int Index,bool Save,B74::Setup& Setup)
     return true;
 }
 
+void RestoreStockPackages(TMap<FString,FString>& Snapshot)
+{
+    if (!Snapshot.Contains(TEXT("Front tread"))) return;
+    B74::Setup Stock;
+    const auto Fields=B74Fields(Stock);
+    for (auto Group:{EB74Group::Shocks})
+    {
+        if (Fields.ContainsByPredicate([&](const auto& F){return F.Group()==Group && Snapshot.Contains(F.Key);}))
+            continue;
+        for (const auto& Field:Fields)
+            if (Field.Group()==Group) Snapshot.Add(Field.Key,Field.SerializedValue());
+    }
+}
+
 void RestoreFactoryTires(TMap<FString,FString>& Snapshot)
 {
     // Before selectable tires, every run used the same carpet assemblies.

@@ -211,7 +211,18 @@ namespace
             Model.Step(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,Settings,
                 Trace[0],Trace[1],bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
             B74::Pose Fitted;
-            const bool FitOK=B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel);
+            bool FitOK=B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel);
+            B74::ShockStop Stops[4]{};
+            bool Refit=false;
+            for (int I=0;I<4;++I)
+            {
+                Stops[I]=B74::Constrain(I,Settings.suspension.shocks[I/2],Trace[I],Travel[I]);
+                Refit |= Travel[I]!=Stops[I].travel;
+                Travel[I]=Stops[I].travel;
+            }
+            if (FitOK && Refit)
+                FitOK=B74::Solve(Fitted,Model.cal,Settings.innerHole,Model.angle,Travel[0],Travel[1],
+                    Settings.suspension,Travel[2],Travel[3]);
             if (FitOK) Model.pose=Fitted;
             else Model.failed=true;
             if (!HaveRest) HaveRest=B74::Settle(Settings,Rest);
@@ -231,16 +242,15 @@ namespace
                 {
                     const auto Path=B74::Reaction(I,Settings.suspension,Fitted.Wheel(I));
                     const auto& Shock=Settings.suspension.shocks[I/2];
-                    const auto Range=B74::Limits(I,Shock);
                     // The Chaos force already includes the stock damper.
                     // Isolate its signed contribution and add only the difference.
                     const double Damper=Spring.GetSuspensionForce()-Spring.GetLastDisplacement()*Spring.Setup().SpringRate;
-                    const double Stop=FMath::Max(0.,Travel[I]-Range.high);
-                    Bottom |= Travel[I]>=Range.high-.05;
+                    const double Stop=Stops[I].overrun;
+                    Bottom |= Stops[I].bottom;
                     Correction=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar,Shock)
                         - B74::WheelRate*(Trace[I]+B74::Droop)+Stop*4.)+Lateral[I]*Path.slope
                         +Damper*(Shock.Damping(I>=2)-1.);
-                    if (Range.low>-B74::Droop && Travel[I]<Range.low)
+                    if (Stops[I].extended)
                         Correction=-Spring.GetSuspensionForce();
                 }
                 const double Normal=B74::SupportedLoad(Spring.GetSuspensionForce(),Correction,FitOK);

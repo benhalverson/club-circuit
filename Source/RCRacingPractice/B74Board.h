@@ -72,6 +72,7 @@ struct FB74Field
 TArray<FB74Field> B74Fields(B74::Setup& Setup);
 TMap<FString,FString> B74TireFields(B74::Setup& Setup);
 FString B74HardwareValue(const FString& Key,const FString& Value);
+void RestoreStockPackages(TMap<FString,FString>& Snapshot);
 void RestoreFactoryTires(TMap<FString,FString>& Snapshot);
 TMap<FString,FString> B74Snapshot(const B74::Setup& Setup);
 FString DescribeB74Setup(const B74::Setup& Setup,const FString& Identity);

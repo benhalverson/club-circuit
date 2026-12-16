@@ -1,5 +1,6 @@
 """Run with -CarpetTest -BoardFixture in offscreen PIE."""
 import traceback
+import re
 import unreal as ue
 
 editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
@@ -65,6 +66,8 @@ def check():
             report = tool.landing_report()
             ue.log(f"SHOCK {fps} slot {slot} {report}")
             assert "Front mm" in report, report
+            measurements = re.findall(r"(?:Front mm|Rear mm|Peak g) +[^/]+/ ([0-9.]+)", report)
+            assert len(measurements) == 3 and max(map(float, measurements)) > 0, report
             if slot:
                 assert key in report, report
             yield from frames(5)

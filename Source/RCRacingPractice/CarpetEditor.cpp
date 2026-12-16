@@ -606,7 +606,9 @@ void ACarpetEditor::CompareLanding()
         return;
     }
     FString Jump;
-    FCarpetJump::StaticStruct()->ExportText(Jump,&Layout.Jumps[Practice],nullptr,nullptr,PPF_None,nullptr);
+    auto Profile=Layout.Jumps[Practice];
+    Profile.Id.Invalidate(); // repeated installations generate new IDs
+    FCarpetJump::StaticStruct()->ExportText(Jump,&Profile,nullptr,nullptr,PPF_None,nullptr);
     auto Hardware=B74Snapshot(Drive->AppliedSetup());
     const TArray<double> Values={Result.speed,Result.grip,Result.compression[0],Result.compression[1],
         Result.rebound,Result.hits,Result.peakG,Result.pitch,Result.recovery*1000,Result.settled*1000};

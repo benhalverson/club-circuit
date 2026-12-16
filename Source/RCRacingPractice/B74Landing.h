@@ -8,6 +8,7 @@ namespace B74
 struct Landing
 {
     double air=0, elapsed=0, stable=0, previousZ=0, previousDt=0;
+    bool compressed[4]{};
     bool rolling=false, landed=false, bottom=false;
     double speed=0, pitch=0, grip=0, peakG=0, recovery=-1, settled=-1;
     double compression[2]{}, rebound=0, hits=0;
@@ -43,7 +44,8 @@ struct Landing
             {
                 const double displacement=travel[i]-rest[i];
                 compression[i/2]=std::max(compression[i/2],displacement);
-                rebound=std::max(rebound,-displacement);
+                compressed[i] |= displacement>0;
+                if (compressed[i]) rebound=std::max(rebound,-displacement);
                 calm &= std::abs(displacement)<1;
             }
             if (atStop && !bottom) ++hits;

@@ -347,6 +347,11 @@ public:
                 })];
             if (F.Number) for (int Sign:{-1,1}) Button(Line,Sign<0?TEXT("−"):TEXT("+"),[this,F,Sign]{
                 double Start=*F.Number==-1 && F.Fallback>=-1?FMath::Max(F.Fallback,F.Min):*F.Number;
+                if (Start==0 && F.Group()==EB74Group::Shocks)
+                {
+                    const int End=F.Panel==EB74Panel::RearShock;
+                    if (F.Number==&Draft.suspension.shocks[End].rate) Start=B74::AutoRate(2*End);
+                }
                 double Next=FMath::Clamp(Start+F.Step*Sign,F.Min,F.Max);
                 ChangePower(F.Key,FString::Printf(TEXT("%.15g"),Next));
             });
@@ -457,7 +462,7 @@ public:
         };
         Section(4);
         Packages(4);
-        Text([this]{return Editor->LandingReport().IsEmpty()?FString(TEXT("Jumps → Test jump · End Run 1.5 s after landing to compare.")):Editor->LandingReport();},Amber,14);
+        Text([Report=Owner->LandingReport()]{return Report.IsEmpty()?FString(TEXT("Jumps → Test jump · End Run 1.5 s after landing to compare.")):Report;},Amber,14);
         auto Ends=Row();
         for (int I:{0,1}) Button(Ends,I?TEXT("Rear"):TEXT("Front"),[this,I]{Axle=I;},[this,I]{return Axle==I;});
         Button(Ends,TEXT("Reset both"),[this]{

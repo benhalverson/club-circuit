@@ -110,6 +110,7 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
     First.Metrics.Init(1,B74::MetricCount);
     Second=First;
     B74::Setup Factory;
+    for (auto F:B74Fields(Factory)) if (F.Group()==EB74Group::Shocks) First.Settings.Remove(F.Key);
     for (const auto& Field:B74TireFields(Factory)) First.Settings.Remove(Field.Key);
     TestTrue(TEXT("Legacy stock pass keeps stock tires"),Comparison->Notes().Contains(TEXT("Same setup")));
     Second.Settings.Add(TEXT("Front sidewall glue"),TEXT("On"));
