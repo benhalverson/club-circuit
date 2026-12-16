@@ -109,6 +109,10 @@ def lap(world, tool, writer, scenario):
             (4,31),(4.8,34),(6,35.5),(8.15,36),(10.5,35.3),(12,33),
             (12.2,29),(12.2,24),(12.2,18),(12.2,15)]
     assert tool.open_board()
+    if "-DiffMatrix" in ue.SystemLibrary.get_command_line():
+        front, rear = matrix[trial]
+        assert tool.change_power("Front diff oil", f"{front}K")
+        assert tool.change_power("Rear diff oil", str(rear))
     assert tool.change_board(0, 0, 4, 0, False)
     assert tool.change_board(0, 0, 5, 0, False)
     stock = list(tool.board_readings())
@@ -255,10 +259,17 @@ def lap(world, tool, writer, scenario):
         assert max_gap<3, max_gap
     elif not clean:
         ue.log_warning("B74 Stress attempt excluded from clean exits")
+    if "-DiffMatrix" in ue.SystemLibrary.get_command_line():
+        metrics=list(drive.drive_metrics())
+        ue.log(f"DIFF {front}K/{rear}K fps={fps} {metrics}")
+        assert all(math.isfinite(v) for v in metrics) and min(metrics[4:8]) > 0
     tool.return_to_editor()
     yield from frames(4)
     return (recovery_corners if clean and not lifted else set(),
             lift_corner if flat_roll else None, lines)
+
+
+matrix=((1,1),(30,10),(100,10),(30,100),(200,10),(30,200),(200,200))
 
 
 def check():
@@ -294,7 +305,10 @@ def check():
                         ["fps","paced","brake","lateral_g","surface_deg","slip_FL","slip_FR","slip_RL","slip_RR"])
         clean_recoveries=set()
         flat_rolls=set()
-        for scenario in scenarios():
+        diff="-DiffMatrix" in ue.SystemLibrary.get_command_line()
+        cases=(Scenario(-1,310,trial=i,fps=fps) for fps in (30,60,120)
+               for i in (range(len(matrix)) if fps==60 else [1]))
+        for scenario in (cases if diff else scenarios()):
             command(f"t.OverrideFPS {scenario.fps}")
             recovered,rolled,lines = yield from lap(world,tool,writer,scenario)
             approach=(scenario.side, scenario.fps, scenario.paced)

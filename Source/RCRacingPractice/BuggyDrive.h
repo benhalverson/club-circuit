@@ -56,6 +56,7 @@ class UBuggyDrive : public UActorComponent
     GENERATED_BODY()
 public:
     UBuggyDrive();
+    UFUNCTION(BlueprintPure, Category="Setup") TArray<double> DriveMetrics() const;
     B74::Landing LandingResult() const;
     B74::Setup AppliedSetup() const;
     void StartPass(B74::TestMode Mode);

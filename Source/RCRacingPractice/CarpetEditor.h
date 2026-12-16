@@ -132,6 +132,7 @@ private:
     TArray<double> LastLanding;
     TMap<FString,FString> LastHardware;
     void CompareLanding();
+    void RecordDrive();
     void RebuildJumps();
     int32 AddJump(FVector2D Position, int32 Copy = INDEX_NONE);
     void MoveJump(int32 Index, FVector2D Position, bool bBegin);

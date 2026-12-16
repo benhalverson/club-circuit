@@ -88,6 +88,7 @@ public:
         for (const auto& F:B74Fields(Candidate))
         {
             if (F.Key!=Name) continue;
+            if (!F.Available(Candidate)) { Notice=TEXT("Not fitted"); return false; }
             if (!F.Assign(Value)) { Notice=TEXT("Invalid value for ")+Name; return false; }
             for (auto& W:Candidate.power.weights)
                 if (F.Mount==&W.mount) W.x=FMath::Clamp(W.x,W.MinX(),W.MaxX());
@@ -225,6 +226,7 @@ public:
         Button(Tabs,TEXT("Test"),[this]{SelectPage(2);},[this]{return Page==2;});
         auto HardwareTabs=Row();
         Button(HardwareTabs,TEXT("Shocks"),[this]{SelectPage(4);},[this]{return Page==4;});
+        Button(HardwareTabs,TEXT("Drivetrain"),[this]{SelectPage(5);},[this]{return Page==5;});
         auto RootColumn=Column;
         auto Section=[&](int Index) {
             Column=SNew(SVerticalBox);
@@ -240,6 +242,7 @@ public:
         Button(Cover,TEXT("Body on"),[this]{Shell=true;Refresh();},[this]{return Shell;});
         Button(Cover,TEXT("Body off"),[this]{Shell=false;Refresh();},[this]{return !Shell;});
         Text([this] {
+            if (Page==5) return TEXT("Oil 1K–200K · Enter 12.5 or 12.5K. ? = unknown (stock split / torque). Coupling is provisional.");
             if (Page==4) return TEXT("Simulated rates and damping · Inspect mounts with body off. Adjust collars or target height in Suspension.");
             if (Page==3) return TEXT("Select a tire for each axle. The 3D tread is illustrative.");
             return Page?TEXT("Select a marker · Drag B or a tile up to move forward"):TEXT("Drag to orbit · Right-drag to pan\nScroll to zoom · Drag a collar or link to adjust");
@@ -483,6 +486,37 @@ public:
                 return Axle==int(Rear)?EVisibility::Visible:EVisibility::Collapsed;
             }));
             EditField(F,Line);
+        }
+        Section(5);
+        Packages(5);
+        Text([Report=Owner->Comparison->DriveReport()]{return Report;},Amber,14);
+        Text([this]{return Draft.drivetrain.CenterDiff()?TEXT("Slipper · N/A"):TEXT("Center differential · N/A");},BoardMint,14);
+        for (auto F:FieldsForPage)
+        {
+            if (F.Group()!=EB74Group::Drive) continue;
+            auto Visible=TAttribute<EVisibility>::CreateLambda([this,F]{
+                return F.Available(Draft)?EVisibility::Visible:EVisibility::Collapsed;
+            });
+            auto Line=Row();
+            Line->SetVisibility(Visible);
+            if (F.Options.Num())
+            {
+                Line->AddSlot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(BoardLabel(F.Key))];
+                for (auto Choice:F.Options)
+                    Button(Line,Choice.Name,[this,F,Choice]{ChangePower(F.Key,Choice.Name);},
+                        [F,Choice]{return F.Value()==Choice.Name;});
+            }
+            else EditField(F,Line);
+            if (F.OilK)
+            {
+                int Count=0;
+                for (int K:{1,2,3,5,7,10,15,20,25,30,40,50,60,75,80,100,150,200})
+                {
+                    if (Count++%6==0) { Line=Row(); Line->SetVisibility(Visible); }
+                    auto Label=FString::Printf(TEXT("%dK"),K);
+                    Button(Line,Label,[this,F,Label]{ChangePower(F.Key,Label);},[F,K]{return *F.Number==K;});
+                }
+            }
         }
         Section(2);
         Text([]{return TEXT("POWERTRAIN TEST    /    NOR-CAL");},BoardMint,17);
@@ -847,9 +881,9 @@ void ACarpetEditor::ShowComparison()
 
 bool ACarpetEditor::PackageSet(int32 Page,int32 Index,bool bSave)
 {
-    if (!Board || Page!=4) return false;
+    if (!Board || (Page!=4 && Page!=5)) return false;
     auto Candidate=Board->Draft;
-    const bool OK=B74Package(EB74Group::Shocks,Index,bSave,Candidate) && (bSave || Board->ApplyPower(Candidate));
+    const bool OK=B74Package(Page==4?EB74Group::Shocks:EB74Group::Drive,Index,bSave,Candidate) && (bSave || Board->ApplyPower(Candidate));
     Board->Notice=OK?(bSave?TEXT("Package saved"):TEXT("Loaded into draft")):TEXT("Package unavailable or invalid");
     return OK;
 }
@@ -871,7 +905,7 @@ bool ACarpetEditor::ChangePower(const FString& Name,const FString& Value)
         for (const auto& Field:B74Fields(Board->Draft))
             if (Field.Key==Name)
             {
-                const int Page=Field.Group()==EB74Group::Shocks?4:Field.Group()==EB74Group::Tires?3:1;
+                const int Page=Field.Group()==EB74Group::Drive?5:Field.Group()==EB74Group::Shocks?4:Field.Group()==EB74Group::Tires?3:1;
                 if (Page==4) Board->Axle=Field.Panel==EB74Panel::RearShock;
                 if (Board->Page!=Page) Board->SelectPage(Page);
                 if (Page==3) Board->Axle=Field.Panel==EB74Panel::RearTires;

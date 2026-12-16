@@ -1,6 +1,15 @@
 #include "B74Board.h"
 #include <charconv>
 
+bool FB74Field::Available(const B74::Setup& S) const
+{
+    const auto& D=S.drivetrain;
+    if (Panel==EB74Panel::Slipper) return !D.CenterDiff();
+    if (Panel==EB74Panel::CenterDiff) return D.CenterDiff() && (!OilK || D.center.type=="Gear");
+    if (OilK) return D.axle[Panel==EB74Panel::RearDiff].type=="Gear";
+    return true;
+}
+
 FString FB74Field::SerializedValue() const
 {
     if (!Number || (Fallback>=-1 && *Number==-1)) return Value();
@@ -8,7 +17,7 @@ FString FB74Field::SerializedValue() const
     char Buffer[64];
     auto Result=std::to_chars(Buffer,Buffer+sizeof(Buffer)-1,*Number,std::chars_format::general);
     *Result.ptr='\0';
-    return UTF8_TO_TCHAR(Buffer);
+    return FString(UTF8_TO_TCHAR(Buffer))+(OilK?TEXT("K"):TEXT(""));
 }
 
 FString FB74Field::Value() const
@@ -27,7 +36,7 @@ FString FB74Field::Value() const
     if (Mount) return *Mount==B74::Mount::Chassis?TEXT("1"):TEXT("0");
     if (Label) return UTF8_TO_TCHAR(Label->c_str());
     if (Fallback>=-1 && *Number==-1) return TEXT("?");
-    return FString::Printf(TEXT("%.15g"),*Number);
+    return FString::Printf(TEXT("%.15g%s"),*Number,OilK?TEXT("K"):TEXT(""));
 }
 
 bool FB74Field::Assign(const FString& Text) const
@@ -36,7 +45,8 @@ bool FB74Field::Assign(const FString& Text) const
     {
         const int Index=Options.IndexOfByPredicate([&](const FB74Option& Option){return Option.Name==Text;});
         if (Index==INDEX_NONE) return false;
-        if (Pattern) *Pattern=Options[Index].Pattern;
+        if (Label) *Label=TCHAR_TO_UTF8(*Options[Index].Name);
+        else if (Pattern) *Pattern=Options[Index].Pattern;
         else if (Part) *Part=Options[Index].Part;
         else *Flag=Index!=0;
         return true;
@@ -48,7 +58,9 @@ bool FB74Field::Assign(const FString& Text) const
         return true;
     }
     if (Fallback>=-1 && (Text.IsEmpty() || Text==TEXT("?"))) { *Number=-1; return true; }
-    std::string Bytes=TCHAR_TO_UTF8(*Text);
+    FString Input=Text.TrimStartAndEnd();
+    if (OilK) Input.RemoveFromEnd(TEXT("K"),ESearchCase::IgnoreCase);
+    std::string Bytes=TCHAR_TO_UTF8(*Input);
     char* End=nullptr;
     double V=std::strtod(Bytes.c_str(),&End);
     if (End==Bytes.c_str() || *End || !(V>=Min && V<=Max) || (Integer && V!=std::round(V))) return false;
@@ -182,6 +194,29 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
         Size(TEXT("Tower hole"),Shock.tower,1,3,1,true);
         Size(TEXT("Arm (1=A)"),Shock.arm,1,I?3:2,1,true);
     }
+    auto& D=S.drivetrain;
+    auto ChoiceField=[&](const FString& Name,std::string& Value,std::initializer_list<const TCHAR*> Choices){
+        Label(*Name,Value);
+        for (auto Option:Choices) Fields.Last().Options.Add(FB74Option{Option});
+    };
+    Panel=EB74Panel::CenterDrive;
+    ChoiceField(TEXT("Center drive"),D.layout,{TEXT("Decoupled"),TEXT("Slipper"),TEXT("Center diff")});
+    for (int I=0;I<3;++I)
+    {
+        auto& Diff=I==2?D.center:D.axle[I];
+        Panel=I==2?EB74Panel::CenterDiff:I?EB74Panel::RearDiff:EB74Panel::FrontDiff;
+        const FString Prefix=I==2?TEXT("Center diff "):I?TEXT("Rear diff "):TEXT("Front diff ");
+        ChoiceField(Prefix+TEXT("type"),Diff.type,{TEXT("Gear"),TEXT("Open"),TEXT("Spool")});
+        Number(*(Prefix+TEXT("oil")),Diff.oil,1,200,1,-1);
+        Fields.Last().OilK=true;
+        Label(*(Prefix+TEXT("gears")),Diff.gears);
+        Label(*(Prefix+TEXT("build")),Diff.description);
+    }
+    Panel=EB74Panel::Slipper;
+    Label(TEXT("Pad material"),D.material);
+    Label(TEXT("Pad stack"),D.padStack);
+    Number(TEXT("Pad count"),D.pads,1,6,1,-2,true);
+    Number(TEXT("Turns from locked"),D.turns,0,5,.125,-1);
     return Fields;
 }
 
@@ -189,7 +224,7 @@ TMap<FString,FString> B74Snapshot(const B74::Setup& Setup)
 {
     auto S=Setup;
     TMap<FString,FString> Values;
-    for (const auto& F:B74Fields(S)) Values.Add(F.Key,F.SerializedValue());
+    for (const auto& F:B74Fields(S)) Values.Add(F.Key,F.Available(S)?F.SerializedValue():FString(TEXT("N/A")));
     Values.Add(TEXT("Horn"),S.innerHole?TEXT("Inner"):TEXT("Outer"));
     const TCHAR* Corners[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
     for (int I=0;I<4;++I)

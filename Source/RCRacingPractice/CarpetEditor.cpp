@@ -651,6 +651,7 @@ void ACarpetEditor::ReturnToEditor()
     const bool bTimed = ActiveRun != nullptr;
     if (!EndRun()) return;
     CompareLanding();
+    if (!Straight && Practice==INDEX_NONE) RecordDrive();
     if (Straight) RecordPass();
     auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
     System->RemoveMappingContext(VehicleInput);

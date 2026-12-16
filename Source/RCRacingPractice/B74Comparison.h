@@ -9,6 +9,7 @@ struct FB74Result
     GENERATED_BODY()
     UPROPERTY() TMap<FString,FString> Settings;
     UPROPERTY() TArray<double> Metrics;
+    UPROPERTY() TArray<double> Drive;
     UPROPERTY() double Ratio=0;
     UPROPERTY() FString Controller;
     UPROPERTY() bool ControllerChanged=false;
@@ -24,6 +25,9 @@ class UB74Comparison : public USaveGame
 public:
     UPROPERTY() FB74Result Previous;
     UPROPERTY() FB74Result Current;
+    UPROPERTY() FB74Result LastCorner;
+    UPROPERTY() FB74Result Corner;
+    FString DriveReport() const;
     static FString Slot();
     bool Store();
     bool Clear();

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <array>
 #include "B74Power.h"
+#include "B74Drivetrain.h"
 #include "B74Tires.h"
 
 namespace B74
@@ -146,6 +147,7 @@ struct Setup
     bool innerHole=false;
     SuspensionSetup suspension{};
     Power power{};
+    Drivetrain drivetrain{};
     TireAssembly tires[2]={{Tread::PinSwag},{Tread::Mezzo}};
 };
 
