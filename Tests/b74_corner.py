@@ -261,7 +261,7 @@ def lap(world, tool, writer, scenario):
         ue.log_warning("B74 Stress attempt excluded from clean exits")
     if "-DiffMatrix" in ue.SystemLibrary.get_command_line():
         metrics=list(drive.drive_metrics())
-        ue.log(f"DIFF {front}K/{rear}K fps={fps} {metrics}")
+        ue.log(f"DIFF {front}K/{rear}K fps={fps} entry={entry} {metrics}")
         assert all(math.isfinite(v) for v in metrics) and min(metrics[4:8]) > 0
     tool.return_to_editor()
     yield from frames(4)
@@ -306,7 +306,7 @@ def check():
         clean_recoveries=set()
         flat_rolls=set()
         diff="-DiffMatrix" in ue.SystemLibrary.get_command_line()
-        cases=(Scenario(-1,310,trial=i,fps=fps) for fps in (30,60,120)
+        cases=(Scenario(-1,310,trial=i,fps=fps,paced=True) for fps in (30,60,120)
                for i in (range(len(matrix)) if fps==60 else [1]))
         for scenario in (cases if diff else scenarios()):
             command(f"t.OverrideFPS {scenario.fps}")

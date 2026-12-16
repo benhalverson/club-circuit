@@ -334,7 +334,7 @@ public:
             case EB74Panel::Ballast:return Draft.power.weights[Tile].mount==B74::Mount::Chassis?
                 TEXT("Left chassis pad · ±6 mm · 1–10 g\nSpace tiles at least 12 mm apart"):
                 TEXT("Pack · −40 to +22 mm from center · 1–10 g\nSpace tiles at least 12 mm apart");
-            default:return TEXT("Decoupled · Representative gear meshes");
+            default:return TEXT("Representative gear meshes · Set center drive on Drivetrain");
             }
         },Amber,14);
         auto PowerColumn=Column;

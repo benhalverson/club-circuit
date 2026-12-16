@@ -106,7 +106,8 @@ TArray<TArray<FString>> UB74Comparison::Rows() const
         static_assert(UE_ARRAY_COUNT(Stats)==B74::DriveStats::SlipMS+1);
         for (int I=0;I<UE_ARRAY_COUNT(Stats);++I)
             Row(Stats[I],Previous.Drive.Num()==B74::DriveStats::Count?Previous.Drive[I]:-1,
-                Current.Drive.Num()==B74::DriveStats::Count?Current.Drive[I]:-1,4);
+                Current.Drive.Num()==B74::DriveStats::Count?Current.Drive[I]:-1,
+                (I==B74::DriveStats::FrontTorque || I==B74::DriveStats::RearTorque)?8:4);
     }
     return Table;
 }

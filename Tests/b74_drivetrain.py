@@ -70,7 +70,9 @@ def check():
             yield from frames(5)
             report=board.power_comparison()
             ue.log(report)
-            assert board.board_readings() and "Done" in report and oil in report, report
+            assert board.board_readings() and "Done" in report, report
+            assert f"Front diff oil | {'30K' if slot else ''} | {oil} |" in report, report
+            assert f"Rear diff oil | {'10K' if slot else ''} | 10K |" in report, report
     assert board.close_board(False)
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()
