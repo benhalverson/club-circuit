@@ -28,6 +28,9 @@ struct FJumpStep
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> LoadN;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> CamberDegrees;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> RollCenterMM;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") double LateralG = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> SlipDegrees;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") double MaxSurfaceSlopeDegrees = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") int32 Contacts = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") float Throttle = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") float Brake = 0;

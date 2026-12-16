@@ -1,5 +1,6 @@
 """Nor-Cal flat 90 and hairpin. Run with -CarpetTest -BoardFixture."""
 import csv
+from typing import NamedTuple
 import math
 from pathlib import Path
 import traceback
@@ -35,7 +36,7 @@ def watch(pawn, tool):
     return hits
 
 
-def follow_line(pawn, x, y, target, speed):
+def follow_line(pawn, x, y, target, speed, paced):
     dx, dy = target[0]-x, target[1]-y
     yaw = math.radians(pawn.get_actor_rotation().yaw)
     curvature = 2 * (dy*math.cos(yaw) - dx*math.sin(yaw)) / max(1, dx*dx + dy*dy)
@@ -43,15 +44,66 @@ def follow_line(pawn, x, y, target, speed):
     steer = math.atan2(.929 * curvature, 1 - .384 * abs(curvature)) / math.radians(28)
     command(f"Input.+key Gamepad_LeftX {max(-1, min(1, steer)):.4f}")
     gas = "Gamepad_RightTriggerAxis"
-    command(f"Input.+key {gas} 1" if pawn.vehicle_movement_component.get_forward_speed() < speed else f"Input.-key {gas}")
+    error = speed - pawn.vehicle_movement_component.get_forward_speed()
+    trigger = min(1, .1 + error/110) if paced else 1
+    command(f"Input.+key {gas} {trigger}" if error > 0 else f"Input.-key {gas}")
+    if paced:
+        command("Input.+key S" if error < -40 else "Input.-key S")
 
 
 def release_controls():
-    for key in ("A", "D", "W", "Gamepad_LeftX", "Gamepad_RightTriggerAxis"):
+    for key in ("A", "D", "W", "S", "Gamepad_LeftX", "Gamepad_RightTriggerAxis"):
         command(f"Input.-key {key}")
 
 
-def lap(world, tool, side, speed, writer, brush=False, trial=1):
+def visible_gaps(parts):
+    # The mesh pivots use the same nominal 32.5 mm tire as the suspension.
+    # A spinning wheel preserves its local +Y axle. Project its radius onto Z.
+    for name, x, y in (("FL",14.15,-11.715), ("FR",14.15,11.715),
+                       ("BL",-14.15,-10.43), ("BR",-14.15,10.43)):
+        transform = parts["B74_Wheel_"+name].get_world_transform()
+        pivot = ue.Vector(x,y,3.25)
+        center = transform.transform_location(pivot)
+        hub = parts["B74_Hub_"+name].get_world_transform().transform_location(pivot)
+        assert (center-hub).length()<.01, name
+        axis = transform.transform_location(pivot+ue.Vector(0,1,0))-center
+        yield 10*(center.z-3.25*math.hypot(axis.x,axis.y))
+
+
+class Scenario(NamedTuple):
+    side: int
+    speed: int
+    brush: bool = False
+    trial: int = 1
+    fps: int = 60
+    paced: bool = False
+
+
+def scenarios():
+    for speed in (185,310,500):
+        for side in ((-1,0,1,2) if speed==185 else (-1,0)):
+            yield Scenario(side,speed)
+    for side in (-1,0):
+        yield Scenario(side,500,trial=2)
+        for speed in (550,600,650,700):
+            yield Scenario(side,speed)
+    yield Scenario(-1,185,brush=True)
+    for fps in (30,60,120):
+        for speed in ((500,550,600,650,700) if fps==60 else (500,700)):
+            for side in (-1,0):
+                yield Scenario(side,speed,fps=fps,paced=True)
+
+
+def candidates(recoveries, rolls):
+    # Sweep speed on the same approach. Compare lateral position at the
+    # turn-in gate within half a foot and retain both speeds for inspection.
+    return [(key, slow, fast) for key, slow, line in recoveries
+            for other, fast, other_line in rolls
+            if key==other and slow<fast and abs(line-other_line)<=.5]
+
+
+def lap(world, tool, writer, scenario):
+    side,speed,brush,trial,fps,paced = scenario
     # Feet from the back-left corner. Both turns use the flat line.
     path = [(13,4),(10,4),(7,5),(5,7),(4,11),(4,16),(4,21),(4,26),
             (4,31),(4.8,34),(6,35.5),(8.15,36),(10.5,35.3),(12,33),
@@ -66,6 +118,8 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1):
     assert current[25] == int(side in (0,1)) and current[27] == int(side in (0,2)), current
     for i in range(4):
         assert current[6*i:6*i+2] == stock[6*i:6*i+2]
+        if side>=0:
+            assert current[6*i+4:6*i+6]==stock[6*i+2:6*i+4]
     if side==0 and speed==185:
         tool.board_view(4, False)
         yield from frames(25)
@@ -74,52 +128,98 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1):
     assert tool.close_board(True)
     pawn=game.get_player_pawn(world,0)
     drive=pawn.get_component_by_class(ue.BuggyDrive)
+    parts={part.get_name():part for part in pawn.get_components_by_class(ue.StaticMeshComponent)}
     hits=watch(pawn,tool)
     yield from frames(45)
+    assert abs(game.get_world_delta_seconds(world)-1/fps)<.0001
     assert tool.open_board()
     assert list(tool.board_readings())[24:] == current[24:]
     assert tool.close_board(False)
     drive.consume_jump_steps()
-    passed90=exited=lifted=recovered=rolled=False
+    passed90=apex=exited=lifted=recovered=rolled=False
     index=0
     snapshots=set()
     maxroll=0.
     height=0.
-    gaps=[0]*4
-    down=0
+    gaps=[None]*4
+    down=None
+    peak_g=peak_slope=peak_slip=peak_speed=0.
+    max_gap=0.
+    first_lift=None
+    lift_corner=None
+    recovery_corners=set()
     entry=None
+    lines={}
     last_time=None
     # The baseline requires about 660 frames to reach the exit.
-    for tick in range(850):
+    for tick in range(15*fps):
         yield
         p=pawn.get_actor_location()
         x,y=p.x/30.48+42.5,p.y/30.48+20
-        for s in drive.consume_jump_steps():
-            assert len(s.load_n)==4 and (last_time is None or 0<s.time-last_time<.02)
+        samples=drive.consume_jump_steps()
+        if samples and not hits and samples[-1].contacts==15 and tick%5==0:
+            max_gap=max(max_gap,*(abs(mm) for mm in visible_gaps(parts)))
+        for s in samples:
+            assert len(s.load_n)==len(s.slip_degrees)==4 and (last_time is None or 0<s.time-last_time<.02)
+            assert all(math.isfinite(v) for v in [s.lateral_g, s.max_surface_slope_degrees, *s.slip_degrees])
             last_time=s.time
             if entry is None and s.position.x/30.48+42.5<14:
                 entry=(s.position.y/30.48+20,s.speed)
+                lines["90"]=entry[0]
+            if passed90 and "hairpin" not in lines and s.position.y/30.48+20>=26:
+                lines["hairpin"]=s.position.x/30.48+42.5
             writer.writerow([side,speed,brush,trial,s.time,s.position.x,s.position.y,s.position.z,s.speed,s.roll,
                              s.steering,s.throttle,s.contacts,len(hits),*s.travel_mm,*s.load_n,
-                             *s.camber_degrees,*s.roll_center_mm])
+                             *s.camber_degrees,*s.roll_center_mm, fps, paced, s.brake, s.lateral_g,
+                             s.max_surface_slope_degrees,*s.slip_degrees])
+            assert all(v>=0 and (s.contacts & (1<<i) or v==0) for i,v in enumerate(s.load_n))
             if hits:
                 continue
             maxroll=max(maxroll,abs(s.roll))
             height=max(height,s.position.z)
-            if not (index in range(2,6) or index in range(9,16)):
-                continue
+            peak_slope=max(peak_slope,s.max_surface_slope_degrees)
+            peak_speed=max(peak_speed,s.speed)
+            peak_g=max(peak_g,abs(s.lateral_g))
+            if s.speed>100:
+                peak_slip=max(peak_slip,abs(s.slip_degrees[2]),abs(s.slip_degrees[3]))
             # Reject trace chatter. A tire must stay off the surface for
             # at least 25 ms with another corner supporting the car.
+            supported=any(v>0 for v in s.load_n)
             for i in range(4):
-                gaps[i]=gaps[i]+1 if s.contacts and not (s.contacts & (1<<i)) else 0
-            down=down+1 if s.contacts==15 else 0
-            if (not lifted and max(gaps)>=6) or (lifted and not recovered and down>=6) or abs(s.roll)>=90:
+                if not supported or s.contacts & (1<<i):
+                    gaps[i]=None
+                elif gaps[i] is None:
+                    gaps[i]=s.time
+                elif not lifted and s.time-gaps[i]>=.025 and s.time==samples[-1].time:
+                    # Only the flat 90 and hairpin exits are relevant. A
+                    # straight-line or bank excursion cannot validate lift.
+                    if not ((2<x<7 and 6<y<20) or (apex and 9<x<16 and 18<y<36)):
+                        continue
+                    clearance=list(visible_gaps(parts))[i]
+                    # Exclude the same mesh tolerance accepted while grounded.
+                    if clearance<=3:
+                        continue
+                    lift_corner="90" if x<7 else "hairpin"
+                    if first_lift is None:
+                        first_lift=(i,round(gaps[i],4),round(clearance,2))
+                    lifted=True
+                    command("Shot ShowUI")
+            if s.contacts!=15 or min(s.load_n)<=0:
+                down=None
+            elif down is None:
+                down=s.time
+            elif (lifted and not rolled and s.time-down>=.025
+                  and s.time==samples[-1].time and all(abs(mm)<3 for mm in visible_gaps(parts))):
+                recovered=True
+                recovery_corners.add(lift_corner)
+                lifted=False
                 command("Shot ShowUI")
-            rolled |= abs(s.roll)>=90
-            lifted |= max(gaps)>=6
-            recovered |= lifted and down>=6 and not rolled
+            if abs(s.roll)>=90 and not rolled:
+                rolled=True
+                command("Shot ShowUI")
         passed90 |= 2<x<6 and 11<y<20
-        exited |= passed90 and 10<x<15 and y<19
+        apex |= passed90 and 6<x<12 and y>31
+        exited |= apex and 10<x<15 and y<19
         if speed>=500 and trial==1:
             for stage,ready in (("Quarter",y>=8),("Hairpin",y>=33),("Exit",y>24 and x>11)):
                 if ready and stage not in snapshots:
@@ -130,26 +230,42 @@ def lap(world, tool, side, speed, writer, brush=False, trial=1):
         while index<len(path)-1 and math.dist((x,y),path[index])<3.5:
             index+=1
         target=(15,12) if brush else path[index]
-        follow_line(pawn,x,y,target,speed if index>=2 else 185)
+        demand=speed if index>=2 else 185
+        if paced:
+            # Give both setups the same corner approach. Accelerate on
+            # exit, then brake on the straight before the hairpin.
+            if not passed90:
+                demand=min(demand,410)
+            elif y>19 and not (apex and x>11 and y<33):
+                demand=min(demand,370)
+        follow_line(pawn,x,y,target,demand,paced)
     release_controls()
-    # Match the flat route criterion in barriers.py. A bank excursion
-    # can unload a wheel before the first rail hit.
-    clean=passed90 and exited and not hits and height<2 and not brush
-    ue.log(f"B74 EXIT trial={trial} side={side} speed={speed} brush={brush} quarter={passed90} hairpin={exited} "
-           f"clean={clean} height={height:.2f} lift={lifted} recovery={recovered} roll={rolled} peak={maxroll:.2f} hit={hits[:1]}")
+    # The chassis can stay below 2 cm while a tire is already on the bank.
+    clean=exited and not hits and height<2 and peak_slope<1 and not brush and not rolled
+    flat_roll=rolled and lifted and not hits and peak_slope<1 and not brush
+    ue.log(f"B74 EXIT fps={fps} paced={paced} trial={trial} side={side} speed={speed} brush={brush} "
+           f"quarter={passed90} hairpin={exited} clean={clean} height={height:.2f} slope={peak_slope:.2f} "
+           f"lift={first_lift} recovery={recovered} roll={rolled} flatRoll={flat_roll} peak={maxroll:.2f} hit={hits[:1]} "
+           f"maxG={peak_g:.2f} rearSlip={peak_slip:.2f} speedPeak={peak_speed:.1f} meshGapMM={max_gap:.2f}")
     if brush:
         assert hits
-    elif speed<=500:
+    elif speed<=500 or paced:
         assert entry and abs(entry[0]-4)<.1 and 165<entry[1]<225, entry
-        assert clean or (rolled and not hits), (hits,x,y,height)
+        assert clean, (hits,x,y,height,peak_slope)
+        assert max_gap<3, max_gap
     elif not clean:
         ue.log_warning("B74 Stress attempt excluded from clean exits")
     tool.return_to_editor()
     yield from frames(4)
+    return (recovery_corners if clean and not lifted else set(),
+            lift_corner if flat_roll else None, lines)
 
 
 def check():
     assert "-CarpetTest" in ue.SystemLibrary.get_command_line()
+    assert "-BoardFixture" in ue.SystemLibrary.get_command_line()
+    if game.does_save_game_exist("B74BoardTest", 0):
+        assert game.delete_game_in_slot("B74BoardTest", 0)
     assert levels.load_level("/Game/ClubCircuit/Lvl_Carpet_Editor")
     levels.editor_request_begin_play()
     for _ in range(600):
@@ -160,7 +276,6 @@ def check():
         yield
     assert tool
     yield from frames(15)
-    assert "-BoardFixture" in ue.SystemLibrary.get_command_line()
     command("t.OverrideFPS 60")
     tool.load_nor_cal_ccw()
     tool.place_start(ue.Vector2D((22-42.5)*30.48, (4-20)*30.48), 180)
@@ -175,20 +290,29 @@ def check():
         writer.writerow(["side","speed_target","brush","trial","time","x","y","z","speed","roll","steering",
                          "throttle","contacts","hits"]+
                         [key+"_"+c for key in ("travel_mm","load_n","camber_deg","center_mm")
-                         for c in ("FL","FR","RL","RR")])
-        for speed in (185,310,500):
-            for side in ((-1,0,1,2) if speed==185 else (-1,0)):
-                yield from lap(world,tool,side,speed,writer)
-        for side in (-1,0):
-            yield from lap(world,tool,side,500,writer,trial=2)
-            for speed in (550,600,650,700):
-                yield from lap(world,tool,side,speed,writer)
-        yield from lap(world,tool,-1,185,writer,True)
+                         for c in ("FL","FR","RL","RR")]+
+                        ["fps","paced","brake","lateral_g","surface_deg","slip_FL","slip_FR","slip_RL","slip_RR"])
+        clean_recoveries=set()
+        flat_rolls=set()
+        for scenario in scenarios():
+            command(f"t.OverrideFPS {scenario.fps}")
+            recovered,rolled,lines = yield from lap(world,tool,writer,scenario)
+            approach=(scenario.side, scenario.fps, scenario.paced)
+            for corner in recovered.intersection(lines):
+                clean_recoveries.add(((corner, *approach), scenario.speed, lines[corner]))
+            if rolled in lines:
+                flat_rolls.add(((rolled, *approach), scenario.speed, lines[rolled]))
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()
     while levels.is_in_play_in_editor():
         yield
-    ue.log("B74 CORNER PASSED")
+    ue.log("B74 CORNER REGRESSIONS PASSED")
+    matched = candidates(clean_recoveries,flat_rolls)
+    ue.log(f"B74 matching corner, setup, FPS, approach and swept targets: {sorted(matched)}")
+    if matched:
+        ue.log_warning("Verify actual entry speeds and trajectories in CornerExits.csv before crediting handling.")
+    if not matched:
+        ue.log_warning("B74 HANDLING INCONCLUSIVE: no matched flat lift, recovery and roll")
 
 
 sequence = check()

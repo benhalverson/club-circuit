@@ -128,6 +128,21 @@ inline LoadPath Reaction(int i,const SuspensionSetup& setup,const Upright& wheel
     return {slope,-patch.y*slope};
 }
 
+// Keep the stock spring and damper if the linkage cannot close. In either
+// case a traced tire cannot apply tension to the carpet. Forces are in cN.
+inline double SupportedLoad(double springForce, double fittedCorrection, bool fitted)
+{
+    return std::max(0., springForce + (fitted ? fittedCorrection : 0.));
+}
+
+// A positive bar reaction loads A and unloads B. With no unsprung
+// body in this model the bar can only redistribute supported load.
+inline double BarTransfer(double requested,double loadA,double loadB)
+{
+    if (loadA<=0 || loadB<=0) return 0;
+    return std::clamp(requested,-loadA,loadB);
+}
+
 enum class Field { Collar, Length, Height, Camber, Hole, Washers };
 
 inline bool Adjust(Setup& s,Reading& out,int axle,int side,Field field,double value,bool relative=false)

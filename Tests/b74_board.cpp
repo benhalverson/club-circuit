@@ -4,6 +4,27 @@
 using namespace B74;
 int main()
 {
+    assert(BarTransfer(.2,6,2)==.2);
+    assert(BarTransfer(-.2,2,6)==-.2);
+    assert(BarTransfer(.4,8,.1)==.1);
+    assert(BarTransfer(-.4,.1,8)==-.1);
+    assert(BarTransfer(.4,8,0)==0 && BarTransfer(-.4,0,8)==0);
+    assert(BarTransfer(.4,0,8)==0 && BarTransfer(-.4,8,0)==0);
+    {
+        Setup extended;
+        Reading settled;
+        assert(Adjust(extended,settled,0,0,Field::Length,2.,true));
+        Steering model;
+        double trace[]={-5,-4,-4,-4}, travel[4];
+        for (int step=0;step<5;++step)
+            model.Step(1.f/240,-1.,extended,-5,-4,Source::Local,-4,-4);
+        Pose pose;
+        bool fitted=Fit(pose,extended,model.angle,model.cal,trace,travel);
+        assert(!fitted);
+        assert(SupportedLoad(-20,100,fitted)==0 && SupportedLoad(20,-100,fitted)==20);
+        assert(SupportedLoad(20,-100,true)==0);
+        assert(BarTransfer(.4,SupportedLoad(-20,100,fitted),8)==0);
+    }
     for (int axle:{0,1})
     for (int side:{0,1,2})
     {
