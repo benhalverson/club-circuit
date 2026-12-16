@@ -594,11 +594,61 @@ void ACarpetEditor::PossessBuggy()
     Overlay->SetDriving(true);
 }
 
+void ACarpetEditor::CompareLanding()
+{
+    if (!Layout.Jumps.IsValidIndex(Practice) || !IsValid(Buggy)) return;
+    const auto* Drive=Buggy->FindComponentByClass<UBuggyDrive>();
+    if (!Drive) return;
+    const auto Result=Drive->LandingResult();
+    if (!Result.landed || Result.elapsed<1.5)
+    {
+        LandingSummary=TEXT("No complete landing. Allow 1.5 seconds after touchdown.");
+        return;
+    }
+    FString Jump;
+    FCarpetJump::StaticStruct()->ExportText(Jump,&Layout.Jumps[Practice],nullptr,nullptr,PPF_None,nullptr);
+    auto Hardware=B74Snapshot(Drive->AppliedSetup());
+    const TArray<double> Values={Result.speed,Result.grip,Result.compression[0],Result.compression[1],
+        Result.rebound,Result.hits,Result.peakG,Result.pitch,Result.recovery*1000,Result.settled*1000};
+    const TCHAR* Labels[]={TEXT("Takeoff m/s"),TEXT("Grip"),TEXT("Front mm"),TEXT("Rear mm"),
+        TEXT("Rebound mm"),TEXT("Bump stops"),TEXT("Peak g"),TEXT("Pitch °"),TEXT("Contact ms"),TEXT("Settle ms")};
+    LandingSummary=TEXT("Landing · previous / current / Δ");
+    for (int I=0;I<Values.Num();++I)
+    {
+        auto Show=[I](double V){return I>=8 && V<0?FString(TEXT("—")):FString::Printf(TEXT("%.2f"),V);};
+        LandingSummary+=FString::Printf(TEXT("\n%s   "),Labels[I]);
+        if (LastLanding.IsEmpty()) LandingSummary+=TEXT("— / ")+Show(Values[I]);
+        else
+        {
+            LandingSummary+=Show(LastLanding[I])+TEXT(" / ")+Show(Values[I]);
+            if (I<8 || (LastLanding[I]>=0 && Values[I]>=0))
+                LandingSummary+=FString::Printf(TEXT(" / %+.2f"),Values[I]-LastLanding[I]);
+        }
+    }
+    if (!LastLanding.IsEmpty())
+    {
+        if (Jump!=LastJump || FMath::Abs(Result.speed-LastLanding[0])>.05 || FMath::Abs(Result.grip-LastLanding[1])>.001)
+            LandingSummary+=TEXT("\nJump, speed or grip differs");
+        int Changes=0;
+        for (const auto& Pair:Hardware)
+            if (Pair.Value!=LastHardware.FindRef(Pair.Key))
+            {
+                ++Changes;
+                LandingSummary+=TEXT("\n")+Pair.Key+TEXT(": ")+LastHardware.FindRef(Pair.Key)+TEXT(" → ")+Pair.Value;
+            }
+        if (Changes>1) LandingSummary+=TEXT("\nMultiple setup changes");
+    }
+    LastHardware=MoveTemp(Hardware);
+    LastLanding=Values;
+    LastJump=Jump;
+}
+
 void ACarpetEditor::ReturnToEditor()
 {
     if (!Stand) return;
     const bool bTimed = ActiveRun != nullptr;
     if (!EndRun()) return;
+    CompareLanding();
     if (Straight) RecordPass();
     auto* System = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
     System->RemoveMappingContext(VehicleInput);

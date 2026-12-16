@@ -34,7 +34,10 @@ public:
     static bool Recall(int Index, B74::Setup& Setup);
 };
 
-enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast, FrontTires, RearTires };
+enum class EB74Group { Power=3, Tires=4, Shocks=5 };
+bool B74Package(EB74Group Group,int Index,bool Save,B74::Setup& Setup);
+
+enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast, FrontTires, RearTires, FrontShock, RearShock };
 struct FB74Option
 {
     FString Name;
@@ -56,6 +59,12 @@ struct FB74Field
     bool* Flag=nullptr;
     TArray<FB74Option> Options;
     const FString& Caption() const { return DisplayName.IsEmpty()?Key:DisplayName; }
+    EB74Group Group() const
+    {
+        if (Panel==EB74Panel::FrontShock || Panel==EB74Panel::RearShock) return EB74Group::Shocks;
+        if (Panel==EB74Panel::FrontTires || Panel==EB74Panel::RearTires) return EB74Group::Tires;
+        return EB74Group::Power;
+    }
     FString Value() const;
     FString SerializedValue() const;
     bool Assign(const FString& Text) const;

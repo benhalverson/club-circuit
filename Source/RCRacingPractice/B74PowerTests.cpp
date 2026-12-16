@@ -10,7 +10,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FB74SaveTest,"ClubCircuit.Carpet.Powertrain",
 
 bool FB74SaveTest::RunTest(const FString& Parameters)
 {
-    for (int Version:{1,2,3,4})
+    for (int Version:{1,2,3,4,5})
     {
         auto* Save=NewObject<UB74BoardSave>();
         Save->Version=Version;
@@ -36,7 +36,15 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
             Stock.power.gear.pinion=26;
             Stock.power.weights[0]={5,1.00000000000001};
             Stock.power.weights[1]={5,13.00000000000001};
+            auto& F=Stock.suspension.shocks[0];
+            auto& R=Stock.suspension.shocks[1];
+            F.maker=R.maker="Core RC";
+            F.spring="Orange"; R.spring="Black";
+            F.piston="#91933"; R.piston="#91934";
+            F.cupName=R.cupName="Schumacher Cougar Laydown";
             Save->CapturePower(Stock);
+            for (const auto& Field:B74Fields(Stock))
+                if (int32(Field.Group())>Version) Save->Power.Remove(Field.Key);
             Save->Power.Add(TEXT("Radio reference"),TEXT("NB4 / carpet"));
         }
         TArray<uint8> Bytes;
@@ -55,6 +63,16 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
         if (Version>=3)
             TestTrue(TEXT("Touching tiles round trip exactly"),S.power.weights[0].x==Stock.power.weights[0].x &&
                 S.power.weights[1].x==Stock.power.weights[1].x);
+        if (Version>=5)
+        {
+            const auto& Front=S.suspension.shocks[0];
+            const auto& Rear=S.suspension.shocks[1];
+            TestTrue(TEXT("Levin front and rear packages"),Front.spring=="Orange" && Rear.spring=="Black" &&
+                Front.piston=="#91933" && Rear.piston=="#91934" && Front.diameter==1.7 && Rear.diameter==1.8 &&
+                Front.oil==37.5 && Rear.oil==32.5 && Front.external==6 && Rear.external==4 &&
+                Front.stroke==23.5 && Rear.stroke==28 && Front.eyelet==2 && Rear.eyelet==0 &&
+                Front.cupName=="Schumacher Cougar Laydown" && Rear.cupName==Front.cupName);
+        }
         auto Snapshot=B74Snapshot(S);
         if (Version<4)
             TestTrue(TEXT("Legacy tire defaults"),S.tires[0].tread==B74::Tread::PinSwag &&

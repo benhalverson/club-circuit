@@ -13,7 +13,7 @@ TMap<FString,FString> B74TireFields(B74::Setup& Setup)
 {
     TMap<FString,FString> Result;
     for (const auto& Field:B74Fields(Setup))
-        if (!Field.Options.IsEmpty()) Result.Add(Field.Key,Field.SerializedValue());
+        if (Field.Group()==EB74Group::Tires) Result.Add(Field.Key,Field.SerializedValue());
     return Result;
 }
 
@@ -32,7 +32,30 @@ bool UB74TireSet::Recall(int Index, B74::Setup& Setup)
     if (!Set) return false;
     auto Candidate=Setup;
     for (const auto& Field:B74Fields(Candidate))
-        if (!Field.Options.IsEmpty() && !Field.Assign(Set->Assemblies.FindRef(Field.Key))) return false;
+        if (Field.Group()==EB74Group::Tires && !Field.Assign(Set->Assemblies.FindRef(Field.Key))) return false;
+    Setup=Candidate;
+    return true;
+}
+
+// Reuse the string map save container, but isolate each subsystem's slots.
+bool B74Package(EB74Group Group,int Index,bool Save,B74::Setup& Setup)
+{
+    if (!UseSlot() || Index<0 || Index>1 || Group!=EB74Group::Shocks) return false;
+    FString Key=Slot()+TEXT("_Shocks")+(Index?TEXT("B"):TEXT("A"));
+    auto* Set=Save?NewObject<UB74TireSet>():Cast<UB74TireSet>(UGameplayStatics::LoadGameFromSlot(Key,0));
+    if (!Set) return false;
+    auto Candidate=Setup;
+    for (const auto& Field:B74Fields(Candidate))
+    {
+        if (Field.Group()!=Group) continue;
+        if (Save) Set->Assemblies.Add(Field.Key,Field.SerializedValue());
+        else
+        {
+            auto* Stored=Set->Assemblies.Find(Field.Key);
+            if (!Stored || !Field.Assign(*Stored)) return false;
+        }
+    }
+    if (Save) return UGameplayStatics::SaveGameToSlot(Set,Key,0);
     Setup=Candidate;
     return true;
 }
@@ -62,7 +85,7 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
 {
     const bool HasMounts=Holes.Num()==2 && Spacers.Num()==2;
     const bool Legacy=Version==1 && Holes.IsEmpty() && Spacers.IsEmpty();
-    if ((Legacy || (HasMounts && Version>=1 && Version<=4)) && Revision.IsValid() &&
+    if ((Legacy || (HasMounts && Version>=1 && Version<=5)) && Revision.IsValid() &&
         Links.Num()==4 && Collars.Num()==4 &&
         Left>=0 && Left<=108 && Right>=0 && Right<=107)
     {
@@ -76,11 +99,8 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
             for (auto& Field:B74Fields(Candidate))
             {
                 const auto* Value=Power.Find(Field.Key);
-                if (!Field.Options.IsEmpty())
-                {
-                    if (Version==3) continue;
-                    if (!Value) return false;
-                }
+                if (Version<int32(Field.Group())) continue;
+                if (!Value && Field.Group()!=EB74Group::Power) return false;
                 if (!Value) continue;
                 Valid &= Field.Assign(B74HardwareValue(Field.Key,*Value));
             }
@@ -159,7 +179,7 @@ bool SaveB74Setup(const B74::Setup& Setup)
     B74::Reading Reading;
     if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
     auto* Data=NewObject<UB74BoardSave>();
-    Data->Version=4;
+    Data->Version=5;
     Data->CapturePower(Setup);
     Data->Revision=FGuid::NewGuid();
     Data->Left=Setup.leftEPA;

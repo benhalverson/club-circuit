@@ -95,8 +95,38 @@ struct Mounting
     bool Valid() const { return hole>=0 && hole<3 && washers>=0 && washers<=3; }
 };
 
+// Dimensions in mm, spring rate N/mm, oil in the manufacturer's wt scale.
+// Reference geometry uses the original CAD seat and the stock wheel rate.
+struct Shock
+{
+    double holes=2, diameter=1.7, thickness=2.5, oil=37.5;
+    double rate=0, freeLength=20, internal=0, external=6, stroke=23.5;
+    double eyelet=2, cup=0, tower=2, arm=1;
+    std::string maker="Unknown", spring="Stock", piston="Stock", cupName="Stock";
+    static Shock Stock(bool rear)
+    {
+        Shock s;
+        if (rear) { s.diameter=1.8; s.oil=32.5; s.freeLength=35; s.external=4; s.stroke=28; s.eyelet=0; s.arm=2; }
+        return s;
+    }
+    Geometry Anchors(int i) const
+    {
+        auto g=Suspension(i);
+        const double side=i%2?1.:-1.;
+        g.top=g.top+Y*(side*(tower-2)*2.5);
+        g.foot=g.foot+Y*(side*(arm-(i<2?1:2))*3.);
+        return g;
+    }
+    double Damping(bool rear) const
+    {
+        const double bore=(rear?1.8:1.7)/diameter;
+        return std::clamp(oil/(rear?32.5:37.5)*thickness/2.5*(2/holes)*std::pow(bore,4),.25,4.);
+    }
+};
+
 struct SuspensionSetup
 {
+    Shock shocks[2]={Shock::Stock(false),Shock::Stock(true)};
     Mounting front[2];
     Adjusters corner[4];
     SuspensionSetup()

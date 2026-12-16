@@ -25,12 +25,19 @@ struct FSteeringBridge
     bool bTiming = false;
     TArray<FPracticeSample> Samples;
     B74::Setup Settings;
+    B74::Landing Landing;
     TOptional<B74::Pass> Pass;
     FVector StockInertia=FVector::ZeroVector;
     // Published Chaos output can trail the physics thread by several substeps.
     TStaticArray<FB74Frame,32> Frames{};
     uint32 Head=0;
 };
+
+B74::Landing UBuggyDrive::LandingResult() const
+{
+    FScopeLock Guard(&Bridge->Lock);
+    return Bridge->Landing;
+}
 
 B74::Setup UBuggyDrive::AppliedSetup() const
 {
@@ -151,6 +158,8 @@ namespace
         FFlyskySample RadioStep;
         bool bRadioEndpoints=false;
         double Lateral[4]{};
+        B74::Reading Rest;
+        bool HaveRest=false;
         FJumpStep InProgress;
         FVector PreviousVelocity=FVector::ZeroVector;
         float PreviousStepSeconds=0;
@@ -205,7 +214,11 @@ namespace
             const bool FitOK=B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel);
             if (FitOK) Model.pose=Fitted;
             else Model.failed=true;
+            if (!HaveRest) HaveRest=B74::Settle(Settings,Rest);
             float StockLoad[4]{};
+            int Contacts=0;
+            bool Bottom=false;
+            double Grip=0;
             for (int I=0;I<4;++I)
             {
                 auto& Wheel=PVehicle->Wheels[I];
@@ -217,15 +230,33 @@ namespace
                 if (FitOK)
                 {
                     const auto Path=B74::Reaction(I,Settings.suspension,Fitted.Wheel(I));
-                    Correction=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar)
-                        - B74::WheelRate*(Trace[I]+B74::Droop))+Lateral[I]*Path.slope;
+                    const auto& Shock=Settings.suspension.shocks[I/2];
+                    const auto Range=B74::Limits(I,Shock);
+                    // The Chaos force already includes the stock damper.
+                    // Isolate its signed contribution and add only the difference.
+                    const double Damper=Spring.GetSuspensionForce()-Spring.GetLastDisplacement()*Spring.Setup().SpringRate;
+                    const double Stop=FMath::Max(0.,Travel[I]-Range.high);
+                    Bottom |= Travel[I]>=Range.high-.05;
+                    Correction=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar,Shock)
+                        - B74::WheelRate*(Trace[I]+B74::Droop)+Stop*4.)+Lateral[I]*Path.slope
+                        +Damper*(Shock.Damping(I>=2)-1.);
+                    if (Range.low>-B74::Droop && Travel[I]<Range.low)
+                        Correction=-Spring.GetSuspensionForce();
                 }
                 const double Normal=B74::SupportedLoad(Spring.GetSuspensionForce(),Correction,FitOK);
                 AddForceAtPosition(VehicleState.VehicleUpAxis*(Normal-Spring.GetSuspensionForce()),
                     WheelState.WheelWorldLocation[I]+Spring.Setup().SuspensionForceOffset);
                 Wheel.SetWheelLoadForce(Normal);
+                if (Normal>0) { ++Contacts; Grip+=Wheel.GetSurfaceFriction(); }
             }
             BalanceRollBars(StockLoad);
+            if (HaveRest)
+            {
+                FScopeLock Guard(&Bridge->Lock);
+                Bridge->Landing.Sample(StepSeconds,Contacts,VehicleState.VehicleWorldVelocity.Size2D()*.01,
+                    VehicleState.VehicleWorldVelocity.Z*.01,VehicleState.VehicleWorldTransform.Rotator().Pitch,
+                    Contacts?Grip/Contacts:0,Travel,Rest.travel,Bottom);
+            }
             for (int32 I=0; I<4; ++I)
                 PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
             UpdateContactPatches();

@@ -223,6 +223,8 @@ public:
         Button(Tabs,TEXT("Power"),[this]{SelectPage(1);},[this]{return Page==1;});
         Button(Tabs,TEXT("Tires"),[this]{SelectPage(3);},[this]{return Page==3;});
         Button(Tabs,TEXT("Test"),[this]{SelectPage(2);},[this]{return Page==2;});
+        auto HardwareTabs=Row();
+        Button(HardwareTabs,TEXT("Shocks"),[this]{SelectPage(4);},[this]{return Page==4;});
         auto RootColumn=Column;
         auto Section=[&](int Index) {
             Column=SNew(SVerticalBox);
@@ -238,6 +240,7 @@ public:
         Button(Cover,TEXT("Body on"),[this]{Shell=true;Refresh();},[this]{return Shell;});
         Button(Cover,TEXT("Body off"),[this]{Shell=false;Refresh();},[this]{return !Shell;});
         Text([this] {
+            if (Page==4) return TEXT("Simulated rates and damping · Inspect mounts with body off. Adjust collars or target height in Suspension.");
             if (Page==3) return TEXT("Select a tire for each axle. The 3D tread is illustrative.");
             return Page?TEXT("Select a marker · Drag B or a tile up to move forward"):TEXT("Drag to orbit · Right-drag to pan\nScroll to zoom · Drag a collar or link to adjust");
         },FLinearColor(.74f,.83f,.92f),14);
@@ -331,6 +334,23 @@ public:
             }
         },Amber,14);
         auto PowerColumn=Column;
+        auto EditField=[&](FB74Field F,TSharedRef<SHorizontalBox> Line) {
+            FString Caption=F.Caption();
+            if (F.Fallback>=0) Caption+=FString::Printf(TEXT(" [%.0f]"),F.Fallback);
+            Line->AddSlot().FillWidth(4.6f).VAlign(VAlign_Center)[SNew(STextBlock).Text(BoardLabel(Caption))
+                .Font(FCoreStyle::GetDefaultFontStyle("Bold",14)).ColorAndOpacity(FLinearColor::White)];
+            Line->AddSlot().FillWidth(F.Label?6.f:2.6f)[SNew(SEditableTextBox)
+                .Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).SelectAllTextWhenFocused(true)
+                .Text_Lambda([F]{return BoardLabel(F.Value());})
+                .OnTextCommitted_Lambda([this,F](const FText& Value,ETextCommit::Type How){
+                    if (How!=ETextCommit::OnCleared && Value.ToString()!=F.Value()) ChangePower(F.Key,Value.ToString());
+                })];
+            if (F.Number) for (int Sign:{-1,1}) Button(Line,Sign<0?TEXT("−"):TEXT("+"),[this,F,Sign]{
+                double Start=*F.Number==-1 && F.Fallback>=-1?FMath::Max(F.Fallback,F.Min):*F.Number;
+                double Next=FMath::Clamp(Start+F.Step*Sign,F.Min,F.Max);
+                ChangePower(F.Key,FString::Printf(TEXT("%.15g"),Next));
+            });
+        };
         auto FieldsForPage=B74Fields(Draft);
         for (int I=0;I<7;++I)
         {
@@ -384,21 +404,7 @@ public:
                     Line->SetVisibility(TAttribute<EVisibility>::CreateLambda([this,N=TileField++/2]{
                         return N==Tile?EVisibility::Visible:EVisibility::Collapsed;
                     }));
-                FString Caption=F.Caption();
-                if (F.Fallback>=0) Caption+=FString::Printf(TEXT(" [%.0f]"),F.Fallback);
-                Line->AddSlot().FillWidth(4.6f).VAlign(VAlign_Center)[SNew(STextBlock).Text(BoardLabel(Caption))
-                    .Font(FCoreStyle::GetDefaultFontStyle("Bold",14)).ColorAndOpacity(FLinearColor::White)];
-                Line->AddSlot().FillWidth(F.Label?6.f:2.6f)[SNew(SEditableTextBox)
-                    .Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).SelectAllTextWhenFocused(true)
-                    .Text_Lambda([F]{return BoardLabel(F.Value());})
-                    .OnTextCommitted_Lambda([this,F](const FText& Value,ETextCommit::Type How){
-                        if (How!=ETextCommit::OnCleared && Value.ToString()!=F.Value()) ChangePower(F.Key,Value.ToString());
-                    })];
-                if (F.Number) for (int Sign:{-1,1}) Button(Line,Sign<0?TEXT("−"):TEXT("+"),[this,F,Sign]{
-                    double Start=*F.Number==-1 && F.Fallback>=-1?FMath::Max(F.Fallback,F.Min):*F.Number;
-                    double Next=FMath::Clamp(Start+F.Step*Sign,F.Min,F.Max);
-                    ChangePower(F.Key,FString::Printf(TEXT("%.15g"),Next));
-                });
+                EditField(F,Line);
             }
             if (Group==EB74Panel::Battery)
                 Button(Row(),TEXT("Fusion position"),[this]{ChangePower(TEXT("Offset mm"),TEXT("0"));});
@@ -440,6 +446,38 @@ public:
                         [F,Name=Option.Name]{return F.Value()==Name;});
                 }
             }
+        }
+        auto Packages=[&](int Index) {
+            auto Slots=Row();
+            for (int I:{0,1})
+            {
+                Button(Slots,I?TEXT("Save B"):TEXT("Save A"),[this,I,Index]{Editor->PackageSet(Index,I,true);});
+                Button(Slots,I?TEXT("Load B"):TEXT("Load A"),[this,I,Index]{Editor->PackageSet(Index,I,false);});
+            }
+        };
+        Section(4);
+        Packages(4);
+        Text([this]{return Editor->LandingReport().IsEmpty()?FString(TEXT("Jumps → Test jump · End Run 1.5 s after landing to compare.")):Editor->LandingReport();},Amber,14);
+        auto Ends=Row();
+        for (int I:{0,1}) Button(Ends,I?TEXT("Rear"):TEXT("Front"),[this,I]{Axle=I;},[this,I]{return Axle==I;});
+        Button(Ends,TEXT("Reset both"),[this]{
+            auto Trial=Draft;
+            for (int I:{0,1}) Trial.suspension.shocks[I]=B74::Shock::Stock(I!=0);
+            ApplyPower(Trial);
+        });
+        for (int I=0;I<4;++I) Text([this,I]{return Readout(I);},FLinearColor::White,14);
+        Text([this]{
+            const int I=2*Axle;
+            auto Range=B74::Limits(I,Draft.suspension.shocks[Axle]);
+            return FString::Printf(TEXT("Left wheel · droop %.2f / bump %.2f mm"),Current.travel[I]-Range.low,Range.high-Current.travel[I]);
+        },BoardMint,14);
+        for (auto F:FieldsForPage) if (F.Group()==EB74Group::Shocks)
+        {
+            auto Line=Row();
+            Line->SetVisibility(TAttribute<EVisibility>::CreateLambda([this,Rear=F.Panel==EB74Panel::RearShock]{
+                return Axle==int(Rear)?EVisibility::Visible:EVisibility::Collapsed;
+            }));
+            EditField(F,Line);
         }
         Section(2);
         Text([]{return TEXT("POWERTRAIN TEST    /    NOR-CAL");},BoardMint,17);
@@ -506,7 +544,7 @@ public:
         if (!PC.IsValid() || !Stage.IsValid()) return Result;
         int W,H;
         PC->GetViewportSize(W,H);
-        if (!W || !H || Page==2 || Page==3) return Result;
+        if (!W || !H || Page>=2) return Result;
         struct FTarget { B74::Point Position; int Index,Kind; };
         TArray<FTarget> Targets;
         if (Page==1)
@@ -802,6 +840,15 @@ void ACarpetEditor::ShowComparison()
     if (OpenBoard()) Board->SelectPage(2);
 }
 
+bool ACarpetEditor::PackageSet(int32 Page,int32 Index,bool bSave)
+{
+    if (!Board || Page!=4) return false;
+    auto Candidate=Board->Draft;
+    const bool OK=B74Package(EB74Group::Shocks,Index,bSave,Candidate) && (bSave || Board->ApplyPower(Candidate));
+    Board->Notice=OK?(bSave?TEXT("Package saved"):TEXT("Loaded into draft")):TEXT("Package unavailable or invalid");
+    return OK;
+}
+
 bool ACarpetEditor::TireSet(int32 Index,bool bSave)
 {
     if (!Board) return false;
@@ -819,7 +866,8 @@ bool ACarpetEditor::ChangePower(const FString& Name,const FString& Value)
         for (const auto& Field:B74Fields(Board->Draft))
             if (Field.Key==Name)
             {
-                const int Page=Field.Options.IsEmpty()?1:3;
+                const int Page=Field.Group()==EB74Group::Shocks?4:Field.Group()==EB74Group::Tires?3:1;
+                if (Page==4) Board->Axle=Field.Panel==EB74Panel::RearShock;
                 if (Board->Page!=Page) Board->SelectPage(Page);
                 if (Page==3) Board->Axle=Field.Panel==EB74Panel::RearTires;
                 break;

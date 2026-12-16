@@ -409,9 +409,12 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
 
     const FVector Top = bFront ? CAD(26., 316.65, 60.83) : CAD(33.60, 51.98, 62.74);
     const FVector Bottom = bFront ? CAD(60.9, 333.65, 9.66) : CAD(72.05, 46.44, 8.42);
-    const FVector Foot = ArmPose.TransformPosition(Bottom);
-    const FQuat Lean = FQuat::FindBetweenVectors(Bottom - Top, Foot - Top);
-    const FTransform Barrel = Pivot(Top, Top, Lean);
+    const auto& Package=Settings.shocks[Index/2];
+    const auto Anchor=Package.Anchors(Index);
+    const FVector Mount=Cm(Anchor.top);
+    const FVector Foot = ArmPose.TransformPosition(Cm(Anchor.foot));
+    const FQuat Lean = FQuat::FindBetweenVectors(Bottom - Top, Foot - Mount);
+    const FTransform Barrel = Pivot(Top, Mount, Lean);
     const FTransform Plunger = Pivot(Bottom, Foot, Lean);
     Shock->SetRelativeTransform(Barrel);
     Rod->SetRelativeTransform(Plunger);
@@ -421,10 +424,10 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     const FVector Upper = bFront ? CAD(37.62, 322.36, 43.76) : CAD(45.91, 50.26, 45.35);
     const FVector Lower = bFront ? CAD(46.79, 326.86, 30.35) : CAD(64.71, 47.62, 18.79);
     FTransform Seat=Barrel;
-    Seat.AddToTranslation((Foot-Top).GetSafeNormal()*(.1*Settings.corner[Index].collar));
+    Seat.AddToTranslation((Foot-Mount).GetSafeNormal()*(.1*Settings.corner[Index].collar));
     Collar->SetRelativeTransform(Seat);
     const FVector A = Seat.TransformPosition(Upper);
-    const FVector B = Plunger.TransformPosition(Lower);
+    const FVector B = Plunger.TransformPosition(Lower)+(Mount-Foot).GetSafeNormal()*(.1*(Package.cup+Package.eyelet-(bFront?2:0)));
     const FVector Scale(1., 1., (A-B).Size() / (bFront ? 1.686 : 3.264));
     Spring->SetRelativeTransform(FTransform(FQuat::FindBetweenVectors(FVector::UpVector, A-B), (A+B)*.5, Scale));
 }
