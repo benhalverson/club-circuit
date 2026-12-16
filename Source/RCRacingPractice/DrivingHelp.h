@@ -23,20 +23,23 @@ struct Binding
     FString Label() const { return FString::Printf(TEXT("[%s] %s"),*Key.GetDisplayName().ToString(),Text); }
 };
 
-inline const Binding& Shortcut(Action A)
+// Live Coding can retain a previous, shorter static binding table across patches.
+inline Binding Shortcut(Action A)
 {
-    static const Binding Keys[]={
-        {EKeys::N,TEXT("Radio setup")},
-        {EKeys::M,TEXT("Next device")},
-        {EKeys::P,TEXT("Select model")},
-        {EKeys::U,TEXT("Activate / cancel / return to local")},
-        {EKeys::C,TEXT("Start / restart calibration")},
-        {EKeys::Enter,TEXT("Capture position")},
-        {EKeys::H,TEXT("Assign Marshal")},
-        {EKeys::G,TEXT("Assign Retry section")},
-        {EKeys::Delete,TEXT("Clear the selected assignment")}
-    };
-    return Keys[static_cast<int>(A)];
+    switch (A)
+    {
+    case Action::Panel:         return {EKeys::N, TEXT("Radio setup")};
+    case Action::Device:        return {EKeys::M, TEXT("Next device")};
+    case Action::Model:         return {EKeys::P, TEXT("Select model")};
+    case Action::Activate:      return {EKeys::U, TEXT("Activate / cancel / return to local")};
+    case Action::Calibrate:     return {EKeys::C, TEXT("Start / restart calibration")};
+    case Action::Capture:       return {EKeys::Enter, TEXT("Capture position")};
+    case Action::AssignMarshal: return {EKeys::H, TEXT("Assign Marshal")};
+    case Action::AssignRetry:   return {EKeys::G, TEXT("Assign Retry section")};
+    case Action::Clear:         return {EKeys::Delete, TEXT("Clear the selected assignment")};
+    }
+    checkNoEntry();
+    return {EKeys::Invalid, TEXT("")};
 }
 
 inline FString KeyName(Action A) { return Shortcut(A).Key.GetDisplayName().ToString(); }
