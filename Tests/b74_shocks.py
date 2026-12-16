@@ -36,7 +36,7 @@ def check():
     key = "Front shock Oil wt"
     assert tool.change_power(key, "37.5")
     assert tool.package_set(4, 0, True)
-    assert tool.change_power(key, "60")
+    assert tool.change_power(key, "40")
     assert tool.package_set(4, 1, True)
     assert tool.change_power("Pinion T", "26")
     assert tool.package_set(4, 0, False)
@@ -69,7 +69,9 @@ def check():
             measurements = re.findall(r"(?:Front mm|Rear mm|Peak g) +[^/]+/ ([0-9.]+)", report)
             assert len(measurements) == 3 and max(map(float, measurements)) > 0, report
             if slot:
-                assert key in report, report
+                assert f"{key}: 37.5 → 40" in report, report
+                assert "Multiple setup changes" not in report, report
+                assert "Jump, speed or grip differs" not in report, report
             yield from frames(5)
     game.delete_game_in_slot("B74BoardTest", 0)
     command("t.OverrideFPS 0")
