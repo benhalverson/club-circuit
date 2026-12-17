@@ -1,5 +1,6 @@
 #include "DriverStand.h"
 #include "BuggyDrive.h"
+#include "B74Board.h"
 #include "StandOverlay.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -118,11 +119,23 @@ void ADriverStand::ChangePawn(APawn* Pawn)
             SetupLabel = ChaseLabel->Text;
             if (DriveControls.IsValid())
             {
-                const auto P=DriveControls->AppliedSetup().power;
+                const auto Setup=DriveControls->AppliedSetup();
+                const auto& P=Setup.power;
+                const auto Values=B74Snapshot(Setup);
+                auto Diff=[&](FString End)
+                {
+                    End+=TEXT(" diff ");
+                    FString Type=Values.FindRef(End+TEXT("type"));
+                    return Type==TEXT("Gear")?Values.FindRef(End+TEXT("oil")):Type;
+                };
+                FString Center=Values.FindRef(TEXT("Center drive"));
+                if (Setup.drivetrain.CenterDiff()) Center+=TEXT(" ")+Diff(TEXT("Center"));
                 SetupLabel=FText::FromString(FString::Printf(
-                    TEXT("B74.2  /  NOR-CAL  /  4WD\n%s %.1fT %.1f°  |  %s\n%.0f / %.0f decoupled  |  %.3f:1\nPink Pin Swag F  /  Yellow Mezzo R"),
+                    TEXT("B74.2  /  NOR-CAL  /  4WD\n%s %.1fT %.1f°  |  %s\n%.0f / %.0f  |  %.3f:1  |  %s\nDiff F %s  /  R %s\nF %s\nR %s"),
                     *FString(UTF8_TO_TCHAR(P.motor.make.c_str())).Left(24),P.motor.wind,P.motor.timing,
-                    *FString(UTF8_TO_TCHAR(P.esc.model.c_str())).Left(28),P.gear.pinion,P.gear.spur,P.gear.Ratio()));
+                    *FString(UTF8_TO_TCHAR(P.esc.model.c_str())).Left(28),P.gear.pinion,P.gear.spur,P.gear.Ratio(),*Center,
+                    *Diff(TEXT("Front")),*Diff(TEXT("Rear")),
+                    *Values.FindRef(TEXT("Front tread")),*Values.FindRef(TEXT("Rear tread"))));
             }
             bLabelWasVisible = ChaseLabel->IsVisible();
             ChaseLabel->SetVisibility(false);

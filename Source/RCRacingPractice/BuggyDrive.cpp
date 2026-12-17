@@ -26,12 +26,19 @@ struct FSteeringBridge
     TArray<FPracticeSample> Samples;
     B74::Setup Settings;
     B74::Landing Landing;
+    B74::DriveStats Stats;
     TOptional<B74::Pass> Pass;
     FVector StockInertia=FVector::ZeroVector;
     // Published Chaos output can trail the physics thread by several substeps.
     TStaticArray<FB74Frame,32> Frames{};
     uint32 Head=0;
 };
+
+TArray<double> UBuggyDrive::DriveMetrics() const
+{
+    FScopeLock Guard(&Bridge->Lock);
+    return TArray<double>(Bridge->Stats.data.data(),B74::DriveStats::Count);
+}
 
 B74::Landing UBuggyDrive::LandingResult() const
 {
@@ -443,30 +450,82 @@ namespace
             }
         }
 
+        // Mechanical simulation has supplied wheel torques in kg cm²/s².
+        // Apply this vehicle's hardware before either contact or free spin.
+        void ApplyDrivetrain(float Dt)
+        {
+            auto& Wheels=PVehicle->Wheels;
+            B74::DriveForces Forces;
+            double Omega[4];
+            double Inertia=.5*.050*3.25*3.25+.055;
+            for (int I=0;I<4;++I)
+            {
+                Omega[I]=Wheels[I].GetAngularVelocity();
+                Forces.drive[I]=Wheels[I].GetDriveTorque();
+                Forces.brake[I]=Wheels[I].GetBrakeTorque();
+                if (Wheels[I].InContact()) Inertia=FMath::Min(Inertia,double(Wheels[I].Inertia));
+            }
+            using Stats=B74::DriveStats;
+            FScopeLock Guard(&Bridge->Lock);
+            Forces.Resolve(Bridge->Settings.drivetrain,Omega,Dt,Inertia);
+            auto& Metrics=Bridge->Stats.data;
+            Bridge->Stats.Corner(VehicleState.VehicleWorldVelocity.Size2D()*.01,
+                FMath::Abs(FMath::RadiansToDegrees(VehicleState.VehicleWorldAngularVelocity.Z)));
+            for (int I=0;I<4;++I)
+            {
+                auto& Wheel=Wheels[I];
+                if (Wheel.InContact() && Wheel.GetWheelLoadForce()>UE_SMALL_NUMBER &&
+                    (Forces.transfer[I/2]!=0 || Forces.transfer[2]!=0))
+                {
+                    const double Road=FRotator(0,Wheel.SteeringAngle,0).UnrotateVector(WheelState.LocalWheelVelocity[I]).X;
+                    Forces.BlendBrake(I,Road);
+                }
+                Wheel.SetDriveTorque(Forces.drive[I]);
+                if (Wheel.GetBrakeTorque()!=Forces.brake[I]) Wheel.SetBrakeTorque(Forces.brake[I],Wheel.bEngineBraking);
+            }
+            for (int A=0;A<2;++A)
+            {
+                const double Spread=FMath::Abs(Omega[2*A]-Omega[2*A+1])*60/(2*B74::Rad*180);
+                auto& RPM=Metrics[Stats::FrontRPM+A];
+                RPM=FMath::Max(RPM,Spread);
+                auto& Torque=Metrics[Stats::FrontTorque+A];
+                Torque=FMath::Max(Torque,FMath::Abs(Forces.transfer[A])*.0001);
+            }
+            if (Forces.slipping) Metrics[Stats::SlipMS]+=Dt*1000.;
+        }
+
         virtual void ApplyWheelFrictionForces(float Dt) override
         {
             auto& Wheels = PVehicle->Wheels;
-            if (bBaseline || Dt <= 0 || Wheels.Num() != 4 || !PVehicle->HasEngine() || !PVehicle->HasTransmission() ||
-                Wheels.ContainsByPredicate([](const auto& Wheel) { return Wheel.InContact(); }))
-            {
-                UChaosWheeledVehicleSimulation::ApplyWheelFrictionForces(Dt);
-                if (Wheels.Num()==4)
-                    for (int I=0;I<4;++I)
-                    {
-                        auto& W=Wheels[I];
-                        Lateral[I]=W.InContact()?FRotator(0,W.SteeringAngle,0).RotateVector(W.GetForceFromFriction()).Y:0;
-                    }
-                return;
-            }
+            const bool CanIntegrate=Dt>0 && Wheels.Num()==4 && PVehicle->HasEngine() && PVehicle->HasTransmission();
+            if (Bridge && CanIntegrate) ApplyDrivetrain(Dt);
+            float Before[4]{};
+            if (CanIntegrate)
+                for (int I=0;I<4;++I) Before[I]=Wheels[I].Omega;
 
-            // Chaos 5.9 integrates unloaded drive only up to MaxSpinRotation
-            // and skips unloaded braking. Keep its zero-load bookkeeping,
-            // then replace just that spin increment with the net axle impulse.
-            for (auto& Force:Lateral) Force=0;
-            float Before[4];
-            for (int32 I = 0; I < 4; ++I) Before[I] = Wheels[I].Omega;
             UChaosWheeledVehicleSimulation::ApplyWheelFrictionForces(Dt);
-
+            if (Wheels.Num()!=4) return;
+            for (int I=0;I<4;++I)
+            {
+                auto& W=Wheels[I];
+                Lateral[I]=W.InContact()?FRotator(0,W.SteeringAngle,0).RotateVector(W.GetForceFromFriction()).Y:0;
+            }
+            if (!CanIntegrate || bBaseline) return;
+            if (Bridge)
+            {
+                // Chaos updates patch velocity during the friction pass.
+                FScopeLock Guard(&Bridge->Lock);
+                auto& Metrics=Bridge->Stats.data;
+                for (int I=0;I<4;++I)
+                {
+                    auto& W=Wheels[I];
+                    if (!W.InContact() || W.GetWheelLoadForce()<=UE_SMALL_NUMBER) continue;
+                    const double Slip=100.*FMath::Abs(W.GetSlipMagnitude())/FMath::Max(50.,double(FMath::Abs(W.GetRoadSpeed())));
+                    Metrics[I]=FMath::Max(Metrics[I],Slip);
+                }
+            }
+            // Replace Chaos's capped spin increment on each unloaded wheel,
+            // including an inside wheel lifted in a turn.
             auto& Gearbox = PVehicle->GetTransmission();
             const float Ratio = FMath::Abs(Gearbox.GetGearRatio(Gearbox.GetCurrentGear()));
             const float Limit = Ratio > UE_SMALL_NUMBER ?
@@ -478,17 +537,15 @@ namespace
             for (int32 I = 0; I < 4; ++I)
             {
                 auto& Wheel = Wheels[I];
-                const float Cap = FMath::Max(Limit, FMath::Abs(Before[I]));
-                const float Driven = FMath::Clamp(Before[I] + Wheel.GetDriveTorque()*Dt/Inertia, -Cap, Cap);
-                const float Braking = FMath::Max(0.f, Wheel.GetBrakeTorque()) * Dt / Inertia;
-                const float After = FMath::Sign(Driven) * FMath::Max(0.f, FMath::Abs(Driven) - Braking);
+                if (Wheel.InContact() && Wheel.GetWheelLoadForce()>UE_SMALL_NUMBER) continue;
+                const float After = B74::FreeSpin(Before[I],Wheel.GetDriveTorque(),Wheel.GetBrakeTorque(),Dt,Inertia,Limit);
                 Wheel.SetAngularPosition(Wheel.AngularPosition + (After - Wheel.Omega)*Dt);
                 Wheel.SetAngularVelocity(After);
                 DeltaMomentum += (After - Before[I]) * Inertia;
             }
             // The stock B74 has no input-dependent pitch torque. Positive
             // wheel spin is about local +Y, so the chassis reacts about -Y.
-            AddTorqueInRadians(VehicleState.VehicleRightAxis * (-DeltaMomentum / Dt));
+            if (DeltaMomentum!=0) AddTorqueInRadians(VehicleState.VehicleRightAxis * (-DeltaMomentum / Dt));
         }
     };
 

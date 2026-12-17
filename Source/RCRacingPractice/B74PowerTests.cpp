@@ -10,7 +10,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FB74SaveTest,"ClubCircuit.Carpet.Powertrain",
 
 bool FB74SaveTest::RunTest(const FString& Parameters)
 {
-    for (int Version:{1,2,3,4,5})
+    for (int Version:{1,2,3,4,5,6})
     {
         auto* Save=NewObject<UB74BoardSave>();
         Save->Version=Version;
@@ -42,6 +42,8 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
             F.spring="Orange"; R.spring="Black";
             F.piston="#91933"; R.piston="#91934";
             F.cupName=R.cupName="Schumacher Cougar Laydown";
+            Stock.drivetrain.axle[0].oil=12.5;
+            Stock.drivetrain.axle[1].oil=200;
             Save->CapturePower(Stock);
             for (const auto& Field:B74Fields(Stock))
                 if (int32(Field.Group())>Version) Save->Power.Remove(Field.Key);
@@ -74,6 +76,9 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
                 Front.cupName=="Schumacher Cougar Laydown" && Rear.cupName==Front.cupName);
         }
         auto Snapshot=B74Snapshot(S);
+        TestEqual(TEXT("K front"),Snapshot.FindRef(TEXT("Front diff oil")),FString(Version==6?TEXT("12.5K"):TEXT("?")));
+        TestEqual(TEXT("K rear"),Snapshot.FindRef(TEXT("Rear diff oil")),FString(Version==6?TEXT("200K"):TEXT("?")));
+        TestEqual(TEXT("No center fluid on decoupled car"),Snapshot.FindRef(TEXT("Center diff oil")),FString(TEXT("N/A")));
         if (Version<4)
             TestTrue(TEXT("Legacy tire defaults"),S.tires[0].tread==B74::Tread::PinSwag &&
                 S.tires[1].tread==B74::Tread::Mezzo && !S.tires[0].glued);
@@ -149,6 +154,10 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
     Second.Metrics[B74::Grip]=.7;
     Second.Metrics[B74::Entry]=2;
     Second.State=B74::Interrupted;
+    Second.Drive.Init(1.,B74::DriveStats::Count);
+    const int32 BoundRows=Comparison->Rows().Num();
+    Second.Drive.Reset();
+    TestEqual(TEXT("Removing drive telemetry preserves bound row indices"),Comparison->Rows().Num(),BoundRows);
     auto Warnings=Comparison->Notes();
     for (auto Word:{TEXT("Pinion"),TEXT("Max brake"),TEXT("Grip"),TEXT("Entry speed"),TEXT("Multiple"),TEXT("Interrupted")})
         TestTrue(Word,Warnings.Contains(Word));
