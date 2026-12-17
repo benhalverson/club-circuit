@@ -151,6 +151,37 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
         Choice(TEXT("preparation"),Tire.scrubbed,TEXT("Fresh"),TEXT("Scrubbed"));
         Choice(TEXT("sidewall glue"),Tire.glued,TEXT("Off"),TEXT("On"));
     }
+    for (int I=0;I<2;++I)
+    {
+        auto& Shock=S.suspension.shocks[I];
+        Panel=I?EB74Panel::RearShock:EB74Panel::FrontShock;
+        FString Prefix=I?TEXT("Rear shock "):TEXT("Front shock ");
+        auto Size=[&](const TCHAR* Name,double& V,double Min,double Max,double Step,bool Whole=false){
+            Number(*(Prefix+Name),V,Min,Max,Step,-2,Whole);
+            Fields.Last().DisplayName=Name;
+        };
+        auto PartName=[&](const TCHAR* Name,std::string& V){
+            Label(*(Prefix+Name),V);
+            Fields.Last().DisplayName=Name;
+        };
+        PartName(TEXT("Piston"),Shock.piston);
+        Size(TEXT("Holes"),Shock.holes,1,12,1,true);
+        Size(TEXT("Bore mm"),Shock.diameter,.5,3,.05);
+        Size(TEXT("Thickness mm"),Shock.thickness,.5,5,.1);
+        Size(TEXT("Oil wt"),Shock.oil,5,150,2.5);
+        PartName(TEXT("Spring make"),Shock.maker);
+        PartName(TEXT("Spring ID"),Shock.spring);
+        Size(TEXT("Rate N/mm (0 auto)"),Shock.rate,0,15,.1);
+        Size(TEXT("Free length mm"),Shock.freeLength,10,60,.25);
+        Size(TEXT("Internal mm"),Shock.internal,0,15,.5);
+        Size(TEXT("External mm"),Shock.external,0,15,.5);
+        Size(TEXT("Stroke mm"),Shock.stroke,10,45,.5);
+        Size(TEXT("Eyelet +mm"),Shock.eyelet,-3,6,.5);
+        PartName(TEXT("Cup"),Shock.cupName);
+        Size(TEXT("Cup offset mm"),Shock.cup,-4,4,.5);
+        Size(TEXT("Tower hole"),Shock.tower,1,3,1,true);
+        Size(TEXT("Arm (1=A)"),Shock.arm,1,I?3:2,1,true);
+    }
     return Fields;
 }
 

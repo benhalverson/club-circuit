@@ -49,6 +49,7 @@ UPracticeRun* UPracticeRun::Read(const FString& RunSlot)
     for (const auto& Lap : Run->Laps)
         if (!FMath::IsFinite(Lap.Duration) || Lap.Duration <= 0) return nullptr;
     if (Run->Version == 3) RestoreFactoryTires(Run->SetupFields);
+    RestoreStockPackages(Run->SetupFields);
     return Run;
 }
 

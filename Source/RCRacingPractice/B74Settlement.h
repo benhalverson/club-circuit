@@ -13,14 +13,52 @@ inline double Ratio(const Geometry& g,const Rotation& arm)
     return velocity.Dot((g.top-foot).Unit())/g.pin.Cross(arm.Move(g.lower)-g.hinge).z;
 }
 
-inline double Spring(int i,double travel,double collar)
+// Travel is bounded by the original wheel trace. Added limiters shorten
+// that envelope, expressed at the wheel via the fitted motion ratio.
+struct ShockRange { double low,high; };
+inline ShockRange Limits(int i,const Shock& s)
 {
+    auto g=s.Anchors(i);
+    Rotation reference;
+    Swing(g,-4,reference);
+    double ratio=std::abs(Ratio(g,reference));
+    double extension=s.eyelet-(i<2?2:0);
+    double stroke=s.stroke-(i<2?23.5:28);
+    return {std::max(-Droop,-Droop+(s.internal-stroke-extension)/ratio),
+            std::min(Bump,Bump-((s.external-(i<2?6:4))+extension)/ratio)};
+}
+
+struct ShockStop
+{
+    double travel,overrun;
+    bool extended,bottom;
+};
+inline ShockStop Constrain(int i,const Shock& shock,double trace,double fitted)
+{
+    const auto limits=Limits(i,shock);
+    return {std::clamp(fitted,limits.low,limits.high),std::max(0.,fitted-limits.high),
+        limits.low>-Droop && fitted<limits.low,trace>=Bump-.05 || fitted>=limits.high-.05};
+}
+
+inline double AutoRate(int i)
+{
+    Rotation reference;
     auto g=Suspension(i);
-    Rotation current,freeSeat,reference;
-    if (!Swing(g,travel,current) || !Swing(g,-Droop,freeSeat) || !Swing(g,-4,reference)) return 0;
+    Swing(g,-4,reference);
+    const double ratio=Ratio(g,reference);
+    return WheelRate/(ratio*ratio);
+}
+
+inline double Spring(int i,double travel,double collar,const Shock& s)
+{
+    auto g=s.Anchors(i);
+    Rotation current,freeSeat;
+    if (!Swing(g,travel,current) || !Swing(g,-Droop,freeSeat)) return 0;
     double compression=(g.top-freeSeat.Move(g.foot)).Length()-(g.top-current.Move(g.foot)).Length();
-    double nominal=Ratio(g,reference);
-    return std::max(0.,compression+collar)*WheelRate*Ratio(g,current)/(nominal*nominal);
+    double rate=s.rate>0?s.rate:AutoRate(i);
+    compression+=s.freeLength-(i<2?20:35)+s.cup+s.eyelet-(i<2?2:0);
+    return std::max(0.,compression+collar)*rate*Ratio(g,current);
+
 }
 
 inline Point Axle(const Upright& u) { return u.steer.Vector(u.camber.Vector(Y)); }
@@ -64,6 +102,8 @@ inline bool Settle(const Setup& s,Reading& r)
     if (!s.power.Fits() || !s.tires[0].Fits(true) || !s.tires[1].Fits(false)) return false;
     const auto mass=Weigh(s.power);
     for (const auto& m:s.suspension.front) if (!m.Valid()) return false;
+    for (const auto& shock:s.suspension.shocks)
+        if (!(shock.stroke>shock.internal+shock.external)) return false;
     r=Reading{};
     const SuspensionSetup stock;
     for (int i=0;i<4;++i)
@@ -89,14 +129,16 @@ inline bool Settle(const Setup& s,Reading& r)
         {
             const auto& wheel=r.pose.Wheel(i);
             auto patch=Contact(wheel,normal);
-            r.load[i]=Spring(i,r.travel[i],s.suspension.corner[i].collar);
+            const auto& shock=s.suspension.shocks[i/2];
+            const auto range=Limits(i,shock);
+            r.load[i]=Spring(i,r.travel[i],s.suspension.corner[i].collar,shock);
             vertical+=r.load[i];
             pitch+=r.load[i]*(patch.x-mass.center.x);
             roll+=r.load[i]*(patch.y-mass.center.y);
             auto c=Suspension(i).center;
             r.height[i]=8.5+r.heave+c.x*r.pitch+(i%2?32:-32)*r.roll;
             r.camber[i]=(i%2?-1:1)*std::asin(Axle(wheel).Dot(normal))/Rad;
-            supported &= trace[i]>-Droop && trace[i]<Bump && r.load[i]>.01 && r.height[i]>0;
+            supported &= trace[i]>-Droop && trace[i]<Bump && r.travel[i]>range.low && r.travel[i]<range.high && r.load[i]>.01 && r.height[i]>0;
         }
         if (std::abs(vertical)<.0001 && std::abs(pitch)<.01 && std::abs(roll)<.01) return supported;
         r.heave+=vertical*.22;

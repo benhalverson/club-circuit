@@ -4,6 +4,7 @@
 #include "ChaosVehicleMovementComponent.h"
 #include "B74Steering.h"
 #include "B74Pass.h"
+#include "B74Landing.h"
 #include "PracticeTiming.h"
 #include "FlyskyInput.h"
 #include "BuggyDrive.generated.h"
@@ -55,6 +56,7 @@ class UBuggyDrive : public UActorComponent
     GENERATED_BODY()
 public:
     UBuggyDrive();
+    B74::Landing LandingResult() const;
     B74::Setup AppliedSetup() const;
     void StartPass(B74::TestMode Mode);
     B74::Pass PassStatus() const;

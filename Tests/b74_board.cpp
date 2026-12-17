@@ -1,9 +1,48 @@
 #include "../Source/RCRacingPractice/B74Settlement.h"
 #include <cassert>
+#include "../Source/RCRacingPractice/B74Landing.h"
 #include <iostream>
 using namespace B74;
 int main()
 {
+    {
+        Setup car;
+        Reading a,b;
+        assert(Settle(car,a));
+        auto unreachable=car;
+        for (auto& adjuster:unreachable.suspension.corner) adjuster.collar=2;
+        assert(!Settle(unreachable,b));
+        auto& shock=car.suspension.shocks[0];
+        shock.rate=4.8;
+        assert(Settle(car,b) && car.suspension.corner[0].collar==0 && std::abs(a.height[0]-b.height[0])>.01);
+        shock.oil=50;
+        assert(shock.Damping(false)>1);
+        assert(Constrain(0,shock,7,6.42).bottom);
+        shock.internal=1;
+        auto limited=Constrain(0,shock,-9,-8.318);
+        assert(limited.extended && limited.travel==Limits(0,shock).low);
+        assert(Limits(0,shock).low>-9);
+        shock.external=12;
+        shock.stroke=13;
+        assert(!Settle(car,b));
+        for (int fps:{30,60,120})
+        {
+            Landing result;
+            double rest[4]={}, bump[4]={3,4,2,1};
+            auto sample=[&](int n,double* travel,double z){
+                result.Sample(1./fps,n,4,z,5,.9,travel,rest,travel==bump);
+            };
+            sample(4,rest,0);
+            for (int i=0;i<fps/5;++i) sample(0,rest,-2);
+            double first[4]={-5,-5,1,1};
+            sample(2,first,-1);
+            assert(result.rebound==0);
+            sample(4,bump,0);
+            for (int i=0;i<fps;++i) sample(4,rest,0);
+            assert(result.landed && result.hits==1 && result.compression[0]==4 && result.compression[1]==2);
+            assert(result.recovery>0 && result.settled>0 && result.peakG>0);
+        }
+    }
     assert(BarTransfer(.2,6,2)==.2);
     assert(BarTransfer(-.2,2,6)==-.2);
     assert(BarTransfer(.4,8,.1)==.1);

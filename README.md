@@ -322,3 +322,13 @@ tests containment on ten approaches. Run it with the offscreen carpet test
 options above, then repeat with `-CarpetBarrierReopen` to check barrier IDs,
 positions, types, mirror flags and angles in a fresh editor session. Both runs
 use the separate `CarpetTest` slots and exit the test editor.
+
+### Shock packages (#25)
+
+Open **Setup board → Shocks** and choose an axle. Save A/B stores both ends immediately in local shock-only slots. Load changes the draft. **Reset both** restores the reference shocks and leaves links and collars in place. If a combination cannot settle within its travel, adjust collars on Suspension first. Inspect the upper and lower attachments with **Body off**. Arm positions 1–3 correspond to A–C. The hole spacing is provisional.
+
+Rate in N/mm overrides the automatic spring rate derived from the original 0.8 N/mm wheel rate. Entering a spring name alone preserves the rate. Enter measured free length and cup offset separately. Shock oil uses the manufacturer's wt scale. For a provisional damping estimate the simulation scales the existing signed Chaos damper force by relative oil weight and piston thickness, inversely by hole count and bore to the fourth power, bounded to 0.25–4×. Travel stays inside the original wheel trace. External stops add progressive resistance, and shortened droop removes support beyond extension. The stock geometry and reference dimensions preserve the original baseline. These are simulation estimates.
+
+To compare a single edit, save a package, load **Demo · Double practice**, choose **Test jump** and allow 1.5 s after touchdown before returning with E. Check Shocks, change one value, save and repeat the same approach. The board retains two measurements for this editor session. Peak compression and rebound are relative to settled wheel travel. Bump stops count entries into full compression as a proxy for bottoming. Peak g measures vertical acceleration. Contact measures time to all four loaded tires and settling requires 100 ms within 1 mm of rest. A dash indicates an unavailable result.
+
+Board version 5 reads versions 1–4. The [Levin reference sheet](https://img2.associatedelectrics.com/pdf/cars_and_trucks/RC10B74.2D/setup_sheets/B74_2_2024_Levin_JC_Summer_Carpet.pdf) supplies the example in the Powertrain migration test. Run Tests/b74_board.cpp and offscreen Tests/b74_shocks.py with -CarpetTest -BoardFixture. The latter uses the isolated board and shock test slots.

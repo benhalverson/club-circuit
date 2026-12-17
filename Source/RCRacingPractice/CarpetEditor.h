@@ -62,6 +62,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Layout") bool SetJumpProfile(int32 Index, const FJumpProfile& Profile, double Width);
     UFUNCTION(BlueprintCallable, Category="Layout") bool TestJump(int32 Index);
     UFUNCTION(BlueprintCallable, Category="Layout") void RetryJump();
+    UFUNCTION(BlueprintPure, Category="Setup") FString LandingReport() const { return LandingSummary; }
     UFUNCTION(BlueprintCallable, Category="Practice") void MarkSection(FVector2D Position, double Yaw);
     UFUNCTION(BlueprintCallable, Category="Practice") bool TestSection();
     UFUNCTION(BlueprintCallable, Category="Practice") bool Marshal();
@@ -93,6 +94,7 @@ public:
     UFUNCTION(BlueprintPure, Category="Setup") TArray<double> BoardReadings() const;
     UFUNCTION(BlueprintCallable, Category="Setup") void BoardView(int32 View,bool bShell);
     UFUNCTION(BlueprintCallable, Category="Setup") bool ChangePower(const FString& Name,const FString& Value);
+    UFUNCTION(BlueprintCallable, Category="Setup") bool PackageSet(int32 Page,int32 Index,bool bSave);
     UFUNCTION(BlueprintCallable, Category="Setup") bool TireSet(int32 Index, bool bSave);
     UFUNCTION(BlueprintPure, Category="Setup") FString PowerValue(const FString& Name) const;
     UFUNCTION(BlueprintCallable, Category="Setup") bool PowertrainTest(int32 Mode);
@@ -126,6 +128,10 @@ private:
     friend class FCarpetInteractionTest;
     friend class FCarpetBarrierTest;
     friend class FCarpetJumpTest;
+    FString LandingSummary,LastJump;
+    TArray<double> LastLanding;
+    TMap<FString,FString> LastHardware;
+    void CompareLanding();
     void RebuildJumps();
     int32 AddJump(FVector2D Position, int32 Copy = INDEX_NONE);
     void MoveJump(int32 Index, FVector2D Position, bool bBegin);
