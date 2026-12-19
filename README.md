@@ -176,6 +176,10 @@ The 95.8 × 46.5 × 19.8 mm Cayote 2S LCG pack defaults to the position of Fusio
 
 ### Powertrain Test
 
+If the car pulls with the steering centered, check the signed front wheel angles and cross weight on **Test**. Positive angles point right. Cross weight is the share of the static load carried by the front right and rear left tires. Matching ride heights can still leave the diagonals uneven.
+
+**Preview factory alignment** restores all four collars and camber link lengths, the front stud holes and spacers, and the outer servo horn in the draft. It keeps the fitted shocks, tires, ballast, powertrain and endpoint settings. **Cancel** discards the draft. **Start / Repeat Pass** saves it over the current setup.
+
 Select **Test**, choose **Accel**, **Brake** or **Coast**, then **Start / Repeat Pass**. This saves the draft and loads the existing Nor-Cal straight while retaining the layout. Let the buggy settle, then drive straight from rest. Acceleration ends at 10 m. Brake and coast take over longitudinal input at the first physics sample across 7 m. The clock interpolates marker crossings and the 0.05 m/s stop threshold using the elapsed physics interval. Peak RPM records the highest motor speed reported by the Chaos engine. The simulation uses the flat runoff past the 10 m stripe. Use less throttle if you reach the end wall before stopping.
 
 The test keeps the launch controller’s endpoint policy for the pass. Keyboard and Xbox apply the saved endpoints, including brake EPA during automatic braking. Flysky uses the transmitter’s processed input and skips the local endpoints. The automatic command at 7 m requests full braking from the ESC on a Flysky launch. USB input does not expose the transmitter’s programmed endpoint values. Changing controllers or losing USB acquisition leaves the original policy in place.
@@ -185,6 +189,8 @@ The comparison shows the launch controller and flags a change during a pass or a
 The comparison opens after a pass. **Edit Setup** returns to Power. Change just the pinion to 26T, then repeat. Restore 25T for the brake tests and match the 7 m speed within 0.05 m/s. The table flags differing grip, speeds, test modes and multiple changes. Leaving with **E** records an interrupted pass. An excursion or insufficient stopping room gives a partial result. **Clear Comparison** removes the two local results in `PowerPass.sav`.
 
 Run `Tests/b74_power.cpp` with C++17, the `ClubCircuit.Carpet.Powertrain` automation check and `Tests/b74_power.py` with `-CarpetTest -BoardFixture`. Include `-FlyskyFixture` for a simulated USB disconnect during braking. Add `-PowerReopen` in a fresh process to verify persistence. The first run resets only the board and comparison test slots.
+
+Run `Tests/b74_straight.py` with `-CarpetTest -BoardFixture -FlyskyFixture` for five stock passes per input and throttle level (25%, 50%, 75%, 100%), plus a throttle release at 3 m. It uses W with local throttle EPA and a simulated Flysky trigger. It checks lateral displacement at 1, 3, 5, 7 and 10 m against a 5 cm limit. The test uses the board, comparison and radio fixture files.
 
 ### Front inner studs
 

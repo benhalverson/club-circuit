@@ -53,6 +53,7 @@ private:
     friend class SStandOverlay;
     friend class ACarpetEditor;
     void AttachPlayer(APlayerController* Player);
+    void ReserveViewShortcuts(bool bReserve);
     void ChangePawn(APawn* Pawn);
     void Track(const FVector& Chassis, float DeltaSeconds);
     void ToggleView();
@@ -87,4 +88,6 @@ private:
     bool bDisabledUnlitShortcut = false;
     bool bDisabledPageUpShortcut = false;
     bool bDisabledPageDownShortcut = false;
+    bool bDisabledLitShortcut = false;
+    bool bDisabledDetailLightingShortcut = false;
 };

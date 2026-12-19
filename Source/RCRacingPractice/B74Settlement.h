@@ -3,6 +3,17 @@
 
 namespace B74
 {
+// Return a draft for the board to settle before accepting it. Keep installed
+// shocks, ballast and electronics, including the driver's endpoint settings.
+inline Setup FactoryAlignment(Setup draft)
+{
+    const SuspensionSetup reference;
+    for (int i=0;i<4;++i) draft.suspension.corner[i]=reference.corner[i];
+    for (int i=0;i<2;++i) draft.suspension.front[i]=reference.front[i];
+    draft.innerHole=false;
+    return draft;
+}
+
 // B74 wheel assets give 382.9 cN at 4.786 mm compression. Position
 // the free seat at full droop and refer the wheel rate to each shock.
 constexpr double Droop=9, Bump=7, WheelRate=.8, Weight=1.62*9.8;
