@@ -6,6 +6,44 @@ using namespace B74;
 int main()
 {
     {
+        // Equal ride heights can hide diagonal preload and a shifted neutral.
+        Setup car;
+        car.innerHole=true;
+        car.leftEPA=92;
+        car.power.gear.pinion=24;
+        car.power.weights[0].grams=5;
+        car.power.weights[0].x=-40;
+        car.tires[0].glued=true;
+        car.drivetrain.axle[0].oil=20;
+        car.drivetrain.axle[1].oil=30;
+        car.suspension.shocks[0].oil=35;
+        car.suspension.shocks[0].stroke=30;
+        car.suspension.front[0].washers=3;
+        car.suspension.front[1].washers=2;
+        car.suspension.corner[0]={1.226914,64.566565};
+        car.suspension.corner[1]={.497251,64.233501};
+        car.suspension.corner[2]={0,65.902085};
+        car.suspension.corner[3]={1.032554,65.742071};
+        Reading before,after;
+        assert(Settle(car,before));
+        assert(std::abs(before.height[0]-before.height[1])<.02);
+        assert(before.load[0]-before.load[1]>.5);
+        assert(before.pose.front[0].yaw+before.pose.front[1].yaw>.5);
+        const auto aligned=FactoryAlignment(car);
+        assert(Settle(aligned,after));
+        assert(car.innerHole && car.suspension.front[0].washers==3);
+        assert(!aligned.innerHole && aligned.leftEPA==92);
+        assert(aligned.power.gear.pinion==24 && aligned.power.weights[0].grams==5);
+        assert(aligned.tires[0].glued && aligned.drivetrain.axle[1].oil==30);
+        assert(aligned.suspension.shocks[0].oil==35 && aligned.suspension.shocks[0].stroke==30);
+        for (int i=0;i<2;++i)
+        {
+            assert(aligned.suspension.front[i].washers==0);
+            assert(std::abs(after.pose.front[i].yaw)<.1);
+            assert(std::abs(after.load[i*2]-after.load[i*2+1])<.05);
+        }
+    }
+    {
         Setup car;
         Reading a,b;
         assert(Settle(car,a));

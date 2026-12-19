@@ -51,6 +51,16 @@ UEnhancedInputLocalPlayerSubsystem* ADriverStand::InputSystem() const
         Controller->GetLocalPlayer()) : nullptr;
 }
 
+void ADriverStand::ReserveViewShortcuts(bool bReserve)
+{
+    // Keep PIE's debug view modes from changing the track and setup board materials.
+    UPlayerInput* Input = Controller->PlayerInput;
+    ReserveShortcut(Input, EKeys::F1, TEXT("viewmode wireframe"), bReserve, bDisabledWireframeShortcut);
+    ReserveShortcut(Input, EKeys::F2, TEXT("viewmode unlit"), bReserve, bDisabledUnlitShortcut);
+    ReserveShortcut(Input, EKeys::F3, TEXT("viewmode lit"), bReserve, bDisabledLitShortcut);
+    ReserveShortcut(Input, EKeys::F4, TEXT("viewmode lit_detaillighting"), bReserve, bDisabledDetailLightingShortcut);
+}
+
 void ADriverStand::AttachPlayer(APlayerController* Player)
 {
     Controller = Player;
@@ -82,8 +92,7 @@ void ADriverStand::AttachPlayer(APlayerController* Player)
     Shortcuts->MapKey(Edit, EKeys::F2);
     Input->BindAction(View, ETriggerEvent::Started, this, &ADriverStand::ToggleView);
     Input->BindAction(Edit, ETriggerEvent::Started, this, &ADriverStand::ToggleSettings);
-    ReserveShortcut(Player->PlayerInput, EKeys::F1, TEXT("viewmode wireframe"), true, bDisabledWireframeShortcut);
-    ReserveShortcut(Player->PlayerInput, EKeys::F2, TEXT("viewmode unlit"), true, bDisabledUnlitShortcut);
+    ReserveViewShortcuts(true);
 
     AdjustmentKeys = NewObject<UInputMappingContext>(this);
     UInputAction* Move = NewObject<UInputAction>(AdjustmentKeys);
@@ -302,8 +311,7 @@ void ADriverStand::EndPlay(const EEndPlayReason::Type Reason)
     {
         if (bEditing) ToggleSettings();
         if (auto* System = InputSystem()) System->RemoveMappingContext(Shortcuts);
-        ReserveShortcut(Controller->PlayerInput, EKeys::F1, TEXT("viewmode wireframe"), false, bDisabledWireframeShortcut);
-        ReserveShortcut(Controller->PlayerInput, EKeys::F2, TEXT("viewmode unlit"), false, bDisabledUnlitShortcut);
+        ReserveViewShortcuts(false);
         Controller->bAutoManageActiveCameraTarget = bPreviousAutoCamera;
         if (Controller->GetPawn()) Controller->SetViewTarget(Controller->GetPawn());
     }

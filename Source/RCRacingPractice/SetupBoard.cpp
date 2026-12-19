@@ -6,10 +6,13 @@
 #include "StandOverlay.h"
 #include "Materials/MaterialInterface.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
@@ -122,6 +125,16 @@ public:
         return true;
     }
 
+    FString AlignmentReadout() const
+    {
+        const auto& Loads=Current.load;
+        const double Total=Loads[0]+Loads[1]+Loads[2]+Loads[3];
+        const double Cross=Total>0 ? 100.*(Loads[1]+Loads[2])/Total : 0.;
+        const auto& Front=Current.pose.front;
+        return FString::Printf(TEXT("At neutral (+ right)    FL %+.2f°    FR %+.2f°\nCross weight (FR + RL) %.1f%%    %s horn"),
+            Front[0].yaw,Front[1].yaw,Cross,Draft.innerHole?TEXT("Inner"):TEXT("Outer"));
+    }
+
     FString PowerReadout() const
     {
         const auto& P=Draft.power;
@@ -146,6 +159,7 @@ public:
         FVector Target=Bench+Pan+FVector(0,0,4.5)-Rotation.RotateVector(FVector::RightVector)*Span*PanelFraction*.5;
         Camera->GetCameraComponent()->SetFieldOfView(FMath::RadiansToDegrees(2*FMath::Atan(Span/180)));
         Camera->SetActorLocationAndRotation(Target+Direction*90,Rotation);
+        if (PC->GetViewTarget()!=Camera.Get()) PC->SetViewTarget(Camera.Get());
         PC->UpdateCameraManager(0);
     }
 
@@ -153,7 +167,12 @@ public:
     {
         SCompoundWidget::Tick(G,Now,Delta);
         const FVector2f Size(G.GetLocalSize());
-        if (ViewSize!=Size)
+        if (!PC.IsValid() || !Camera.IsValid()) return;
+        // A late stand update can replace the view after F3. Paused worlds
+        // may also retain the old camera pose until explicitly refreshed.
+        const auto* Manager=PC->PlayerCameraManager.Get();
+        if (ViewSize!=Size || PC->GetViewTarget()!=Camera.Get() ||
+            (Manager && !Manager->GetCameraLocation().Equals(Camera->GetActorLocation(),1.)))
         {
             ViewSize=Size;
             Aim();
@@ -533,6 +552,12 @@ public:
             if (Editor.IsValid()) Editor->PowertrainTest(Mode);
         });
         Button(Actions,TEXT("Edit Setup"),[this]{SelectPage(1);});
+        Text([this]{return AlignmentReadout();},BoardMint,14);
+        Button(Row(),TEXT("Preview factory alignment"),[this]{
+            if (ApplyPower(B74::FactoryAlignment(Draft)))
+                Notice=TEXT("Factory alignment in draft. Cancel to discard.");
+        });
+        Text([]{return TEXT("Resets collars, camber links and front studs. Uses the outer horn. Starting a pass saves the draft.");},FLinearColor::White,14);
         Button(Row(),TEXT("Clear Comparison"),[this]{
             if (!Editor->Comparison->Clear()) Notice=TEXT("Could not clear saved comparison");
             else
@@ -579,7 +604,7 @@ public:
     virtual bool SupportsKeyboardFocus() const override { return true; }
     virtual FReply OnKeyDown(const FGeometry&,const FKeyEvent& Event) override
     {
-        if (Event.GetKey()==EKeys::F3 && Editor.IsValid()) Editor->CloseBoard(false);
+        if (Event.GetKey()==EKeys::F3 && !Event.IsRepeat() && Editor.IsValid()) Editor->CloseBoard(false);
         return FReply::Handled();
     }
 
@@ -788,10 +813,13 @@ bool ACarpetEditor::OpenBoard()
     Lens->SetConstraintAspectRatio(false);
     Lens->bOverrideAspectRatioAxisConstraint=true;
     Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
-    Player->SetViewTarget(Board->Camera.Get());
     Overlay->SetVisibility(EVisibility::Collapsed);
     if (Stand && Stand->Overlay) Stand->Overlay->SetVisibility(EVisibility::Collapsed);
     GetWorld()->GetGameViewport()->AddViewportWidgetContent(Board.ToSharedRef(),80);
+    // UI-only focus takes the key-up. Release just the opening shortcut so
+    // rebuilding the driving mappings cannot start a second F3 action.
+    if (Player->IsInputKeyDown(EKeys::F3))
+        Player->PlayerInput->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F3,IE_Released,0.f,1));
     Player->SetInputMode(FInputModeUIOnly().SetWidgetToFocus(Board).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
     Board->Refresh();
     Board->Aim();
