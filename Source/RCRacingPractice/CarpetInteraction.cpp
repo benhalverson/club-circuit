@@ -269,24 +269,23 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
 {
     if (Editor.IsValid() && !Editor->Stand && Editor->ViewWidth > 0)
     {
-        using V = FVector2D;
         const auto& Layout = Editor->Layout;
         const auto& Geometry = Editor->Geometry;
-        const V Size = G.GetLocalSize();
+        const FVector2D Size = G.GetLocalSize();
         const double Scale = Size.X / Editor->ViewWidth;
-        auto Screen = [&](V P) { return FVector2f((P - Editor->Pan) * Scale + Size * .5); };
-        auto Line = [&](const TArray<V>& Points, FLinearColor Color, float Weight) {
+        auto Screen = [&](FVector2D P) { return FVector2f((P - Editor->Pan) * Scale + Size * .5); };
+        auto Line = [&](const TArray<FVector2D>& Points, FLinearColor Color, float Weight) {
             if (Points.Num() < 2) return;
             TArray<FVector2f> Vertices;
             for (auto P : Points) Vertices.Add(Screen(P));
             FSlateDrawElement::MakeLines(Out, Layer, G.ToPaintGeometry(), Vertices, ESlateDrawEffect::None, Color, true, Weight);
         };
-        auto Dot = [&](V P, FLinearColor Color, float Radius) {
+        auto Dot = [&](FVector2D P, FLinearColor Color, float Radius) {
             const FVector2f R(Radius, Radius);
             FSlateDrawElement::MakeBox(Out, Layer, G.ToPaintGeometry(R * 2, FSlateLayoutTransform(Screen(P) - R)),
                 FCoreStyle::Get().GetBrush("WhiteBrush"), ESlateDrawEffect::None, Color);
         };
-        const V Half = Layout.Room * .5;
+        const FVector2D Half = Layout.Room * .5;
         double Step = CmPerFoot;
         while (Step * Scale < 7 && FMath::IsFinite(Step * 5)) Step *= 5;
         for (int32 Axis : {0, 1})
@@ -295,12 +294,12 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
             const double Max = FMath::Min(Half[Axis], Editor->Pan[Axis] + Size[Axis] / (2 * Scale));
             for (int32 I = FMath::Max(0, FMath::FloorToInt((Min + Half[Axis]) / Step)); I * Step <= Max + Half[Axis]; ++I)
             {
-                V A = -Half, B = Half;
+                FVector2D A = -Half, B = Half;
                 A[Axis] = B[Axis] = I * Step - Half[Axis];
                 Line({A, B}, FLinearColor(.74f, .86f, 1, I % 5 ? .13f : .36f), I % 5 ? .65f : 1.f);
             }
         }
-        const V Corner(Half.X, -Half.Y);
+        const FVector2D Corner(Half.X, -Half.Y);
         Line({-Half, Corner, Half, -Corner, -Half}, FLinearColor::White, 1.6f);
         const FLinearColor Colors[] = {{.15f, .84f, 1}, {1, .48f, .10f}, {.34f, 1, .46f}};
         ++Layer;
@@ -310,7 +309,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
             Line(Geometry.Paths[K].Points, Colors[K], Active ? 2.5f : 1.2f);
             for (int32 I = 0; I < Geometry.Paths[K].Handles.Num(); ++I)
             {
-                const V P = Geometry.Paths[K].Handles[I];
+                const FVector2D P = Geometry.Paths[K].Handles[I];
                 Dot(P, FLinearColor::Black, Active ? 6 : 4);
                 Dot(P, Active && Selected == I ? FLinearColor::Yellow : Colors[K], Active ? 5 : 3);
             }
@@ -320,9 +319,9 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
                 B.IsDot() ? FLinearColor::Green : FLinearColor::White;
             if (B.IsDot())
             {
-                TArray<V> Circle;
+                TArray<FVector2D> Circle;
                 for (int32 I = 0; I <= 24; ++I)
-                    Circle.Add(B.Position + V(CarpetRail::DotRadius, 0).GetRotated(I * 15.));
+                    Circle.Add(B.Position + FVector2D(CarpetRail::DotRadius, 0).GetRotated(I * 15.));
                 Line(Circle, Color, 2);
                 Dot(B.Position, Color, 3);
             }
@@ -356,7 +355,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
                 Chosen ? FLinearColor::Yellow : FLinearColor(.46f, .75f, 1.f);
             for (const auto& Box : Shape.Ramps)
             {
-                const V X = Box.Forward * Box.Half.X, Y = Box.Side() * Box.Half.Y;
+                const FVector2D X = Box.Forward * Box.Half.X, Y = Box.Side() * Box.Half.Y;
                 Line({Box.Center-X-Y,Box.Center+X-Y,Box.Center+X+Y,Box.Center-X+Y,Box.Center-X-Y}, Color, Chosen ? 3 : 2);
             }
             for (double Peak : {0., J.Profile.Gap})
@@ -377,7 +376,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         {
             const auto Pose = Editor->SectionPose();
             const auto Body = CarpetRail::Buggy(Pose);
-            const V P=Body.Center, A=Body.Forward*Body.Half.X, B=Body.Side()*Body.Half.Y;
+            const FVector2D P=Body.Center, A=Body.Forward*Body.Half.X, B=Body.Side()*Body.Half.Y;
             const FLinearColor Ink = FJumpValidation::PoseError(Layout,Pose).IsEmpty() ?
                 FLinearColor(.48f,.72f,1.f) : FLinearColor::Red;
             Line({P-A-B,P+A-B,P+A+B,P-A+B,P-A-B}, Ink, 2);
@@ -386,26 +385,26 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         if (Editor->TimingLoop)
         {
             const auto& Gate = Editor->TimingLoop.GetValue();
-            const V Dir = Gate.Forward, Side(-Dir.Y, Dir.X), Tip = Gate.Center + Dir*60;
+            const FVector2D Dir = Gate.Forward, Side(-Dir.Y, Dir.X), Tip = Gate.Center + Dir*60;
             const FLinearColor Ink(1.f,.36f,.86f);
             Line({Gate.Line.Left,Gate.Line.Right}, Ink, 4);
             Line({Gate.Center,Tip,Tip-Dir*18+Side*14,Tip,Tip-Dir*18-Side*14}, Ink, 3);
         }
         if (Layout.Sketch.bHasStart)
         {
-            const V P = Layout.Sketch.Start;
+            const FVector2D P = Layout.Sketch.Start;
             const auto Body = CarpetRail::Buggy(Layout.Sketch);
             const auto Dir = Body.Forward, Side = Body.Side();
             const auto A = Dir * Body.Half.X + Side * Body.Half.Y, B = Dir * Body.Half.X - Side * Body.Half.Y;
             const auto Color = (Editor->DriveCheck.bStartBlocked || Editor->JumpCheck.bStartBlocked) ? FLinearColor::Red : FLinearColor::Yellow;
             Line({P-A, P-B, P+A, P+B, P-A}, Color, 2);
-            const V Tip = P + Dir * 38;
+            const FVector2D Tip = P + Dir * 38;
             Line({P, Tip, Tip - Dir*9 + Side*7, Tip, Tip - Dir*9 - Side*7}, Color, 2);
         }
         ++Layer;
-        for (V P : Geometry.Conflicts)
+        for (FVector2D P : Geometry.Conflicts)
         {
-            const V A = V(8, 8) / Scale, B = V(8, -8) / Scale;
+            const FVector2D A = FVector2D(8, 8) / Scale, B = FVector2D(8, -8) / Scale;
             Line({P-A, P+A}, FLinearColor::Red, 3);
             Line({P-B, P+B}, FLinearColor::Red, 3);
         }
