@@ -150,7 +150,31 @@ Every edit rebalances the four corners. Ride heights are in millimetres at the u
 
 From the layout editor, **Save Setup** stores the complete setup in `B74Board.sav` and returns to the editor, even on a blank layout. Version 4 reads versions 1–3 with the original Pin Swag and Mezzo tires. Version 3 retains saved powertrain settings. Earlier versions receive the Nor-Cal powertrain defaults. The next drive uses that setup. **Save & Drive** also starts a drive at a clear start pose. During a drive, use **F3** and **Save & Drive** to apply the changes on a fresh start. **Cancel** discards unsaved edits.
 
-The Fusion pivots, shock motion ratios, tire inclination and a force balance at the current mass and center of mass determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The suspension model keeps the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
+The Fusion pivots, shock motion ratios, tire inclination and a force balance at the current mass and center of mass determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The default suspension retains the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
+
+### Geometry and alignment
+
+Open **F3 → Geometry** to inspect the car with the shell off. Choose **Front** or **Rear**. **Both** displays the left value and writes the entered value to both sides. Choose **Left** or **Right** for an asymmetric setup. A marker selects one side and scrolls to the corresponding control. **I/O** mark the inner and outer camber mounts, **R/P** mark the rack and steering plate, and **A–D** mark the arm blocks.
+
+The readout compares the last two settled poses. WB is the distance between axle midpoints. Track is wheel-center spacing. Roll center is the average of the two projected heights. Toe is positive inward on either side. Front toe trim changes the reference tie length, so the measured neutral toe can also change with rack position and suspension travel. Caster is the inclination of the solved kingpin in side view, which includes the installed chassis geometry in addition to the block angle. Check height and camber again after moving a mount. Use **Suspension** to adjust collars or links and **Shocks** for the shock holes.
+
+| Setting | How to enter it |
+|---|---|
+| Arm inserts | Each block uses a 5 × 5 grid. Enter −2 through +2 from center for each axis. Positive is outboard or up, mirrored by side. |
+| Shim and rear hub | Enter displacement from Fusion in mm. Positive moves forward. |
+| Wheel hex and axle | Enter width in mm and axle location 0–3. The reference is 5 mm front, 6 mm rear and location 3. |
+| Camber links | Front uses columns 1–2 and rows 0–2 from the top, sharing the original stud controls. Rear inner and outer holes count from 1. Reverse changes the direction of a spacer stack. |
+| Steering | Select rack hole 1 or 2 and enter plate offset, rack and plate stacks in mm. |
+| Anti-roll bar | Enter diameter in mm, 0 to remove, or ? for the original Chaos demand. |
+| Hardware | Enter part IDs for arms, towers, blocks, rack, plate and axle type. These labels and diff height are saved for comparison only. Set the physical offsets separately. |
+
+**Save A/B** stores geometry including the front studs. **Load A/B** applies only those settings to the draft. **Fusion geometry** resets those same fields. **Save & Drive** commits the whole car. Board save version 7 reads v1–6 using their original links, collars and studs with the new settings at Fusion defaults. Earlier practice reports leave unrecorded geometry blank.
+
+**Island 2024** applies geometry from [Jovy Levin’s June 9 B74.2 sheet](https://img2.associatedelectrics.com/pdf/cars_and_trucks/RC10B74.2/setup_sheets/B74_2_2024_Levin_JC_Summer_Carpet.pdf). It keeps the existing rear toe trim, collars, camber-link lengths, shock packages, tires and electronics. The sheet’s 11 mm ride height and −2° camber are comparison targets. The preset does not force those readings. Use **Cancel** to discard a preview.
+
+The 0.5 mm insert pitch, 40 mm block span, unmeasured hole offsets and rear arm/hub displacements are provisional. The bar model assumes equal material and lever length, scaling the existing front and rear demand by the fourth power of diameter relative to 1.7 and 1.9 mm respectively. The simulation still limits transfer to supported wheel loads. Neither flex nor driveshaft losses are inferred from part numbers.
+
+Run the standalone C++17 test in `Tests/b74_geometry.cpp`. With `-CarpetTest -BoardFixture`, `Tests/b74_geometry.py` exercises both geometry slots, invalid values, saved readings, rear steering and the Island preset through alternating turns in PIE. Add `-GeometryMatrix` to `Tests/b74_corner.py` for the same 60 FPS Nor-Cal approach with stock geometry, rear toe, front bar removed and a heavier front bar. These tests reset test slots only.
 
 ### Carpet tires
 
@@ -178,7 +202,7 @@ The 95.8 × 46.5 × 19.8 mm Cayote 2S LCG pack defaults to the position of Fusio
 
 If the car pulls with the steering centered, check the signed front wheel angles and cross weight on **Test**. Positive angles point right. Cross weight is the share of the static load carried by the front right and rear left tires. Matching ride heights can still leave the diagonals uneven.
 
-**Preview factory alignment** restores all four collars and camber link lengths, the front stud holes and spacers, and the outer servo horn in the draft. It keeps the fitted shocks, tires, ballast, powertrain and endpoint settings. **Cancel** discards the draft. **Start / Repeat Pass** saves it over the current setup.
+**Preview factory alignment** restores all four collars and camber link lengths, the Fusion geometry including stud holes and spacers, and the outer servo horn in the draft. It keeps the fitted shocks, tires, ballast, powertrain and endpoint settings. **Cancel** discards the draft. **Start / Repeat Pass** saves it over the current setup.
 
 Select **Test**, choose **Accel**, **Brake** or **Coast**, then **Start / Repeat Pass**. This saves the draft and loads the existing Nor-Cal straight while retaining the layout. Let the buggy settle, then drive straight from rest. Acceleration ends at 10 m. Brake and coast take over longitudinal input at the first physics sample across 7 m. The clock interpolates marker crossings and the 0.05 m/s stop threshold using the elapsed physics interval. Peak RPM records the highest motor speed reported by the Chaos engine. The simulation uses the flat runoff past the 10 m stripe. Use less throttle if you reach the end wall before stopping.
 

@@ -10,7 +10,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FB74SaveTest,"ClubCircuit.Carpet.Powertrain",
 
 bool FB74SaveTest::RunTest(const FString& Parameters)
 {
-    for (int Version:{1,2,3,4,5,6})
+    for (int Version:{1,2,3,4,5,6,7})
     {
         auto* Save=NewObject<UB74BoardSave>();
         Save->Version=Version;
@@ -44,6 +44,9 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
             F.cupName=R.cupName="Schumacher Cougar Laydown";
             Stock.drivetrain.axle[0].oil=12.5;
             Stock.drivetrain.axle[1].oil=200;
+            Stock.suspension.geometry.wheel[3].toe=1.25;
+            Stock.suspension.geometry.wheel[0].reverseOuter=true;
+            Stock.suspension.geometry.hardware[1].arm="#92298";
             Save->CapturePower(Stock);
             for (const auto& Field:B74Fields(Stock))
                 if (int32(Field.Group())>Version) Save->Power.Remove(Field.Key);
@@ -54,6 +57,9 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
         auto* Loaded=Cast<UB74BoardSave>(UGameplayStatics::LoadGameFromMemory(Bytes));
         B74::Setup S;
         if (!TestTrue(TEXT("Migrate board"),Loaded && Loaded->Restore(S))) return false;
+        TestTrue(TEXT("Geometry migration"),S.suspension.geometry.wheel[3].toe==(Version>=7?1.25:0) &&
+            S.suspension.geometry.wheel[0].reverseOuter==(Version>=7) &&
+            S.suspension.geometry.hardware[1].arm==(Version>=7?"#92298":"Kit"));
         TestTrue(TEXT("Retain steering"),S.leftEPA==91 && S.rightEPA==87 && S.innerHole);
         TestTrue(TEXT("Retain links and collars"),S.suspension.corner[0].length==Save->Links[0] &&
             S.suspension.corner[3].collar==.25);
@@ -76,8 +82,8 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
                 Front.cupName=="Schumacher Cougar Laydown" && Rear.cupName==Front.cupName);
         }
         auto Snapshot=B74Snapshot(S);
-        TestEqual(TEXT("K front"),Snapshot.FindRef(TEXT("Front diff oil")),FString(Version==6?TEXT("12.5K"):TEXT("?")));
-        TestEqual(TEXT("K rear"),Snapshot.FindRef(TEXT("Rear diff oil")),FString(Version==6?TEXT("200K"):TEXT("?")));
+        TestEqual(TEXT("K front"),Snapshot.FindRef(TEXT("Front diff oil")),FString(Version>=6?TEXT("12.5K"):TEXT("?")));
+        TestEqual(TEXT("K rear"),Snapshot.FindRef(TEXT("Rear diff oil")),FString(Version>=6?TEXT("200K"):TEXT("?")));
         TestEqual(TEXT("No center fluid on decoupled car"),Snapshot.FindRef(TEXT("Center diff oil")),FString(TEXT("N/A")));
         if (Version<4)
             TestTrue(TEXT("Legacy tire defaults"),S.tires[0].tread==B74::Tread::PinSwag &&

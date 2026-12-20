@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include "B74Geometry.h"
 #include "B74Power.h"
 #include "B74Drivetrain.h"
 #include "B74Tires.h"
@@ -110,9 +111,9 @@ struct Shock
         if (rear) { s.diameter=1.8; s.oil=32.5; s.freeLength=35; s.external=4; s.stroke=28; s.eyelet=0; s.arm=2; }
         return s;
     }
-    Geometry Anchors(int i) const
+    Geometry Anchors(int i) const { return Anchors(i,Suspension(i)); }
+    Geometry Anchors(int i,Geometry g) const
     {
-        auto g=Suspension(i);
         const double side=i%2?1.:-1.;
         g.top=g.top+Y*(side*(tower-2)*2.5);
         g.foot=g.foot+Y*(side*(arm-(i<2?1:2))*3.);
@@ -130,6 +131,7 @@ struct SuspensionSetup
     Shock shocks[2]={Shock::Stock(false),Shock::Stock(true)};
     Mounting front[2];
     Adjusters corner[4];
+    GeometryPackage geometry;
     SuspensionSetup()
     {
         for (int i=0;i<4;++i)
@@ -138,7 +140,94 @@ struct SuspensionSetup
             corner[i].length=(g.upper-g.base).Length();
         }
     }
-    Point Mount(int i) const { return Suspension(i).base+(i<2?front[i].Offset():Point{}); }
+    // Provisional 0.5 mm grid pitch and 40 mm block span. Preserve the
+    // original hinge axis exactly when both inserts are centered.
+    Point Insert(int i,bool forward) const
+    {
+        const auto& w=geometry.wheel[i];
+        auto m=forward?w.forward:w.aft;
+        return {0,(i%2?.5:-.5)*m.out,.5*m.up};
+    }
+    Point Shift(int i) const
+    {
+        return (Insert(i,true)+Insert(i,false))*.5+X*geometry.wheel[i].shim;
+    }
+    double PinYaw(int i) const
+    {
+        return std::atan2(Insert(i,true).y-Insert(i,false).y,40.)/Rad;
+    }
+    Geometry Resolve(int i) const
+    {
+        auto g=Suspension(i);
+        const auto& w=geometry.wheel[i];
+        const double side=i%2?1.:-1.;
+        const auto shift=Shift(i);
+        g.hinge=g.hinge+shift;
+        g.lower=g.lower+shift;
+        g.foot=g.foot+shift;
+        const auto delta=Insert(i,true)-Insert(i,false);
+        if (delta.Dot(delta)>0) g.pin=(g.pin+delta*(1./40)).Unit();
+        g.center=g.center+Y*(side*(w.hex-(i<2?5:6)))+Z*(w.axle-3)+X*w.hub;
+        // Unmeasured rows use provisional pitch. A reversed ball stud
+        // places the spacer stack on the opposite face of the mount.
+        g.upper=g.upper+Y*(side*(w.outer-1)*2)+X*((w.reverseOuter?-1.:1.)*w.outerSpace);
+        return g;
+    }
+    Point Mount(int i) const
+    {
+        auto base=Suspension(i).base;
+        const auto& w=geometry.wheel[i];
+        if (i<2)
+            return base+front[i].Bore()+StudAxis*((w.reverseInner?-1.:1.)*front[i].washers)
+                +Y*((i?1.:-1.)*(w.inner-1)*2.5);
+        return base+Z*((w.inner-1)*2.5)+X*((w.reverseInner?-1.:1.)*w.innerSpace);
+    }
+    Point RackBall(int i) const
+    {
+        const auto& w=geometry.wheel[i];
+        return Sides[i].inner+X*((w.rackHole-1)*-2.)+Z*((w.reverseRack?1.:-1.)*w.rackSpace);
+    }
+    Point PlateBall(int i) const
+    {
+        const auto& w=geometry.wheel[i];
+        return Sides[i].outer-X*geometry.plateOffset+Z*((w.reversePlate?-1.:1.)*w.plateSpace);
+    }
+    void ResetGeometry()
+    {
+        geometry={};
+        for (auto& m:front) m={};
+    }
+    // June 9, 2024 Island Speedway. Only suspension hardware is copied.
+    // The sheet leaves rear toe unspecified. Preserve the current trim.
+    void IslandGeometry()
+    {
+        auto& g=geometry;
+        g.hardware[0]={"#92328 FT gullwing","Kit","CVA","#92121","#92122",1.7,2};
+        g.hardware[1]={"#92298 FT carbon","Kit","CVA","#92260 LRC","#92261 LRC",1.9,3};
+        g.rack="Kit";
+        g.plate="#92376 FT +2";
+        g.plateOffset=2;
+        for (int i=0;i<2;++i)
+        {
+            front[i]={0,0};
+            auto& f=g.wheel[i];
+            f={};
+            f.shim=.5;
+            f.forward=f.aft={-2,0};
+            f.rackSpace=1;
+            auto& r=g.wheel[i+2];
+            // Forward arms and rearward hub are modeled as opposing 1 mm shifts.
+            const double toe=r.toe;
+            r={};
+            r.toe=toe;
+            r.hex=6;
+            r.shim=1;
+            r.hub=-1;
+            r.forward={2,2};
+            r.aft={-2,-2};
+            r.outerSpace=2;
+        }
+    }
 };
 
 struct Setup
@@ -213,12 +302,17 @@ inline bool Swing(const Geometry& g,double mm,Rotation& arm)
 
 inline bool Carrier(Upright& u,const SuspensionSetup& setup,int i,double mm,double& error)
 {
-    auto g=Suspension(i);
+    auto g=setup.Resolve(i);
     if (!Swing(g,mm,u.arm)) return false;
-    u.travel=u.arm.Move(g.lower)-g.lower;
-    u.camber={g.lower,g.pin};
+    u.travel=u.arm.Move(g.lower)-g.lower+setup.Shift(i);
+    u.camber={g.lower-setup.Shift(i),g.pin};
     if (!Close(u.camber,g.upper,setup.Mount(i)-u.travel,setup.corner[i].length,error)) return false;
     u.center=u.Carrier(g.center);
+    if (i>=2)
+    {
+        u.yaw=setup.PinYaw(i)+(i%2?-1.:1.)*setup.geometry.wheel[i].toe;
+        u.steer={u.center,Z,u.yaw};
+    }
     return true;
 }
 
@@ -245,10 +339,17 @@ inline bool Solve(Pose& p,const Calibration& cal,bool inner,double angle,double 
         auto& u=p.front[i];
         if (!Carrier(u,setup,i,i?rightMM:leftMM,p.error) ||
             !Carrier(p.rear[i],setup,i+2,i?rearRight:rearLeft,p.error)) return false;
-        u.inner=p.Rack(s.inner);
-        u.steer={u.Carrier(s.kingpin),u.camber.Vector(Point{-.30573,0,1}.Unit())};
-        if (!Close(u.steer,u.Carrier(s.outer),u.inner,cal.tie[i],p.error)) return false;
-        u.center=u.Hub(s.center);
+        const auto& w=setup.geometry.wheel[i];
+        const auto king=Rotation{{},Y,9-w.caster}.Vector(Point{-.30573,0,1}.Unit());
+        const auto outer=setup.PlateBall(i);
+        u.inner=p.Rack(setup.RackBall(i));
+        u.steer={u.Carrier(s.kingpin),u.camber.Vector(king)};
+        // Toe trim changes tie length at the reference pose. Keep that
+        // length fixed during suspension movement and rack travel.
+        const Rotation trim{s.kingpin,king,(i?-1.:1.)*w.toe+setup.PinYaw(i)};
+        const double length=cal.tie[i]+((trim.Move(s.outer)-s.inner).Length()-(s.outer-s.inner).Length());
+        if (!Close(u.steer,u.Carrier(outer),u.inner,length,p.error)) return false;
+        u.center=u.Hub(setup.Resolve(i).center);
         Point axle=u.steer.Vector(u.camber.Vector(Y));
         u.yaw=std::atan2(-axle.x,axle.y)/Rad;
         if (!std::isfinite(u.yaw)) return false;

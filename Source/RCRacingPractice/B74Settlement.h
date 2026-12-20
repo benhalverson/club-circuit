@@ -9,7 +9,7 @@ inline Setup FactoryAlignment(Setup draft)
 {
     const SuspensionSetup reference;
     for (int i=0;i<4;++i) draft.suspension.corner[i]=reference.corner[i];
-    for (int i=0;i<2;++i) draft.suspension.front[i]=reference.front[i];
+    draft.suspension.ResetGeometry();
     draft.innerHole=false;
     return draft;
 }
@@ -27,9 +27,9 @@ inline double Ratio(const Geometry& g,const Rotation& arm)
 // Travel is bounded by the original wheel trace. Added limiters shorten
 // that envelope, expressed at the wheel via the fitted motion ratio.
 struct ShockRange { double low,high; };
-inline ShockRange Limits(int i,const Shock& s)
+inline ShockRange Limits(int i,const Shock& s,const SuspensionSetup* setup=nullptr)
 {
-    auto g=s.Anchors(i);
+    auto g=setup?s.Anchors(i,setup->Resolve(i)):s.Anchors(i);
     Rotation reference;
     Swing(g,-4,reference);
     double ratio=std::abs(Ratio(g,reference));
@@ -44,9 +44,9 @@ struct ShockStop
     double travel,overrun;
     bool extended,bottom;
 };
-inline ShockStop Constrain(int i,const Shock& shock,double trace,double fitted)
+inline ShockStop Constrain(int i,const Shock& shock,double trace,double fitted,const SuspensionSetup* setup=nullptr)
 {
-    const auto limits=Limits(i,shock);
+    const auto limits=Limits(i,shock,setup);
     return {std::clamp(fitted,limits.low,limits.high),std::max(0.,fitted-limits.high),
         limits.low>-Droop && fitted<limits.low,trace>=Bump-.05 || fitted>=limits.high-.05};
 }
@@ -60,9 +60,9 @@ inline double AutoRate(int i)
     return WheelRate/(ratio*ratio);
 }
 
-inline double Spring(int i,double travel,double collar,const Shock& s)
+inline double Spring(int i,double travel,double collar,const Shock& s,const SuspensionSetup* setup=nullptr)
 {
-    auto g=s.Anchors(i);
+    auto g=setup?s.Anchors(i,setup->Resolve(i)):s.Anchors(i);
     Rotation current,freeSeat;
     if (!Swing(g,travel,current) || !Swing(g,-Droop,freeSeat)) return 0;
     double compression=(g.top-freeSeat.Move(g.foot)).Length()-(g.top-current.Move(g.foot)).Length();
@@ -141,8 +141,8 @@ inline bool Settle(const Setup& s,Reading& r)
             const auto& wheel=r.pose.Wheel(i);
             auto patch=Contact(wheel,normal);
             const auto& shock=s.suspension.shocks[i/2];
-            const auto range=Limits(i,shock);
-            r.load[i]=Spring(i,r.travel[i],s.suspension.corner[i].collar,shock);
+            const auto range=Limits(i,shock,&s.suspension);
+            r.load[i]=Spring(i,r.travel[i],s.suspension.corner[i].collar,shock,&s.suspension);
             vertical+=r.load[i];
             pitch+=r.load[i]*(patch.x-mass.center.x);
             roll+=r.load[i]*(patch.y-mass.center.y);
@@ -169,7 +169,7 @@ struct LoadPath
 };
 inline LoadPath Reaction(int i,const SuspensionSetup& setup,const Upright& wheel)
 {
-    auto g=Suspension(i);
+    auto g=setup.Resolve(i);
     auto line=[](Point a,Point b) {
         return Point{a.y,a.z,1}.Cross({b.y,b.z,1});
     };

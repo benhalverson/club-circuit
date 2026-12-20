@@ -336,13 +336,14 @@ void UB74PresentationComponent::PoseRig(const B74::Pose& P,const B74::Suspension
         {
             Set(I?TEXT("Caster_FR"):TEXT("Caster_FL"),Rigid(P.front[I].camber,P.front[I].travel));
             auto M=Settings.front[I];
-            auto Hole=M.Bore();
-            Set(I?TEXT("Stud_FR"):TEXT("Stud_FL"),FTransform(Cm(M.Offset())));
+            auto Axis=B74::StudAxis*(Settings.geometry.wheel[I].reverseInner?-1.:1.);
+            auto Hole=Settings.Mount(I)-B74::Sides[I].upperBase-Axis*M.washers;
+            Set(I?TEXT("Stud_FR"):TEXT("Stud_FL"),FTransform(Cm(Settings.Mount(I)-B74::Sides[I].upperBase)));
             Set(I?TEXT("Nut_FR"):TEXT("Nut_FL"),FTransform(Cm(Hole)));
             for (int K=0;K<M.washers;++K,++Index)
             {
-                auto Base=B74::Sides[I].upperBase+Hole+B74::StudAxis*(K-4.46);
-                FTransform Ring(FQuat::FindBetweenNormals(FVector::UpVector,Cm(B74::StudAxis)*10),Cm(Base));
+                auto Base=B74::Sides[I].upperBase+Hole+Axis*(K-4.46);
+                FTransform Ring(FQuat::FindBetweenNormals(FVector::UpVector,Cm(Axis)*10),Cm(Base));
                 FTransform Old;
                 if (!Rings->GetInstanceTransform(Index,Old,false)) Rings->AddInstance(Ring);
                 else if (!Ring.Equals(Old)) Rings->UpdateInstanceTransform(Index,Ring,false,true);
@@ -383,25 +384,28 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     const FVector Lever = FVector::VectorPlaneProject(Outer - Inner, Pin);
     const FVector MovedLever = FVector::VectorPlaneProject(Outer + Travel - Inner, Pin);
     const FQuat Swing = FQuat::FindBetweenVectors(Lever, MovedLever);
-    const FTransform ArmPose = Solved ? Rigid(Solved->arm) : Pivot(Inner, Inner, Swing);
+    const int Index=(bFront?0:2)+(Side>0?1:0);
+    const FTransform ArmPose = Solved ? Rigid(Solved->arm,Solved->arm.Vector(Settings.Shift(Index))) : Pivot(Inner, Inner, Swing);
     Arm->SetRelativeTransform(ArmPose);
 
     const FVector Outdrive = bFront ? CAD(26.4, 316., 21.8) : CAD(26.6, 25.8, 19.);
     const double Roll = (Steer.Inverse() * Spin).GetTwistAngle(FVector::RightVector);
     Shaft->SetRelativeTransform(LinkPose(Outdrive, Knuckle, Upright.TransformPosition(Knuckle), Roll * Side));
-    const int Index=(bFront?0:2)+(Side>0?1:0);
     const FVector LinkTip = bFront ? CAD(88.1, 304.4, 42.05) : CAD(87.55, 29.7, 41.3);
     if (Solved)
     {
         const auto G=B74::Suspension(Index);
         FVector Shift=Cm(Settings.Mount(Index)-G.base);
-        auto LinkTransform=LinkPose(Cm(G.base),Cm(G.upper),Cm(Solved->Carrier(G.upper))-Shift);
+        auto LinkTransform=LinkPose(Cm(G.base),Cm(G.upper),Cm(Solved->Carrier(Settings.Resolve(Index).upper))-Shift);
         LinkTransform.AddToTranslation(Shift);
         Link->SetRelativeTransform(LinkTransform);
         if (bFront)
         {
             const auto& S=B74::Sides[Index];
-            Tie->SetRelativeTransform(RigidRod(S.inner,S.outer,Solved->inner,Solved->Hub(S.outer)));
+            const auto RackOffset=Cm(Solved->inner-S.inner);
+            auto TiePose=LinkPose(Cm(S.inner),Cm(S.outer),Cm(Solved->Hub(Settings.PlateBall(Index)))-RackOffset);
+            TiePose.AddToTranslation(RackOffset);
+            Tie->SetRelativeTransform(TiePose);
         }
     }
     else Link->SetRelativeTransform(LinkPose(bFront ? CAD(23.72,301.,31.) : CAD(22.51,33.3,22.8),
@@ -410,9 +414,9 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     const FVector Top = bFront ? CAD(26., 316.65, 60.83) : CAD(33.60, 51.98, 62.74);
     const FVector Bottom = bFront ? CAD(60.9, 333.65, 9.66) : CAD(72.05, 46.44, 8.42);
     const auto& Package=Settings.shocks[Index/2];
-    const auto Anchor=Package.Anchors(Index);
+    const auto Anchor=Package.Anchors(Index,Settings.Resolve(Index));
     const FVector Mount=Cm(Anchor.top);
-    const FVector Foot = ArmPose.TransformPosition(Cm(Anchor.foot));
+    const FVector Foot = ArmPose.TransformPosition(Cm(Anchor.foot-Settings.Shift(Index)));
     const FQuat Lean = FQuat::FindBetweenVectors(Bottom - Top, Foot - Mount);
     const FTransform Barrel = Pivot(Top, Mount, Lean);
     const FTransform Plunger = Pivot(Bottom, Foot, Lean);

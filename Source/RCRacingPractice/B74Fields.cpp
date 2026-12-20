@@ -22,6 +22,7 @@ FString FB74Field::SerializedValue() const
 
 FString FB74Field::Value() const
 {
+    if (Stud) return FString::FromInt(*Stud);
     if (Flag) return Options[*Flag?1:0].Name;
     if (Part)
     {
@@ -64,7 +65,9 @@ bool FB74Field::Assign(const FString& Text) const
     char* End=nullptr;
     double V=std::strtod(Bytes.c_str(),&End);
     if (End==Bytes.c_str() || *End || !(V>=Min && V<=Max) || (Integer && V!=std::round(V))) return false;
-    if (Mount) *Mount=V==1?B74::Mount::Chassis:B74::Mount::Pack;
+    if (Integer && Step>1 && std::fmod(V-Min,Step)!=0) return false;
+    if (Stud) *Stud=int(V);
+    else if (Mount) *Mount=V==1?B74::Mount::Chassis:B74::Mount::Pack;
     else *Number=V;
     return true;
 }
@@ -217,6 +220,80 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
     Label(TEXT("Pad stack"),D.padStack);
     Number(TEXT("Pad count"),D.pads,1,6,1,-2,true);
     Number(TEXT("Turns from locked"),D.turns,0,5,.125,-1);
+    auto& Geometry=S.suspension.geometry;
+    Panel=EB74Panel::Geometry;
+    Label(TEXT("Steering rack"),Geometry.rack);
+    Label(TEXT("Plate ID"),Geometry.plate);
+    Number(TEXT("Plate offset mm"),Geometry.plateOffset,-3,3,.5);
+    for (int A=0;A<2;++A)
+    {
+        Panel=A?EB74Panel::RearGeometry:EB74Panel::FrontGeometry;
+        auto& H=Geometry.hardware[A];
+        const FString Prefix=A?TEXT("Rear "):TEXT("Front ");
+        Label(*(Prefix+TEXT("arm ID")),H.arm);
+        Label(*(Prefix+TEXT("tower ID")),H.tower);
+        Label(*(Prefix+TEXT("axle type")),H.shaft);
+        Label(A?TEXT("C block"):TEXT("A block"),H.forwardBlock);
+        Label(A?TEXT("D block"):TEXT("B block"),H.aftBlock);
+        Number(*(Prefix+TEXT("bar mm")),H.bar,0,2.5,.1,-1);
+        Number(*(Prefix+TEXT("diff height")),H.diff,0,A?3:2,A?1:2,-1,true);
+        for (int J=0;J<2;++J)
+        {
+            const int I=2*A+J;
+            auto& W=Geometry.wheel[I];
+            const FString End=A?(J?TEXT("RR "):TEXT("RL ")):(J?TEXT("FR "):TEXT("FL "));
+            auto Add=[&](const TCHAR* Name,double& V,double Min,double Max,double Step=1){
+                Number(*(End+Name),V,Min,Max,Step,-2,Step==1);
+                Fields.Last().Corner=I;
+                Fields.Last().DisplayName=Name;
+            };
+            auto Face=[&](const TCHAR* Name,bool& Reversed){
+                auto& F=Fields.Emplace_GetRef(FB74Field{Panel,End+Name});
+                F.Flag=&Reversed;
+                F.Corner=I;
+                F.DisplayName=Name;
+                F.Options={{TEXT("Stock")},{TEXT("Reverse")}};
+            };
+            Add(TEXT("Toe trim °"),W.toe,-4,4,.1);
+            Add(TEXT("Shim forward mm"),W.shim,-2,2,.5);
+            Add(TEXT("Hex mm"),W.hex,4,9,.5);
+            Add(TEXT("Axle height"),W.axle,0,3);
+            if (A) Add(TEXT("Hub forward mm"),W.hub,-2,2,.5);
+            else Add(TEXT("Caster block °"),W.caster,8,10);
+            Add(A?TEXT("C out"):TEXT("A out"),W.forward.out,-2,2);
+            Add(A?TEXT("C up"):TEXT("A up"),W.forward.up,-2,2);
+            Add(A?TEXT("D out"):TEXT("B out"),W.aft.out,-2,2);
+            Add(A?TEXT("D up"):TEXT("B up"),W.aft.up,-2,2);
+            Add(A?TEXT("Inner hole"):TEXT("Inner column"),W.inner,1,A?3:2);
+            if (A) Add(TEXT("Inner stack mm"),W.innerSpace,0,4,.5);
+            else
+            {
+                auto Stud=[&](const TCHAR* Name,int& V,int Max){
+                    auto& F=Fields.Emplace_GetRef(FB74Field{Panel,End+Name});
+                    F.Stud=&V;
+                    F.Max=Max;
+                    F.Corner=I;
+                    F.DisplayName=Name;
+                    F.Integer=true;
+                    F.Step=1;
+                };
+                Stud(TEXT("Row 0 = top"),S.suspension.front[I].hole,2);
+                Stud(TEXT("Inner stack mm"),S.suspension.front[I].washers,3);
+            }
+            Face(TEXT("Inner face"),W.reverseInner);
+            Add(TEXT("Outer hole"),W.outer,1,3);
+            Add(TEXT("Outer stack mm"),W.outerSpace,0,4,.5);
+            Face(TEXT("Outer face"),W.reverseOuter);
+            if (!A)
+            {
+                Add(TEXT("Rack hole"),W.rackHole,1,2);
+                Add(TEXT("Rack stack mm"),W.rackSpace,0,4,.5);
+                Face(TEXT("Rack face"),W.reverseRack);
+                Face(TEXT("Plate face"),W.reversePlate);
+                Add(TEXT("Plate stack mm"),W.plateSpace,0,4,.5);
+            }
+        }
+    }
     return Fields;
 }
 
@@ -224,7 +301,7 @@ TMap<FString,FString> B74Snapshot(const B74::Setup& Setup)
 {
     auto S=Setup;
     TMap<FString,FString> Values;
-    for (const auto& F:B74Fields(S)) Values.Add(F.Key,F.Available(S)?F.SerializedValue():FString(TEXT("N/A")));
+    for (const auto& F:B74Fields(S)) if (!F.Stud) Values.Add(F.Key,F.Available(S)?F.SerializedValue():FString(TEXT("N/A")));
     Values.Add(TEXT("Horn"),S.innerHole?TEXT("Inner"):TEXT("Outer"));
     const TCHAR* Corners[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
     for (int I=0;I<4;++I)

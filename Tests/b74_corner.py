@@ -109,6 +109,12 @@ def lap(world, tool, writer, scenario):
             (4,31),(4.8,34),(6,35.5),(8.15,36),(10.5,35.3),(12,33),
             (12.2,29),(12.2,24),(12.2,18),(12.2,15)]
     assert tool.open_board()
+    if "-GeometryMatrix" in ue.SystemLibrary.get_command_line():
+        toe, bar = geometry_cases[trial]
+        for end in ("RL", "RR"):
+            assert tool.change_power(end+" Toe trim °", str(toe))
+        assert tool.change_power("Front bar mm", bar)
+        ue.log(f"GEOMETRY trial={trial} rear toe={toe} front bar={bar}")
     if "-DiffMatrix" in ue.SystemLibrary.get_command_line():
         front, rear = matrix[trial]
         assert tool.change_power("Front diff oil", f"{front}K")
@@ -269,6 +275,7 @@ def lap(world, tool, writer, scenario):
             lift_corner if flat_roll else None, lines)
 
 
+geometry_cases=((0,"?"),(1,"?"),(0,"0"),(0,"1.9"))
 matrix=((1,1),(30,10),(100,10),(30,100),(200,10),(30,200),(200,200))
 
 
@@ -308,7 +315,12 @@ def check():
         diff="-DiffMatrix" in ue.SystemLibrary.get_command_line()
         cases=(Scenario(-1,310,trial=i,fps=fps,paced=True) for fps in (30,60,120)
                for i in (range(len(matrix)) if fps==60 else [1]))
-        for scenario in (cases if diff else scenarios()):
+        if "-GeometryMatrix" in ue.SystemLibrary.get_command_line():
+            assert not diff
+            runs=(Scenario(-1,310,trial=i,fps=60,paced=True) for i in range(len(geometry_cases)))
+        else:
+            runs=cases if diff else scenarios()
+        for scenario in runs:
             command(f"t.OverrideFPS {scenario.fps}")
             recovered,rolled,lines = yield from lap(world,tool,writer,scenario)
             approach=(scenario.side, scenario.fps, scenario.paced)
