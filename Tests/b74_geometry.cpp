@@ -16,15 +16,66 @@ static Reading measure(const Setup& car)
         assert(std::abs((u.Carrier(s.Resolve(i).upper)-s.Mount(i)).Length()-s.corner[i].length)<1e-6);
         assert(std::isfinite(Reaction(i,s,u).centerHeight));
         assert(result.load[i]>0);
+        const auto axis=Axle(u);
+        assert(std::abs(std::atan2(-axis.x,axis.y)/Rad-u.yaw)<1e-8);
+        if (i>=2)
+        {
+            const auto g=s.Resolve(i);
+            assert((u.Hub(g.upper)-u.Carrier(g.upper)).Length()<1e-7);
+            assert((u.Hub(Suspension(i).lower)-u.arm.Move(g.lower)).Length()<1e-7);
+        }
     }
     return result;
+}
+
+static void checkSteeringStops()
+{
+    for (bool plate:{false,true})
+    {
+        Setup car;
+        if (plate) car.suspension.geometry.plateOffset=-2;
+        else car.suspension.geometry.wheel[0].plateSpace=4;
+        const auto rest=measure(car);
+        double lock=0;
+        for (int hz:{30,60,120,240})
+        {
+            Steering servo;
+            auto hold=[&](double request){
+                for (int j=0;j<hz/4;++j)
+                {
+                    servo.Step(1./hz,request,car,rest.travel[0],rest.travel[1]);
+                    assert(!servo.failed && servo.pose.error<.001);
+                }
+            };
+            hold(-1);
+            assert(servo.stopped && servo.target<servo.angle && servo.angle<-5);
+            assert(servo.pose.front[0].yaw<-20);
+            if (lock) assert(std::abs(servo.angle-lock)<.002);
+            lock=servo.angle;
+            hold(0);
+            assert(!servo.stopped && servo.angle==0);
+            hold(1);
+            assert(servo.angle>5);
+        }
+    }
 }
 
 int main()
 {
     Setup car;
+    checkSteeringStops();
     auto& s=car.suspension;
     const auto stock=measure(car);
+    auto& rear=s.geometry.wheel[2];
+    rear.outer=3;
+    rear.forward.up=2;
+    rear.aft.up=-2;
+    rear.hex=9;
+    rear.toe=1;
+    auto ref=measure(car);
+    assert(std::abs(ref.pose.rear[0].yaw-1)<1e-8);
+    assert(std::abs((ref.pose.rear[0].Hub(Suspension(2).center)-ref.pose.rear[0].center).Length()-3)<1e-8);
+    s.ResetGeometry();
     assert(std::abs(stock.height[0]-12.9921)<.001);
     for (int i=0;i<4;++i)
     {
@@ -116,6 +167,13 @@ int main()
     assert(g.wheel[2].forward.up==2 && g.wheel[3].aft.up==-2);
     assert(g.hardware[1].forwardBlock=="#92260 LRC");
     auto island=measure(car);
+    auto aligned=FactoryAlignment(car);
+    measure(aligned);
+    assert(aligned.suspension.geometry.hardware[0].bar==1.7);
+    assert(aligned.suspension.geometry.hardware[1].arm==g.hardware[1].arm);
+    assert(aligned.suspension.geometry.plateOffset==2);
+    assert(aligned.suspension.geometry.wheel[2].forward.up==2);
+    assert(aligned.suspension.geometry.wheel[3].outerSpace==2);
     for (double angle:{-14.,0.,13.})
     for (double travel:{-Droop,0.,Bump})
     {

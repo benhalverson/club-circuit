@@ -375,7 +375,9 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     const FQuat Spin=Solved ? Steer*FQuat(FVector::UpVector,-FMath::Atan2(-Axis.X,Axis.Y))*Bone : Bone;
     Wheel->SetRelativeTransform(Pivot(Center,Center+Travel,Spin));
     const FVector Knuckle = bFront ? CAD(100.36,314.05,24.77) : CAD(92.42,30.46,23.23);
-    const FTransform Upright=Pivot(Center,Center+Travel,Steer);
+    // Hex and axle adjustments move the wheel within the upright. Transform
+    // the authored hub from its own attachment points, not the tire center.
+    const FTransform Upright=Solved?FTransform(Steer,Cm(Solved->Hub({}))):Pivot(Center,Center+Travel,Steer);
     Hub->SetRelativeTransform(Upright);
 
     const FVector Inner = bFront ? CAD(22.4, 318.08, 8.41) : CAD(22.23, 26.52, 7.61);

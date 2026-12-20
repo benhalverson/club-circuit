@@ -82,6 +82,23 @@ void RestoreStockPackages(TMap<FString,FString>& Snapshot)
     }
 }
 
+// Pre-geometry builds ran fixed hardware. Compare against those defaults
+// without adding inferred settings to a frozen report. Keep the original
+// front stud keys and never fill gaps in a partially recorded package.
+TMap<FString,FString> B74ComparisonFields(const TMap<FString,FString>& Recorded)
+{
+    auto Values=Recorded;
+    if (Recorded.IsEmpty() || Recorded.Contains(TEXT("Steering rack"))) return Values;
+    B74::Setup Stock;
+    const auto Fields=B74Fields(Stock);
+    for (const auto& Field:Fields)
+        if (Field.Group()==EB74Group::Geometry && Recorded.Contains(Field.Key)) return Values;
+    for (const auto& Field:Fields)
+        if (Field.Group()==EB74Group::Geometry && !Field.Stud)
+            Values.Add(Field.Key,Field.SerializedValue());
+    return Values;
+}
+
 void RestoreFactoryTires(TMap<FString,FString>& Snapshot)
 {
     // Before selectable tires, every run used the same carpet assemblies.

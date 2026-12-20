@@ -121,7 +121,27 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
     First.Metrics.Init(1,B74::MetricCount);
     Second=First;
     B74::Setup Factory;
-    for (auto F:B74Fields(Factory)) if (F.Group()==EB74Group::Shocks) First.Settings.Remove(F.Key);
+    for (auto F:B74Fields(Factory))
+        if (F.Group()==EB74Group::Shocks || F.Group()==EB74Group::Geometry) First.Settings.Remove(F.Key);
+    const auto LegacyFields=First.Settings;
+    const auto Comparable=B74ComparisonFields(First.Settings);
+    TestTrue(TEXT("Geometry comparison keeps the original snapshot and stud keys"),
+        !First.Settings.Contains(TEXT("Steering rack")) && Comparable.Contains(TEXT("FL hole")) &&
+        !Comparable.Contains(TEXT("FL Row 0 = top")) && Comparable.Contains(TEXT("Steering rack")));
+    auto Partial=LegacyFields;
+    Partial.Add(TEXT("RL Toe trim °"),TEXT("1"));
+    TestTrue(TEXT("Keep partially recorded geometry"),B74ComparisonFields(Partial).OrderIndependentCompareEqual(Partial));
+    Comparison->LastCorner=First;
+    Comparison->Corner=Second;
+    Comparison->LastCorner.Drive.Init(1.,B74::DriveStats::Count);
+    Comparison->Corner.Drive.Init(1.,B74::DriveStats::Count);
+    TestFalse(TEXT("Legacy corner has no spurious geometry delta"),Comparison->DriveReport().Contains(TEXT("Steering rack")));
+    Comparison->Corner.Settings.Add(TEXT("Front bar mm"),TEXT("0"));
+    TestTrue(TEXT("Legacy corner reports changed bar"),Comparison->DriveReport().Contains(TEXT("Front bar mm")));
+    Second.Settings.Add(TEXT("FL Hex mm"),TEXT("7"));
+    TestTrue(TEXT("Only changed geometry differs from legacy pass"),Comparison->Notes().Contains(TEXT("FL Hex mm")) &&
+        !Comparison->Notes().Contains(TEXT("Multiple")));
+    Second.Settings.Add(TEXT("FL Hex mm"),TEXT("5"));
     for (const auto& Field:B74TireFields(Factory)) First.Settings.Remove(Field.Key);
     TestTrue(TEXT("Legacy stock pass keeps stock tires"),Comparison->Notes().Contains(TEXT("Same setup")));
     Second.Settings.Add(TEXT("Front sidewall glue"),TEXT("On"));

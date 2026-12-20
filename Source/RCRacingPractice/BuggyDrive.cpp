@@ -212,26 +212,27 @@ namespace
             const auto& Servo=Settings.power.servo;
             Model.cal.speed=Servo.speed*Servo.volts/7.4;
             Model.cal.deadband=Servo.deadband;
-            double Trace[4],Travel[4];
+            double Trace[4],Travel[4]{};
             for (int I=0;I<4;++I)
                 Trace[I]=FMath::Clamp(10.*PVehicle->GetSuspension(I).GetSuspensionOffset(),-B74::Droop,B74::Bump);
-            Model.Step(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,Settings,
-                Trace[0],Trace[1],bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
-            B74::Pose Fitted;
-            bool FitOK=B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel);
             B74::ShockStop Stops[4]{};
-            bool Refit=false;
-            for (int I=0;I<4;++I)
-            {
-                Stops[I]=B74::Constrain(I,Settings.suspension.shocks[I/2],Trace[I],Travel[I],&Settings.suspension);
-                Refit |= Travel[I]!=Stops[I].travel;
-                Travel[I]=Stops[I].travel;
-            }
-            if (FitOK && Refit)
-                FitOK=B74::Solve(Fitted,Model.cal,Settings.innerHole,Model.angle,Travel[0],Travel[1],
-                    Settings.suspension,Travel[2],Travel[3]);
-            if (FitOK) Model.pose=Fitted;
-            else Model.failed=true;
+            Model.StepWithSolver(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,
+                Settings,bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,
+                [&](double Shaft,B74::Pose& Candidate)
+                {
+                    if (!B74::Fit(Candidate,Settings,Shaft,Model.cal,Trace,Travel)) return false;
+                    bool Refit=false;
+                    for (int I=0;I<4;++I)
+                    {
+                        Stops[I]=B74::Constrain(I,Settings.suspension.shocks[I/2],Trace[I],Travel[I],&Settings.suspension);
+                        Refit |= Travel[I]!=Stops[I].travel;
+                        Travel[I]=Stops[I].travel;
+                    }
+                    return !Refit || B74::Solve(Candidate,Model.cal,Settings.innerHole,Shaft,Travel[0],Travel[1],
+                        Settings.suspension,Travel[2],Travel[3]);
+                });
+            const bool FitOK=StepSeconds>0 && !Model.failed;
+            const auto& Fitted=Model.pose;
             if (!HaveRest) HaveRest=B74::Settle(Settings,Rest);
             float StockLoad[4]{};
             int Contacts=0;

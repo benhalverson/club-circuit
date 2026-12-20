@@ -651,7 +651,7 @@ public:
             if (ApplyPower(B74::FactoryAlignment(Draft)))
                 Notice=TEXT("Factory alignment in draft. Cancel to discard.");
         });
-        Text([]{return TEXT("Resets collars, camber links and front studs. Uses the outer horn. Starting a pass saves the draft.");},FLinearColor::White,14);
+        Text([]{return TEXT("Resets collars, camber link lengths, toe trim and front inner studs. Uses the outer horn. Keeps the remaining geometry. Starting a pass saves this draft.");},FLinearColor::White,14);
         Button(Row(),TEXT("Clear Comparison"),[this]{
             if (!Editor->Comparison->Clear()) Notice=TEXT("Could not clear saved comparison");
             else

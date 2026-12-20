@@ -311,7 +311,16 @@ inline bool Carrier(Upright& u,const SuspensionSetup& setup,int i,double mm,doub
     if (i>=2)
     {
         u.yaw=setup.PinYaw(i)+(i%2?-1.:1.)*setup.geometry.wheel[i].toe;
-        u.steer={u.center,Z,u.yaw};
+        // Rotate about both hub pickups so toe cannot detach either link.
+        // The inclined hinge already adds yaw. Solve for the remaining
+        // rotation that puts the final axle perpendicular to the heading.
+        u.steer={u.Carrier(Suspension(i).lower),u.camber.Vector((g.upper-Suspension(i).lower).Unit())};
+        const Point heading{std::cos(u.yaw*Rad),std::sin(u.yaw*Rad),0};
+        const Point axle=u.camber.Vector(Y);
+        const Point parallel=u.steer.axis*u.steer.axis.Dot(axle);
+        if (!Intersection(heading.Dot(axle-parallel),heading.Dot(u.steer.axis.Cross(axle)),
+                          -heading.Dot(parallel),u.steer)) return false;
+        u.center=u.Hub(g.center);
     }
     return true;
 }
@@ -371,6 +380,16 @@ struct Steering
 
     void Step(double dt,double input,const Setup& setup,double leftMM,double rightMM,Source source=Source::Local,double rearLeft=0,double rearRight=0)
     {
+        StepWithSolver(dt,input,setup,source,[&](double shaft,Pose& candidate) {
+            return Solve(candidate,cal,setup.innerHole,shaft,leftMM,rightMM,setup.suspension,rearLeft,rearRight);
+        });
+    }
+
+    // Driving uses the fitted tire contacts and shock limits for each trial.
+    // Bench fixtures supply travel directly.
+    template<class Solver>
+    void StepWithSolver(double dt,double input,const Setup& setup,Source source,Solver solve)
+    {
         if (!(dt>0)) return;
         command=std::clamp(input,-1.,1.);
         double scale=source==Source::Radio?1.:(command<0?setup.leftEPA:setup.rightEPA)*.01;
@@ -409,8 +428,26 @@ struct Steering
         }
         time+=dt;
         Pose candidate;
-        failed=!Solve(candidate,cal,setup.innerHole,next,leftMM,rightMM,setup.suspension,rearLeft,rearRight);
-        if (failed) { velocity=0; return; }
+        failed=false;
+        if (!solve(next,candidate))
+        {
+            // A mount edit can bring the mechanical stop inside the servo
+            // range. Bracket from neutral at this step's suspension travel.
+            // Re-evaluate the accepted endpoint to publish matching contacts.
+            double reachable=cal.center,blocked=next;
+            velocity=0;
+            if (!solve(reachable,candidate)) { failed=true; return; }
+            for (int i=0;i<14;++i)
+            {
+                const double mid=(reachable+blocked)*.5;
+                if (solve(mid,candidate)) reachable=mid;
+                else blocked=mid;
+            }
+            if (!solve(reachable,candidate)) { failed=true; return; }
+            stopped=true;
+            next=reachable;
+            rate=0;
+        }
         pose=candidate;
         angle=next;
         velocity=rate;

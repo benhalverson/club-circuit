@@ -1,4 +1,5 @@
 """Run with -CarpetTest -BoardFixture in offscreen PIE."""
+import math
 import traceback
 import unreal as ue
 
@@ -14,6 +15,33 @@ def frames(count):
 
 def command(value):
     ue.SystemLibrary.execute_console_command(editor.get_game_world(), value)
+
+
+def verify_meshes(car):
+    parts = {part.get_name(): part.get_world_transform()
+             for part in car.get_components_by_class(ue.StaticMeshComponent)}
+    basis = car.mesh.get_socket_transform("Chassis")
+
+    def point(name, ref):
+        return parts["B74_"+name].transform_location(ref)
+
+    def attached(a, b, ref):
+        gap = (point(a, ref)-point(b, ref)).length()*10
+        assert gap < .1, (a, b, gap)
+
+    # Compare actual mesh sockets in cm with the reference assembly.
+    attached("Tie_FR", "Hub_FR", ue.Vector(12.3385, 9.436, 3.929))
+    attached("Arm_BL", "Hub_BL", ue.Vector(-14.1595, -9.51, 2.124))
+    attached("Link_BL", "Hub_BL", ue.Vector(-14.2865, -8.755, 4.98))
+    for tag, center, offset in (("FR", ue.Vector(14.15, 11.715, 3.25), 4),
+                                ("BL", ue.Vector(-14.15, -10.43, 3.25), 3)):
+        delta = point("Wheel_"+tag, center)-point("Hub_"+tag, center)
+        assert abs(delta.length()*10-offset) < .1, (tag, delta)
+    for tag, expected in (("BL", 1.), ("BR", -1.)):
+        pose = parts["B74_Wheel_"+tag]
+        origin = basis.inverse_transform_location(pose.transform_location(ue.Vector()))
+        axis = basis.inverse_transform_location(pose.transform_location(ue.Vector(0, 1, 0)))-origin
+        assert abs(math.degrees(math.atan2(-axis.x, axis.y))-expected) < .01, (tag, axis)
 
 
 def check():
@@ -38,12 +66,28 @@ def check():
     tool.add_center(ue.Vector2D(1000, 0))
     tool.place_start(ue.Vector2D(0, 0), 0)
     assert tool.open_board()
+    assert tool.change_power("Plate offset mm", "-2")
+    assert tool.close_board(True)
+    yield from frames(40)
+    drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
+    command("Input.+key Gamepad_LeftX -1")
+    yield from frames(20)
+    lock = drive.steering_telemetry()
+    ue.log(f"Reduced steering travel {list(lock)}")
+    assert lock[1] < lock[2] < -5 and not lock[6] and lock[7], lock
+    command("Input.-key Gamepad_LeftX")
+    yield from frames(20)
+    assert abs(drive.steering_telemetry()[2]) < .01
+    tool.return_to_editor()
+    yield from frames(5)
+    assert tool.open_board() and tool.preview_geometry(False)
     original = list(tool.board_readings())
     assert tool.package_set(6, 0, True)
     assert not tool.change_power("FL A up", "3")
     assert not tool.change_power("RL Outer hole", "1.5")
     assert not tool.change_power("Front diff height", "1")
-    changes = {"FL A up": "1", "FL Inner stack mm": "1", "FR Hex mm": "5.5",
+    changes = {"FL A up": "1", "FL Inner stack mm": "1", "FR Hex mm": "9",
+               "RL Hex mm": "9", "RL C up": "2", "RL D up": "-2",
                "Front bar mm": "0", "Rear arm ID": "#92298", "RL Outer face": "Reverse",
                "RL Toe trim °": "1", "RR Toe trim °": "1"}
     for key, value in changes.items():
@@ -66,6 +110,7 @@ def check():
     angles = [w.get_steer_angle() for w in wheels]
     ue.log(f"Geometry wheel angles {angles}")
     assert abs(angles[2]-1) < .01 and abs(angles[3]+1) < .01, angles
+    verify_meshes(car)
     start = car.get_actor_location()
     command("Input.+key W")
     yield from frames(30)

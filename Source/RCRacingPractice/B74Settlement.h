@@ -9,7 +9,14 @@ inline Setup FactoryAlignment(Setup draft)
 {
     const SuspensionSetup reference;
     for (int i=0;i<4;++i) draft.suspension.corner[i]=reference.corner[i];
-    draft.suspension.ResetGeometry();
+    for (auto& mount:draft.suspension.front) mount={};
+    for (auto& wheel:draft.suspension.geometry.wheel) wheel.toe=0;
+    for (int i=0;i<2;++i)
+    {
+        auto& wheel=draft.suspension.geometry.wheel[i];
+        wheel.inner=1;
+        wheel.reverseInner=false;
+    }
     draft.innerHole=false;
     return draft;
 }
