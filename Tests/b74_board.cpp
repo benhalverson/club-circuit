@@ -5,6 +5,21 @@
 using namespace B74;
 int main()
 {
+    // A tilted tire can have over 3 mm under its center ring while a
+    // shoulder remains much closer to the floor on either side.
+    for (double tilt:{-10.,10.})
+    {
+        Upright wheel{};
+        wheel.camber={{},X,tilt};
+        wheel.center=Z*(4.+32.5*std::cos(tilt*Rad));
+        assert(std::abs(Contact(wheel).z-4)<1e-9);
+        for (int i=0;i<4;++i)
+        {
+            const double expected=4.-(i<2?12.5:18.)*std::sin(10*Rad);
+            assert(std::abs(WheelBottomMM(i,wheel,Z,0)-expected)<1e-9);
+            assert(WheelBottomMM(i,wheel,Z,0)<3);
+        }
+    }
     {
         // Equal ride heights can hide diagonal preload and a shifted neutral.
         Setup car;
@@ -134,6 +149,9 @@ int main()
             assert(std::abs((u.Carrier(g.upper)-setup.suspension.Mount(j)).Length()-setup.suspension.corner[j].length)<1e-6);
             auto normal=Point{r.pitch,r.roll,1}.Unit();
             assert(std::abs(Contact(u,normal).Dot(normal)+r.heave)<.01);
+            const double bottom=WheelBottomMM(j,u,normal,r.heave);
+            assert(bottom<=.01);
+            assert(std::abs(WheelBottomMM(j,u,normal,r.heave+4)-bottom-4)<1e-9);
         }
     }
     for (int axle:{0,1})
@@ -147,6 +165,27 @@ int main()
     Reading close;
     Setup s;
     assert(Adjust(s,close,0,1,Field::Camber,-5.79));
+    {
+        // Both adds to each installed stack. A limit on either side rejects
+        // the whole adjustment and retains the last settled measurements.
+        Setup car;
+        Reading state;
+        assert(Adjust(car,state,0,1,Field::Collar,.25));
+        assert(Adjust(car,state,0,2,Field::Length,.1,true));
+        assert(Adjust(car,state,0,1,Field::Washers,1));
+        assert(Adjust(car,state,0,2,Field::Washers,2));
+        const auto before=car.suspension;
+        assert(Adjust(car,state,0,0,Field::Washers,1,true));
+        const auto settled=state;
+        assert(!Adjust(car,state,0,0,Field::Washers,1,true));
+        for (int i=0;i<2;++i)
+        {
+            assert(car.suspension.front[i].washers==before.front[i].washers+1);
+            assert(car.suspension.corner[i].collar==before.corner[i].collar);
+            assert(car.suspension.corner[i].length==before.corner[i].length);
+            assert(state.camber[i]==settled.camber[i] && state.height[i]==settled.height[i]);
+        }
+    }
     for (int hole=0;hole<3;++hole)
     for (int side=0;side<3;++side)
     {

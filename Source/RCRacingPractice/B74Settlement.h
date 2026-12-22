@@ -102,11 +102,23 @@ inline double Spring(int i,double travel,double collar,const Shock& s,const Susp
 
 }
 
+constexpr double TireRadiusMM=32.5;
 inline Point Axle(const Upright& u) { return u.steer.Vector(u.camber.Vector(Y)); }
+// The finite cylinder encloses the tread and shoulders in Art/B74/wheels.py
+// at every LOD. Its lowest point bounds visible clearance from below. Keep
+// this diagnostic separate from the nominal contact used by the suspension.
+inline double WheelBottomMM(int i,const Upright& u,Point worldUp,double chassisHeightMM)
+{
+    const Point axis=Axle(u);
+    const double halfWidthMM=i<2?12.5:18.;
+    return chassisHeightMM+u.center.Dot(worldUp)-TireRadiusMM*axis.Cross(worldUp).Length()
+        -halfWidthMM*std::abs(axis.Dot(worldUp));
+}
+
 inline Point Contact(const Upright& u,Point normal=Z)
 {
     Point axis=Axle(u);
-    return u.center-(normal-axis*normal.Dot(axis)).Unit()*32.5;
+    return u.center-(normal-axis*normal.Dot(axis)).Unit()*TireRadiusMM;
 }
 
 // A Chaos trace reports displacement at the reference tire. Invert the
@@ -132,7 +144,7 @@ inline bool Fit(Pose& p,const Setup& s,double angle,const Calibration& cal,
         for (int i=0;i<4;++i)
         {
             auto patch=Contact(p.Wheel(i),normal);
-            double error=trace[i]-(patch-Suspension(i).center+Z*32.5).Dot(normal);
+            double error=trace[i]-(patch-Suspension(i).center+Z*TireRadiusMM).Dot(normal);
             double next=travel[i]+error;
             if (stops)
             {

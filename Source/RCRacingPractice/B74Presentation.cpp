@@ -200,6 +200,7 @@ void UB74PresentationComponent::PlacePack(const B74::Power& Power)
 
 void UB74PresentationComponent::ShowPose(const B74::Pose& Pose,const B74::SuspensionSetup& Settings,bool Shell)
 {
+    PresentedSampleTime=-1;
     bShellOn=Shell;
     FitBodywork();
     PoseRig(Pose,Settings,true);
@@ -322,6 +323,7 @@ void UB74PresentationComponent::UpdateRig()
 {
     const auto Frame=Drive.IsValid()?Drive->SteeringFrame():FB74Frame{};
     PoseRig(Frame.Pose,Frame.Setup.suspension,Frame.bValid);
+    PresentedSampleTime=Frame.SampleTime;
 }
 
 void UB74PresentationComponent::PoseRig(const B74::Pose& P,const B74::SuspensionSetup& Settings,bool bSolved)
@@ -428,7 +430,10 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose,int 
     const FQuat Bone=WheelPose.GetRotation();
     const FVector Axis=Bone.GetAxisY();
     const FQuat Spin=Solved ? Steer*FQuat(FVector::UpVector,-FMath::Atan2(-Axis.X,Axis.Y))*Bone : Bone;
-    Wheel->SetRelativeTransform(Pivot(Center,Center+Travel,Spin));
+    // A scene component stores the relative rotation as an FRotator.
+    // Near ±90° pitch that conversion snaps the spinning wheel upright.
+    // Pivot around the hub using the same rotation the component will show.
+    Wheel->SetRelativeTransform(Pivot(Center,Center+Travel,Spin.Rotator().Quaternion()));
     // Hex and axle adjustments move the wheel within the upright. Transform
     // the authored hub from its own attachment points, not the tire center.
     const FTransform Upright=Solved?FTransform(Steer,Cm(Solved->Hub({}))):Pivot(Center,Center+Travel,Steer);

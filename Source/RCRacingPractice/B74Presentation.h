@@ -52,6 +52,8 @@ public:
     UPROPERTY(BlueprintReadOnly, Transient, Category="B74") bool bInspecting = false;
     UPROPERTY(BlueprintReadOnly, Transient, Category="B74") bool bCustomAero = true;
     UPROPERTY(BlueprintReadOnly, Transient, Category="B74") bool bShellOn = true;
+    // Recorder time of the rig actually shown, or -1 without a recorded pose.
+    UPROPERTY(BlueprintReadOnly, Transient, Category="B74") double PresentedSampleTime = -1;
 
 private:
     friend class UB74PresentationSubsystem;

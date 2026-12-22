@@ -1,5 +1,6 @@
 Binaries/
 DerivedDataCache/
+Tests/__pycache__/
 Intermediate/
 Saved/
 .vs/
