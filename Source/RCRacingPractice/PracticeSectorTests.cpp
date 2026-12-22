@@ -85,6 +85,11 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
     Lane.Build(NorCal, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());
     const FPracticeCourse Track{NorCal,Lane};
     auto Floor = [&](double X,double Y) { return FVector2D(X,Y)*CmPerFoot - NorCal.Room*.5; };
+    auto BankDetour = [&](FVector2D P) {
+        if (P.X < Floor(6,20).X)
+            P.X -= FMath::Max(0., 6.*CmPerFoot-FMath::Abs(P.Y-Floor(4,20).Y));
+        return P;
+    };
     auto& S = NorCal.Sketch;
     S.bTimingLoop = true;
     S.LoopKey = Track.NearestKey(Floor(61.7,4));
@@ -100,10 +105,8 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
         const int32 Count = Path.Points.Num()-1;
         for (int32 I=0; I<=3*Count; ++I)
         {
-            auto P = Path.Points[I%Count];
-            if (I < Count && P.X < Floor(6,20).X)
-                P.X -= FMath::Max(0., 6.*CmPerFoot-FMath::Abs(P.Y-Floor(4,20).Y));
-            Clock.Step({I*.02,P,1000.},Track,*Run);
+            const auto P = Path.Points[I%Count];
+            Clock.Step({I*.02,I < Count ? BankDetour(P) : P,1000.},Track,*Run);
             if (I == Count)
             {
                 auto* Stopped = DuplicateObject<UPracticeRun>(Run,GetTransientPackage());
@@ -119,6 +122,23 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
             Run->Laps[0].Reason == TEXT("Missed sector 2") && Run->Laps[0].SectorTimes.Num() == 1);
         TestTrue(TEXT("The next full lap scores"),Run->Laps[1].bValid && Run->Laps[1].HasValidTimes(Run->SectorCount));
     }
+    // Passing outside both the last stripe and the loop wraps the
+    // projection without starting another lap.
+    S.LoopKey = Track.NearestKey(Floor(4.1,20));
+    S.SectorKeys = {7.};
+    const auto Bank = FTimingLoop::Resolve(S,Lane);
+    if (!TestTrue(TEXT("Separate bank stripes"),Bank && !Bank->OverlapCount)) return false;
+    Clock.Start(*Bank,Lane);
+    Run = NewObject<UPracticeRun>();
+    Run->Begin(NorCal,TEXT("Miss both lines on the bank"));
+    for (int32 I=0; I<Path.Points.Num(); ++I)
+        Clock.Step({I*.02,Path.Points[I],1000.},Track,*Run);
+    for (int32 I=1; I<Path.Points.Num() && Path.Keys[I]<=8.; ++I)
+        Clock.Step({(I+Path.Points.Num()-1)*.02,BankDetour(Path.Points[I]),1000.},Track,*Run);
+    Clock.Finish(*Run,Clock.LastTime);
+    TestTrue(TEXT("A bypassed loop preserves the preceding cut"),Run->Laps.Num()==1 &&
+        Run->CompletedCount()==0 && Run->Laps[0].Reason==TEXT("Missed sector 1 · unfinished"));
+
     // At the right-hand divider tip the nearest centerline point jumps
     // while a continuous drive physically crosses the infield stripe.
     S.LoopKey = 0.;
@@ -177,7 +197,8 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
     // nearest point can briefly move behind the start after a true
     // crossing, or stay ahead of it while backing over the start.
     const int32 Tip = Path.Keys.IndexOfByKey(66.);
-    if (!TestTrue(TEXT("Nor-Cal divider samples"), Tip>=0 && Path.Keys[Tip+9]==66.75)) return false;
+    if (!TestTrue(TEXT("Nor-Cal divider samples"),
+        Tip>=0 && Path.Keys.IsValidIndex(Tip+12) && Path.Keys[Tip+9]==66.75)) return false;
     for (bool Early : {true,false})
     {
         S.LoopKey = Early ? 66.23 : 66.75;

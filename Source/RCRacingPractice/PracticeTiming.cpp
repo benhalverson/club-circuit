@@ -371,10 +371,16 @@ FString FPracticeClock::InterruptionReason() const
     // No later stripe may reveal a bypass on the bank. Require both
     // progress and position to be past the stripe. A projection jump
     // beside a divider can put one ahead of the other.
+    if (bSkippedSector) return MissedSector();
     const int32 Next = SectorTimes.Num();
-    if (bSkippedSector || (LapStart >= 0. && SectorEnds.IsValidIndex(Next) &&
-        Travel > SectorEnds[Next] && DistanceFromLoop(PreviousArc) > SectorEnds[Next]))
-        return MissedSector();
+    if (LapStart >= 0. && SectorEnds.IsValidIndex(Next) && Travel > SectorEnds[Next])
+    {
+        // The bank can bypass the loop as well. Unwrap the position to
+        // the circuit nearest Travel, even if no new lap was started.
+        const double Position = DistanceFromLoop(PreviousArc);
+        const double Circuits = FMath::RoundToDouble((Travel-Position)/Arc.Last());
+        if (Position + Circuits*Arc.Last() > SectorEnds[Next]) return MissedSector();
+    }
     return InvalidStart >= 0. ? FString(TEXT("Course interrupted")) : FString();
 }
 
