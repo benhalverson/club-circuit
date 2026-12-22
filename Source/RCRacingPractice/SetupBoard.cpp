@@ -260,8 +260,8 @@ public:
                 .Font(FCoreStyle::GetDefaultFontStyle("Bold",Size)).ColorAndOpacity(Color).AutoWrapText(true));
         };
         auto Row=[&]() { auto Box=SNew(SHorizontalBox); Add(Box); return Box; };
-        auto Button=[](TSharedRef<SHorizontalBox> Box,FString Name,TFunction<void()> Act,TFunction<bool()> Selected={},float Width=1.f) {
-            Box->AddSlot().FillWidth(Width).Padding(1,0)[SNew(SButton)
+        auto Button=[](TSharedRef<SHorizontalBox> Box,FString Name,TFunction<void()> Act,TFunction<bool()> Selected={},float SlotWeight=1.f) {
+            Box->AddSlot().FillWidth(SlotWeight).Padding(1,0)[SNew(SButton)
                 .HAlign(HAlign_Center).ContentPadding(FMargin(3,5))
                 .ButtonColorAndOpacity_Lambda([Selected]{return FSlateColor(Selected && Selected()?BoardMint:FLinearColor::White);})
                 .OnClicked_Lambda([Act]{Act();return FReply::Handled();})

@@ -56,6 +56,76 @@ def release_controls():
         command(f"Input.-key {key}")
 
 
+def bar_trial(world, tool, diameter):
+    # Restart on the same flat straight with the fixture's stock tires and
+    # rear setup. Only the front bar changes. Coast through a fixed turn-in.
+    assert tool.open_board()
+    assert tool.change_power("Front bar mm", str(diameter))
+    assert tool.close_board(True)
+    pawn = game.get_player_pawn(world, 0)
+    drive = pawn.get_component_by_class(ue.BuggyDrive)
+    hits = watch(pawn, tool)
+    try:
+        yield from frames(45)
+        command("Input.+key Gamepad_RightTriggerAxis 0.45")
+        for _ in range(180):
+            yield
+            if pawn.vehicle_movement_component.get_forward_speed() >= 180:
+                break
+        else:
+            raise AssertionError(f"Bar {diameter} mm failed to reach entry speed")
+        command("Input.-key Gamepad_RightTriggerAxis")
+        drive.consume_jump_steps()
+        command("Input.+key Gamepad_LeftX 0.5")
+        yield from frames(24)
+        steps = [s for s in drive.consume_jump_steps() if abs(s.steering-.5) < .001]
+        assert steps and not hits, (diameter, len(steps), hits)
+    finally:
+        release_controls()
+        tool.return_to_editor()
+    yield from frames(4)
+    return steps
+
+
+def check_bar_transfer(world, tool):
+    diameters = (0, 1.7, 1.9)
+    trials = []
+    for diameter in diameters:
+        steps = yield from bar_trial(world, tool, diameter)
+        trials.append(steps)
+    speeds = [trial[0].speed for trial in trials]
+    assert max(speeds)-min(speeds) < 5, ("Bar entry speeds (cm/s)", speeds)
+
+    # Match substeps from the first full steering sample. Divide out the
+    # stock demand because the bar itself changes the next suspension pose.
+    ratios = {diameter: [] for diameter in diameters}
+    for group in zip(*trials):
+        elapsed = [s.time-trial[0].time for s, trial in zip(group, trials)]
+        assert max(elapsed)-min(elapsed) < .0001, elapsed
+        for s in group:
+            for i, bar in ((0, s.front_bar), (2, s.rear_bar)):
+                left, right = s.load_n[i], s.load_n[i+1]
+                assert min(left, right) >= 0, (s.time, i, left, right)
+                assert abs(left-bar.left_before_n-bar.applied_n) < 1e-5, (s.time, i, left, bar)
+                assert abs(right-bar.right_before_n+bar.applied_n) < 1e-5, (s.time, i, right, bar)
+        if any(s.contacts != 15 or min(s.load_n) <= 0 or s.front_bar.limited or
+               abs(s.front_bar.requested_n) < .01 for s in group):
+            continue
+        for diameter, s in zip(diameters, group):
+            rear = s.rear_bar
+            if not rear.limited:
+                assert abs(rear.applied_n-rear.requested_n) < 1e-5, ("Rear bar changed", diameter, rear)
+            bar = s.front_bar
+            ratio = bar.applied_n/bar.requested_n
+            expected = (diameter/1.7)**4
+            assert math.isclose(ratio, expected, rel_tol=.02, abs_tol=1e-5), (
+                "Front bar transfer", diameter, ratio, expected, bar.applied_n, bar.requested_n)
+            ratios[diameter].append(ratio)
+    assert len(ratios[0]) >= 20, ("Insufficient matched bar samples", len(ratios[0]))
+    means = {diameter: sum(values)/len(values) for diameter, values in ratios.items()}
+    ue.log(f"B74 BAR TRANSFER PASSED samples={len(ratios[0])} entry_cm_s={speeds} multipliers={means}")
+
+
 def visible_gaps(parts):
     # The mesh pivots use the same nominal 32.5 mm tire as the suspension.
     # A spinning wheel preserves its local +Y axle. Project its radius onto Z.
@@ -302,6 +372,11 @@ def check():
     assert tool.change_board(0,0,5,1,True)
     assert not tool.change_board(0,0,5,3,True)
     assert tool.close_board(False)
+    geometry = "-GeometryMatrix" in ue.SystemLibrary.get_command_line()
+    diff = "-DiffMatrix" in ue.SystemLibrary.get_command_line()
+    if geometry:
+        assert not diff
+        yield from check_bar_transfer(world, tool)
     output=Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_saved_dir())) / "CornerExits.csv"
     with output.open("w",newline="") as f:
         writer=csv.writer(f)
@@ -312,11 +387,9 @@ def check():
                         ["fps","paced","brake","lateral_g","surface_deg","slip_FL","slip_FR","slip_RL","slip_RR"])
         clean_recoveries=set()
         flat_rolls=set()
-        diff="-DiffMatrix" in ue.SystemLibrary.get_command_line()
         cases=(Scenario(-1,310,trial=i,fps=fps,paced=True) for fps in (30,60,120)
                for i in (range(len(matrix)) if fps==60 else [1]))
-        if "-GeometryMatrix" in ue.SystemLibrary.get_command_line():
-            assert not diff
+        if geometry:
             runs=(Scenario(-1,310,trial=i,fps=60,paced=True) for i in range(len(geometry_cases)))
         else:
             runs=cases if diff else scenarios()
