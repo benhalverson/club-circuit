@@ -10,7 +10,8 @@ import unreal as ue
 
 sys.path.insert(0, str(Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir())) / "Tests"))
 try:
-    from b74_corner_metrics import nor_cal
+    from b74_corner_metrics import (PresentedSamples, TIRE_RADIUS_MM, TrackPoint, handling_evidence,
+                                    nor_cal, tire_clearance_mm)
 finally:
     sys.path.pop(0)
 
@@ -135,18 +136,17 @@ def check_bar_transfer(world, tool):
 
 
 def wheel_measurements(parts):
-    # The mesh pivots use the same nominal 32.5 mm tire as the suspension.
-    # A spinning wheel preserves its local +Y axle. Project its radius onto Z.
+    # A spinning wheel preserves its local +Y axle.
     for name, x, y in (("FL",14.15,-11.715), ("FR",14.15,11.715),
                        ("BL",-14.15,-10.43), ("BR",-14.15,10.43)):
         transform = parts["B74_Wheel_"+name].get_world_transform()
-        pivot = ue.Vector(x,y,3.25)
+        pivot = ue.Vector(x,y,TIRE_RADIUS_MM/10)
         center = transform.transform_location(pivot)
         hub = parts["B74_Hub_"+name].get_world_transform().transform_location(pivot)
         residual_mm = (center-hub).length()*10
         assert residual_mm < .1, (name, residual_mm, center, hub, parts["B74_Wheel_"+name].get_relative_transform())
         axis = transform.transform_location(pivot+ue.Vector(0,1,0))-center
-        yield 10*(center.z-3.25*math.hypot(axis.x,axis.y)), residual_mm
+        yield tire_clearance_mm(name.startswith("F"),center.z*10,axis.z/axis.length()), residual_mm
 
 
 class Scenario(NamedTuple):
@@ -173,6 +173,25 @@ def scenarios():
                 yield Scenario(side,speed,fps=fps,paced=True)
 
 
+class BoardCorner(NamedTuple):
+    collar_mm: float
+    link_mm: float
+    height_mm: float
+    camber_deg: float
+    previous_height_mm: float
+    previous_camber_deg: float
+
+
+class BoardReadings:
+    def __init__(self, tool):
+        values = list(tool.board_readings())
+        assert len(values) == 32, values
+        self.corners = [BoardCorner(*values[i:i+6]) for i in range(0,24,6)]
+        self.front_holes = values[24:28:2]
+        self.front_spacers_mm = values[25:28:2]
+        self.toe_deg = values[28:]
+
+
 def check_car(drive, readings):
     # Verify the settings actually loaded by the pawn, independently of the
     # board draft. The two spacer stacks are the only permitted differences.
@@ -180,12 +199,12 @@ def check_car(drive, readings):
     assert hardware["Front tread"] == "Pin Swag LP Wide pink 4062-101011"
     assert hardware["Rear tread"] == "Mezzo yellow U6891"
     for i, name in enumerate(("FL","FR")):
-        assert int(hardware.pop(name+" spacers")) == readings[25+2*i]
-        assert int(hardware[name+" hole"]) == readings[24+2*i]+1
+        assert int(hardware.pop(name+" spacers")) == readings.front_spacers_mm[i]
+        assert int(hardware[name+" hole"]) == readings.front_holes[i]+1
     settled = drive.consume_jump_steps()[-1]
     assert settled.suspension_fitted and min(settled.load_n) > 0
     for i, camber in enumerate(settled.camber_degrees):
-        assert abs(camber-readings[6*i+3]) < .05, (i, camber, readings)
+        assert abs(camber-readings.corners[i].camber_deg) < .05, (i, camber, readings.corners[i])
     grip = tuple(settled.effective_grip)
     assert len(grip) == 4 and min(grip) > 0, grip
     return hardware, grip
@@ -210,15 +229,15 @@ def lap(world, tool, writer, scenario):
         assert tool.change_power("Rear diff oil", str(rear))
     assert tool.change_board(0, 0, 4, 0, False)
     assert tool.change_board(0, 0, 5, 0, False)
-    stock = list(tool.board_readings())
+    stock = BoardReadings(tool)
     if side >= 0:
         assert tool.change_board(0, side, 5, 1, True)
-    current = list(tool.board_readings())
-    assert current[25] == int(side in (0,1)) and current[27] == int(side in (0,2)), current
-    for i in range(4):
-        assert current[6*i:6*i+2] == stock[6*i:6*i+2]
+    current = BoardReadings(tool)
+    assert current.front_spacers_mm == [int(side in (0,1)),int(side in (0,2))], current.front_spacers_mm
+    for before,after in zip(stock.corners,current.corners):
+        assert (after.collar_mm,after.link_mm) == (before.collar_mm,before.link_mm)
         if side>=0:
-            assert current[6*i+4:6*i+6]==stock[6*i+2:6*i+4]
+            assert (after.previous_height_mm,after.previous_camber_deg) == (before.height_mm,before.camber_deg)
     if side==0 and speed==185:
         tool.board_view(4, False)
         yield from frames(25)
@@ -227,15 +246,20 @@ def lap(world, tool, writer, scenario):
     assert tool.close_board(True)
     pawn=game.get_player_pawn(world,0)
     drive=pawn.get_component_by_class(ue.BuggyDrive)
+    presentation=pawn.get_component_by_class(ue.B74PresentationComponent)
+    aligned=PresentedSamples()
     parts={part.get_name():part for part in pawn.get_components_by_class(ue.StaticMeshComponent)}
     hits=watch(pawn,tool)
     yield from frames(45)
     assert abs(game.get_world_delta_seconds(world)-1/fps)<.0001
     assert tool.open_board()
-    restored = list(tool.board_readings())
-    assert restored[24:] == current[24:]
-    for i in range(4):
-        assert restored[6*i:6*i+4] == current[6*i:6*i+4]
+    restored = BoardReadings(tool)
+    assert restored.front_holes == current.front_holes
+    assert restored.front_spacers_mm == current.front_spacers_mm
+    assert restored.toe_deg == current.toe_deg
+    for before,after in zip(current.corners,restored.corners):
+        assert (after.collar_mm,after.link_mm) == (before.collar_mm,before.link_mm)
+        assert (after.height_mm,after.camber_deg) == (before.height_mm,before.camber_deg)
     assert tool.close_board(False)
     hardware, grip = check_car(drive, current)
     passed90=apex=exited=rolled=False
@@ -257,13 +281,17 @@ def lap(world, tool, writer, scenario):
         p=pawn.get_actor_location()
         x,y=p.x/30.48+42.5,p.y/30.48+20
         samples=drive.consume_jump_steps()
+        passed90 |= 2<x<6 and 11<y<20
+        apex |= passed90 and 6<x<12 and y>31
+        exited |= apex and 10<x<15 and y<19
+        rolled=any(abs(s.roll)>=90 for s in samples)
+        finished=bool(hits) or exited or rolled or tick==15*fps-1
+        presented_time=presentation.presented_sample_time
         mesh=None
-        if samples and not hits:
+        if not hits:
             mesh,residuals=zip(*wheel_measurements(parts))
             max_residual=max(max_residual,*residuals)
-            if samples[-1].contacts==15:
-                max_gap=max(max_gap,*(abs(mm) for mm in mesh))
-        for s in samples:
+        for s,visible in aligned.collect(samples,presented_time,mesh,finished):
             assert len(s.load_n)==len(s.slip_degrees)==len(s.wheel_bottom_mm)==len(s.effective_grip)==4
             assert last_time is None or 0<s.time-last_time<.02
             assert all(math.isfinite(v) for v in [s.time,s.speed,s.roll,s.position.x,s.position.y,s.position.z,
@@ -272,7 +300,8 @@ def lap(world, tool, writer, scenario):
             last_time=s.time
             if entry is None and s.position.x/30.48+42.5<14:
                 entry=(s.position.y/30.48+20,s.speed)
-            visible=mesh if s.time==samples[-1].time else None
+            if visible and s.contacts==15:
+                max_gap=max(max_gap,*(abs(mm) for mm in visible))
             writer.writerow([side,speed,brush,trial,s.time,s.position.x,s.position.y,s.position.z,s.speed,s.roll,
                              s.steering,s.throttle,s.contacts,len(hits),*s.travel_mm,*s.load_n,
                              *s.camber_degrees,*s.roll_center_mm, fps, paced, s.brake, s.lateral_g,
@@ -290,25 +319,21 @@ def lap(world, tool, writer, scenario):
                 peak_slip=max(peak_slip,abs(s.slip_degrees[2]),abs(s.slip_degrees[3]))
             fitted &= s.suspension_fitted
             fixed_grip &= all(force<=0 or g==ref for force,g,ref in zip(s.load_n,s.effective_grip,grip))
-            point=(s.position.x/30.48+42.5,s.position.y/30.48+20,s.speed,s.time)
+            point=TrackPoint(s.position.x/30.48+42.5,s.position.y/30.48+20,s.speed,s.time)
             turn=turns[1] if turns[0].complete else turns[0]
             lifted=turn.lifted
             turn.step(previous,point,s,visible)
             previous=point
             if turn.lifted!=lifted:
                 command("Shot ShowUI")
-            if abs(s.roll)>=90 and not rolled:
-                rolled=True
-                command("Shot ShowUI")
-        passed90 |= 2<x<6 and 11<y<20
-        apex |= passed90 and 6<x<12 and y>31
-        exited |= apex and 10<x<15 and y<19
+        if rolled:
+            command("Shot ShowUI")
         if speed>=500 and trial==1:
             for stage,ready in (("Quarter",y>=8),("Hairpin",y>=33),("Exit",y>24 and x>11)):
                 if ready and stage not in snapshots:
                     snapshots.add(stage)
                     command("Shot ShowUI")
-        if hits or exited or rolled:
+        if finished:
             break
         while index<len(path)-1 and math.dist((x,y),path[index])<3.5:
             index+=1
@@ -333,7 +358,9 @@ def lap(world, tool, writer, scenario):
            f"fitted={fitted} grip={grip} fixedGrip={fixed_grip} lift={[t.lifts for t in turns]} "
            f"recovery={[t.recoveries for t in turns]} roll={rolled} flatRoll={flat_roll} peak={maxroll:.2f} hit={hits[:1]} "
            f"maxG={peak_g:.2f} rearSlip={peak_slip:.2f} speedPeak={peak_speed:.1f} meshGapMM={max_gap:.2f} "
-           f"maxHubErrorMM={max_residual:.6f}")
+           f"maxHubErrorMM={max_residual:.6f} alignedExitFrames={[t.visible_samples for t in turns]}")
+    if clean:
+        assert all(t.visible_samples for t in turns), "No presented pose matched a recorded exit step"
     if brush:
         assert hits
     elif speed<=500 or paced:
@@ -397,8 +424,7 @@ def check():
                         [key+"_"+c for key in ("grip","bottom_mm","mesh_mm") for c in ("FL","FR","RL","RR")])
         conditions=None
         baseline={}
-        clean_recoveries=[]
-        flat_rolls=[]
+        observations=[]
         cases=(Scenario(-1,310,trial=i,fps=fps,paced=True) for fps in (30,60,120)
                for i in (range(len(matrix)) if fps==60 else [1]))
         if geometry:
@@ -413,20 +439,28 @@ def check():
             if conditions is None:
                 conditions=(hardware,grip)
             assert conditions==(hardware,grip), ("Setup or grip changed",scenario)
-            if scenario.paced or scenario.speed<=500:
-                if scenario.side==-1:
-                    baseline[scenario]=turns if clean else ()
-                elif scenario.side==0:
-                    stock=baseline.pop(scenario._replace(side=-1))
-                    for a,b in zip(stock,turns if clean else ()):
-                        assert a.matched_pair(b), (scenario,a.name,a.crossings,b.crossings)
+            if scenario.side==-1:
+                baseline[scenario]=(turns,clean,flat_roll)
+            elif scenario.side==0:
+                stock,stock_clean,stock_roll=baseline.pop(scenario._replace(side=-1))
+                if not ((stock_clean or stock_roll) and (clean or flat_roll)):
+                    ue.log_warning(f"B74 UNMATCHED {scenario} outside clean exits or flat rolls "
+                                   f"stockValid={stock_clean or stock_roll} pairedValid={clean or flat_roll}")
+                    continue
+                for a,b in zip(stock,turns):
+                    reason=a.pair_mismatch(b)
+                    if reason:
+                        ue.log_warning(f"B74 UNMATCHED {a.name} {scenario} {reason}")
+                        assert not scenario.paced and scenario.speed>500, (scenario,reason,a.crossings,b.crossings)
+                    else:
                         ue.log(f"B74 MATCHED {a.name} {scenario} stock {a.report()} | +1 mm {b.report()}")
-            approach=(scenario.side,scenario.fps,scenario.paced)
-            for turn in turns:
-                if clean and turn.recoveries and not turn.lifted:
-                    clean_recoveries.append((approach,turn))
-                if flat_roll and turn.rolled:
-                    flat_rolls.append((approach,turn))
+                        for setup,t,finished in (("stock",a,stock_clean),("+1 mm",b,clean)):
+                            if finished or t.rolled:
+                                observations.append((setup,scenario.fps,scenario.paced,t))
+                    if a.rolled or b.rolled:
+                        if a.name=="90":
+                            ue.log_warning(f"B74 UNMATCHED hairpin {scenario} prior roll in 90")
+                        break
         assert not baseline, ("Missing +1 mm run",list(baseline))
     command("t.OverrideFPS 0")
     levels.editor_request_end_play()
@@ -435,13 +469,12 @@ def check():
     ue.log("B74 CORNER REGRESSIONS PASSED")
     if geometry or diff:
         return
-    matched=[(key,a.name,a.crossings[0].speed,b.crossings[0].speed)
-             for key,a in clean_recoveries for other,b in flat_rolls if key==other and a.faster_roll(b)]
-    ue.log(f"B74 matching setup, FPS, approach, corner and measured entry speeds (cm/s): {matched}")
+    matched,missing=handling_evidence(observations)
+    ue.log(f"B74 recovery/roll entry speeds (cm/s), FPS and paced approach per setup and turn: {matched}")
     if matched:
         ue.log_warning("Verify actual entry speeds and trajectories in CornerExits.csv before crediting handling.")
-    if not matched:
-        ue.log_warning("B74 HANDLING INCONCLUSIVE: no matched flat lift, recovery and roll")
+    if missing:
+        ue.log_warning("B74 HANDLING INCONCLUSIVE: "+" | ".join(missing))
 
 
 sequence = check()

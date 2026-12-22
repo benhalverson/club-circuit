@@ -65,6 +65,7 @@ struct FB74Frame
     B74::Setup Setup;
     double Request=0, Target=0, Angle=0;
     bool bStopped=false, bFailed=false, bValid=false;
+    double SampleTime=-1;
 };
 
 // Single-speed B74.2. Direction changes are explicit, independent of wheel speed.

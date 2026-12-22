@@ -200,6 +200,7 @@ void UB74PresentationComponent::PlacePack(const B74::Power& Power)
 
 void UB74PresentationComponent::ShowPose(const B74::Pose& Pose,const B74::SuspensionSetup& Settings,bool Shell)
 {
+    PresentedSampleTime=-1;
     bShellOn=Shell;
     FitBodywork();
     PoseRig(Pose,Settings,true);
@@ -322,6 +323,7 @@ void UB74PresentationComponent::UpdateRig()
 {
     const auto Frame=Drive.IsValid()?Drive->SteeringFrame():FB74Frame{};
     PoseRig(Frame.Pose,Frame.Setup.suspension,Frame.bValid);
+    PresentedSampleTime=Frame.SampleTime;
 }
 
 void UB74PresentationComponent::PoseRig(const B74::Pose& P,const B74::SuspensionSetup& Settings,bool bSolved)

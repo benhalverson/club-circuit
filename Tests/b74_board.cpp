@@ -5,6 +5,21 @@
 using namespace B74;
 int main()
 {
+    // A tilted tire can have over 3 mm under its center ring while a
+    // shoulder remains much closer to the floor on either side.
+    for (double tilt:{-10.,10.})
+    {
+        Upright wheel{};
+        wheel.camber={{},X,tilt};
+        wheel.center=Z*(4.+32.5*std::cos(tilt*Rad));
+        assert(std::abs(Contact(wheel).z-4)<1e-9);
+        for (int i=0;i<4;++i)
+        {
+            const double expected=4.-(i<2?12.5:18.)*std::sin(10*Rad);
+            assert(std::abs(WheelBottomMM(i,wheel,Z,0)-expected)<1e-9);
+            assert(WheelBottomMM(i,wheel,Z,0)<3);
+        }
+    }
     {
         // Equal ride heights can hide diagonal preload and a shifted neutral.
         Setup car;
@@ -134,8 +149,9 @@ int main()
             assert(std::abs((u.Carrier(g.upper)-setup.suspension.Mount(j)).Length()-setup.suspension.corner[j].length)<1e-6);
             auto normal=Point{r.pitch,r.roll,1}.Unit();
             assert(std::abs(Contact(u,normal).Dot(normal)+r.heave)<.01);
-            assert(std::abs(WheelBottomMM(u,normal,r.heave))<.01);
-            assert(std::abs(WheelBottomMM(u,normal,r.heave+4)-4)<.01);
+            const double bottom=WheelBottomMM(j,u,normal,r.heave);
+            assert(bottom<=.01);
+            assert(std::abs(WheelBottomMM(j,u,normal,r.heave+4)-bottom-4)<1e-9);
         }
     }
     for (int axle:{0,1})

@@ -1,12 +1,49 @@
 """Flat Nor-Cal corner measurements, independent of the editor and frame rate."""
-from math import dist
+from collections import deque
+from math import dist, sqrt
 from typing import NamedTuple
+
+
+TIRE_RADIUS_MM = 32.5
+
+
+def tire_clearance_mm(front, center_z_mm, axis_z):
+    # A cylinder enclosing every LOD of Art/B74/wheels.py. The shoulder
+    # moves down with camber even as the projected radius decreases.
+    half_width_mm = 12.5 if front else 18.
+    return center_z_mm-TIRE_RADIUS_MM*sqrt(max(0.,1-axis_z**2))-half_width_mm*abs(axis_z)
+
+
+class PresentedSamples:
+    """Keep late poses paired with their actual recorded physics step."""
+    def __init__(self):
+        self.pending = deque()
+
+    def collect(self, samples, presented_time_s, mesh, finished=False):
+        self.pending.extend(samples)
+        while self.pending and (finished or self.pending[0].time <= presented_time_s):
+            sample = self.pending.popleft()
+            yield sample, mesh if sample.time == presented_time_s else None
+
+
+class TrackPoint(NamedTuple):
+    x_ft: float
+    y_ft: float
+    speed_cm_s: float
+    time_s: float
 
 
 class Crossing(NamedTuple):
     line_ft: float
-    speed: float
-    time: float
+    speed_cm_s: float
+    time_s: float
+
+
+class Lift(NamedTuple):
+    wheel: int
+    trace_lost_s: float
+    visible_s: float
+    clearance_mm: float
 
 
 class Gate(NamedTuple):
@@ -15,6 +52,9 @@ class Gate(NamedTuple):
     direction: int
     low: float
     high: float
+
+    def location(self, crossing):
+        return (self.station, crossing.line_ft) if self.axis == 0 else (crossing.line_ft, self.station)
 
     def cross(self, a, b):
         # Interpolate the physics samples, not the next rendered frame.
@@ -26,15 +66,19 @@ class Gate(NamedTuple):
         return point if self.low <= point.line_ft <= self.high else None
 
 
-def line_samples(path):
+def line_samples(path, limit_ft):
     # Compare location by distance driven, independent of elapsed time and
     # substep count. Sample every tenth of a foot from the turn-in gate.
     station = traveled = 0.
     for a,b in zip(path,path[1:]):
         length = dist(a,b)
-        while station < traveled+length:
-            fraction = (station-traveled)/length
+        if not length:
+            continue
+        while min(station,limit_ft) <= traveled+length:
+            fraction = (min(station,limit_ft)-traveled)/length
             yield tuple(x+fraction*(y-x) for x,y in zip(a,b))
+            if station >= limit_ft:
+                return
             station += .1
         traveled += length
 
@@ -46,6 +90,38 @@ def nor_cal():
                         Gate(1,11,1,1,7), Gate(1,17,1,1,7))),
             Turn("hairpin", (Gate(1,31,1,1,7), Gate(0,9,1,31,40),
                              Gate(1,31,-1,9,16), Gate(1,20,-1,9,16))))
+
+
+def handling_evidence(observations):
+    """Only stock/+1 pairs with matching trajectories enter this comparison."""
+    matches, missing = [], []
+    for setup in ("stock","+1 mm"):
+        for corner in nor_cal():
+            label = f"{setup} {corner.name}"
+            attempts = [(fps, paced, t) for side, fps, paced, t in observations
+                        if setup == side and t.name == corner.name]
+            recovered = [(fps,paced,t) for fps,paced,t in attempts
+                         if t.complete and t.recoveries and not t.lifted]
+            rolled = [(fps,paced,t) for fps,paced,t in attempts if t.rolled]
+            pairs = [(a.crossings[0].speed_cm_s,b.crossings[0].speed_cm_s,fps,paced)
+                     for fps,paced,a in recovered for other_fps,other_paced,b in rolled
+                     if (fps,paced)==(other_fps,other_paced) and a.faster_roll(b)]
+            if pairs:
+                matches.append((label,pairs))
+                continue
+            reasons = []
+            if not attempts:
+                reasons.append("no matched setup pair")
+            elif not any(t.lifts for _,_,t in attempts):
+                reasons.append("no visible lift")
+            if not recovered:
+                reasons.append("no clean recovery")
+            if not rolled:
+                reasons.append("no flat roll")
+            if recovered and rolled:
+                reasons.append("roll lacks a faster entry on the same line, FPS and approach")
+            missing.append(f"{label} {', '.join(reasons)}")
+    return matches, missing
 
 
 class Turn:
@@ -61,6 +137,7 @@ class Turn:
         self.down = None
         self.rolled = False
         self.left_exit = False
+        self.visible_samples = 0
 
     @property
     def complete(self):
@@ -73,12 +150,21 @@ class Turn:
     def step(self, previous, point, sample, mesh):
         if self.complete or self.rolled:
             return
-        crossing = self.gates[len(self.crossings)].cross(previous, point)
+        gate = self.gates[len(self.crossings)]
+        crossing = gate.cross(previous, point)
         if crossing:
+            if not self.crossings:
+                self.path.append(gate.location(crossing))
             self.crossings.append(crossing)
         if not self.crossings:
             return
-        self.path.append(point[:2])
+        # Both runs must start and finish at the exact gates. Even one
+        # extra fraction of a substep changes every station downstream.
+        self.path.append(gate.location(crossing) if self.complete else point[:2])
+        if self.complete and point[gate.axis] != gate.station:
+            # This step supplied the exit interpolation but any measured
+            # lift or rollover at its endpoint happened after the gate.
+            return
         self.peak_roll = max(self.peak_roll, abs(sample.roll))
         self.min_load = min(self.min_load, *sample.load_n)
         for i in (2,3):
@@ -89,7 +175,7 @@ class Turn:
         if len(self.crossings) < 2:
             return
         exit_gate = self.gates[-1]
-        if not exit_gate.low <= point[1-exit_gate.axis] <= exit_gate.high:
+        if not exit_gate.low <= self.path[-1][1-exit_gate.axis] <= exit_gate.high:
             self.left_exit = True
         if self.left_exit:
             return
@@ -99,6 +185,8 @@ class Turn:
         self.observe_lift(sample,mesh)
 
     def observe_lift(self, sample, mesh):
+        if mesh is not None:
+            self.visible_samples += 1
         self.peak_gap = max(self.peak_gap, *sample.wheel_bottom_mm)
         supported = max(sample.load_n) > 0
         for i in range(4):
@@ -108,7 +196,7 @@ class Turn:
                 self.gaps[i] = sample.time
             elif (not self.lifted and sample.time-self.gaps[i] >= .025 and
                   sample.wheel_bottom_mm[i] > 3 and mesh and mesh[i] > 3):
-                self.lifts.append((i, self.gaps[i], mesh[i]))
+                self.lifts.append(Lift(i, self.gaps[i], sample.time, mesh[i]))
         if sample.contacts != 15 or min(sample.load_n) <= 0:
             self.down = None
         elif self.down is None:
@@ -117,31 +205,50 @@ class Turn:
               all(abs(mm) < 3 for mm in (*sample.wheel_bottom_mm, *mesh))):
             self.recoveries.append(sample.time)
 
-    def same_line(self, other):
+    def line_mismatch(self, other):
         # A rollover may stop before the last gate. Require both entry and
         # apex, then compare every station reached by both runs.
-        if self.left_exit or other.left_exit or self.name != other.name:
-            return False
+        if self.name != other.name:
+            return "different turns"
+        if self.left_exit or other.left_exit:
+            return "left the exit lane"
         if min(len(self.crossings), len(other.crossings)) < 2:
-            return False
-        if any(abs(a.line_ft-b.line_ft) > .5 for a,b in zip(self.crossings, other.crossings)):
-            return False
-        a,b = list(line_samples(self.path)),list(line_samples(other.path))
-        if self.complete and other.complete and abs(len(a)-len(b)) > 5:
-            return False
-        return all(dist(p,q) <= .5 for p,q in zip(a,b))
+            return "missing entry or apex"
+        for i,(a,b) in enumerate(zip(self.crossings, other.crossings)):
+            if abs(a.line_ft-b.line_ft) > .5:
+                return f"gate {i+1} offset {abs(a.line_ft-b.line_ft):.3f} ft"
+        lengths = [sum(dist(a,b) for a,b in zip(path,path[1:])) for path in (self.path,other.path)]
+        if self.complete and other.complete and abs(lengths[0]-lengths[1]) > .5:
+            return f"length difference {abs(lengths[0]-lengths[1]):.3f} ft"
+        limit_ft = min(lengths)
+        for i,(p,q) in enumerate(zip(line_samples(self.path,limit_ft),line_samples(other.path,limit_ft))):
+            if dist(p,q) > .5:
+                return f"line offset {dist(p,q):.3f} ft at {min(.1*i,limit_ft):.3f} ft"
+        return None
+
+    def same_line(self, other):
+        return self.line_mismatch(other) is None
+
+    def pair_mismatch(self, other):
+        if not all(t.complete or t.rolled for t in (self,other)):
+            return "incomplete turn without a flat roll"
+        reason = self.line_mismatch(other)
+        if reason:
+            return reason
+        delta = abs(self.crossings[0].speed_cm_s-other.crossings[0].speed_cm_s)
+        return f"entry speeds differ by {delta:.2f} cm/s" if delta > 5 else None
 
     def matched_pair(self, other):
-        return (self.complete and other.complete and self.same_line(other)
-                and abs(self.crossings[0].speed-other.crossings[0].speed) <= 5)
+        return self.pair_mismatch(other) is None
 
     def faster_roll(self, other):
         return (self.complete and bool(self.recoveries) and not self.lifted and other.rolled
-                and self.same_line(other) and other.crossings[0].speed > self.crossings[0].speed+5)
+                and self.same_line(other) and other.crossings[0].speed_cm_s > self.crossings[0].speed_cm_s+5)
 
     def report(self):
         entry, exit_gate = self.crossings[0], self.crossings[-1]
-        return (f"{entry.speed:.1f}→{exit_gate.speed:.1f} cm/s {exit_gate.time-entry.time:.4f} s "
+        end = "roll" if self.rolled else f"{exit_gate.speed_cm_s:.1f} cm/s {exit_gate.time_s-entry.time_s:.4f} s"
+        return (f"{entry.speed_cm_s:.1f}→{end} "
                 f"roll={self.peak_roll:.3f}° loadedRearSlip={self.peak_slip:.2f}° "
                 f"minLoad={self.min_load:.3f}N exitGap={self.peak_gap:.2f}mm "
-                f"lifts={self.lifts} recovered={self.recoveries}")
+                f"visibleSamples={self.visible_samples} lifts={self.lifts} recovered={self.recoveries}")

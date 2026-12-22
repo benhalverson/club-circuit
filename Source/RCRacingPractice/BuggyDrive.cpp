@@ -273,6 +273,7 @@ namespace
             for (int32 I=0; I<4; ++I)
                 PVehicle->Wheels[I].SetSteeringAngle(Model.pose.Wheel(I).yaw);
             UpdateContactPatches();
+            const double SampleTime=Recorder?InProgress.Time:-1.;
             if (Recorder)
             {
                 // Publish a complete substep atomically. The game thread
@@ -284,7 +285,7 @@ namespace
                 for (int I=0;I<4;++I)
                 {
                     const auto& W=Model.pose.Wheel(I);
-                    Sample.WheelBottomMM.Add(B74::WheelBottomMM(W,{Up.X,Up.Y,Up.Z},Sample.Position.Z*10.));
+                    Sample.WheelBottomMM.Add(B74::WheelBottomMM(I,W,{Up.X,Up.Y,Up.Z},Sample.Position.Z*10.));
                     Sample.TravelMM.Add(W.travel.z);
                     Sample.LoadN.Add(.01*PVehicle->Wheels[I].GetWheelLoadForce());
                     Sample.CamberDegrees.Add((I%2?-1:1)*FMath::Asin(B74::Axle(W).z)/B74::Rad);
@@ -314,7 +315,7 @@ namespace
             }
             FScopeLock Guard(&Bridge->Lock);
             Bridge->Frames[Bridge->Head++ % Bridge->Frames.Num()]={Model.pose,Settings,Model.command,Model.target,Model.angle,
-                Model.stopped,Model.failed,true};
+                Model.stopped,Model.failed,true,SampleTime};
         }
 
         virtual void ApplyInput(const FControlInputs& LocalInput, float Dt) override
