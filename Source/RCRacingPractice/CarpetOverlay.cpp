@@ -421,6 +421,7 @@ FText SCarpetOverlay::Status() const
     const double Width = Section ? Section->Width() : L.Lane;
     const FString Hint = !Editor->DriveCheck.Problem.IsEmpty() ? Editor->DriveCheck.Problem :
         !Geometry.Problem.IsEmpty() ? Geometry.Problem :
+        Editor->TimingLoop && Editor->TimingLoop->OverlapCount ? TEXT("Timing lines overlap. Move or delete a sector line.") :
         !L.Sketch.bHasStart ? TEXT("Place a start pose") :
         Editor->TimingLoop ? TEXT("Ready · Timed practice") :
         L.Sketch.bTimingLoop && L.Sketch.bClosed ? TEXT("Move the timing loop") : TEXT("Ready to drive");

@@ -426,6 +426,25 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Deleting the loop removes timing"),!Tool->HasTimingLoop() && Tool->SectorLineCount()==0);
     Tool->Undo();
     TestTrue(TEXT("Undo restores timing and sector"),Tool->HasTimingLoop() && Tool->SectorLineCount()==1);
+    // A reshaped lane can bring previously clear lines together. Reopen
+    // without undo history and repair the split without losing the loop.
+    Tool->LoadNorCalCCW();
+    auto Back = [&](double Feet) { return FVector2D(Feet,4)*CmPerFoot - Tool->Layout.Room*.5; };
+    if (!TestTrue(TEXT("Place timing on Nor-Cal"),Tool->PlaceTimingLoop(Back(57),false) &&
+        Tool->PlaceSectorLine(Back(44))==0 && Tool->PlaceSectorLine(Back(38))==1)) return false;
+    auto Reshaped = Tool->Layout;
+    Reshaped.Sketch.SectorKeys[1] = Reshaped.Sketch.SectorKeys[0]+.0001;
+    Tool->Install(Reshaped,false);
+    TestTrue(TEXT("Conflicting splits remain selectable and block driving"),Tool->TimingLoop &&
+        Tool->TimingLoop->OverlapCount==1 && !Tool->CanDrive() && Tool->LayoutHistory.Past.IsEmpty());
+    TestTrue(TEXT("Stale selection cannot create another split"),
+        !Tool->MoveSectorLine(2,Back(28),true) && Tool->SectorLineCount()==2);
+    TestTrue(TEXT("Move the conflicting split and preserve the other lines"),
+        Tool->MoveSectorLine(1,Back(38),true) && Tool->TimingLoop && !Tool->TimingLoop->OverlapCount &&
+        Tool->SectorLineCount()==2 && Tool->CanDrive());
+    Tool->Undo();
+    TestTrue(TEXT("Deleting just the conflicting split also restores driving"),
+        Tool->DeleteSectorLine(1) && Tool->HasTimingLoop() && Tool->SectorLineCount()==1 && Tool->CanDrive());
     Tool->Overlay.Reset();
     World->DestroyWorld(false);
     return true;

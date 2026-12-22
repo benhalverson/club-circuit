@@ -164,12 +164,13 @@ TOptional<double> FTimingLine::Crossing(FVector2D From, FVector2D To) const
 TOptional<FTimingLoop> FTimingLoop::Resolve(const FCarpetSketch& S, const FCarpetGeometry& G)
 {
     if (!S.bTimingLoop || !S.bClosed) return {};
-    auto Place = [&](FTimingLine& Stripe, double Key) {
-        if (!FMath::IsFinite(Key) || Key < 0 || Key > S.Center.Num()) return false;
-        const auto Section = G.Measure(Key);
+    auto Place = [&](FTimingLine& Stripe, double AtKey) {
+        if (!FMath::IsFinite(AtKey) || AtKey < 0 || AtKey > S.Center.Num()) return false;
+        const auto Section = G.Measure(AtKey);
         if (!Section || Section->Width() < 1.) return false;
         Stripe.Line = *Section;
-        Stripe.Center = G.Frame(Key, Stripe.Forward);
+        Stripe.Key = AtKey;
+        Stripe.Center = G.Frame(AtKey, Stripe.Forward);
         if (S.bReverseLoop) Stripe.Forward *= -1.;
         return true;
     };
@@ -187,11 +188,14 @@ TOptional<FTimingLoop> FTimingLoop::Resolve(const FCarpetSketch& S, const FCarpe
                 FVector(Other.Line.Left,0), FVector(Other.Line.Right,0), A, B);
             return (A-B).SizeSquared() < 1.;
         };
-        if (Overlaps(Result) || Result.Sectors.ContainsByPredicate(Overlaps)) return {};
+        // Keep the lines available for repair after changing the lane shape.
+        if (Overlaps(Result)) ++Result.OverlapCount;
+        for (const auto& Other : Result.Sectors)
+            if (Overlaps(Other)) ++Result.OverlapCount;
         Result.Sectors.Add(Split);
     }
     auto Order = [&](const FTimingLine& Split) {
-        const double Relative = (S.SectorKeys[Split.EditorIndex]-S.LoopKey) * (S.bReverseLoop ? -1. : 1.);
+        const double Relative = (Split.Key-S.LoopKey) * (S.bReverseLoop ? -1. : 1.);
         return Relative < 0. ? Relative + S.Center.Num() : Relative;
     };
     Result.Sectors.Sort([&](const FTimingLine& A, const FTimingLine& B) { return Order(A) < Order(B); });
@@ -298,12 +302,25 @@ void FPracticeClock::Start(const FTimingLoop& Loop, const FCarpetGeometry& Lane)
     Arc.Add(0.);
     for (int32 I = 1; I < Points.Num(); ++I)
         Arc.Add(Arc.Last() + FVector2D::Distance(Points[I-1], Points[I]));
+    if (Gate.Sectors.IsEmpty()) return;
+    FVector2D Forward;
+    Lane.Frame(Gate.Key,Forward);
+    const double Direction = (Forward | Gate.Forward) < 0 ? -1. : 1.;
+    const double StartStation = StationAtKey(Lane.Paths[0],Gate.Key);
+    for (const auto& Sector : Gate.Sectors)
+    {
+        const double Distance = Direction*(StationAtKey(Lane.Paths[0],Sector.Key)-StartStation);
+        SectorEnds.Add(Distance < 0. ? Distance + Arc.Last() : Distance);
+    }
 }
 
 double FPracticeClock::Station(const FPracticeCourse& Course, FVector2D P) const
 {
-    const auto& Path = Course.Lane.Paths[0];
-    const double Key = Course.NearestKey(P);
+    return StationAtKey(Course.Lane.Paths[0], Course.NearestKey(P));
+}
+
+double FPracticeClock::StationAtKey(const FCarpetPathSamples& Path, double Key) const
+{
     const int32 I = FMath::Clamp(Algo::UpperBound(Path.Keys, Key), 1, Arc.Num()-1);
     return FMath::Lerp(Arc[I-1], Arc[I], (Key-Path.Keys[I-1])/(Path.Keys[I]-Path.Keys[I-1]));
 }
@@ -319,10 +336,10 @@ void FPracticeClock::Finish(UPracticeRun& Run, double Elapsed) const
         return;
     }
     const double End = FMath::Max(Elapsed, LastTime);
-    const double Interrupted = bSkippedSector && LapStart >= 0 ? LapStart : InvalidStart;
-    if (Interrupted >= 0 && End > Interrupted)
+    const double Interrupted = LapStart >= 0 ? LapStart : InvalidStart;
+    const FString Reason = InterruptionReason();
+    if (!Reason.IsEmpty() && Interrupted >= 0 && End > Interrupted)
     {
-        const FString Reason = bSkippedSector ? MissedSector() : FString(TEXT("Course interrupted"));
         Run.CompleteLap(Interrupted, End-Interrupted, Reason + TEXT(" · unfinished"), SectorTimes);
         Run.bInterruptedAtEnd = true;
     }
@@ -346,6 +363,16 @@ FString FPracticeClock::MissedSector() const
     return FString::Printf(TEXT("Missed sector %d"), SectorTimes.Num()+1);
 }
 
+FString FPracticeClock::InterruptionReason() const
+{
+    // At End Run there may be no following stripe to reveal a bypass on
+    // the bank. Only use progress to detect a miss, never to award a split.
+    const int32 Next = SectorTimes.Num();
+    if (bSkippedSector || (LapStart >= 0. && SectorEnds.IsValidIndex(Next) && Travel > SectorEnds[Next]))
+        return MissedSector();
+    return InvalidStart >= 0. ? FString(TEXT("Course interrupted")) : FString();
+}
+
 void FPracticeClock::CrossLoop(double Time, double Progress, UPracticeRun& Run)
 {
     if (SessionStart < 0.)
@@ -363,7 +390,7 @@ void FPracticeClock::CrossLoop(double Time, double Progress, UPracticeRun& Run)
     }
     else if (InvalidStart >= 0. && Time > InvalidStart)
     {
-        const FString Reason = bSkippedSector ? MissedSector() : FString(TEXT("Course interrupted"));
+        const FString Reason = InterruptionReason();
         Run.CompleteLap(InvalidStart, Time-InvalidStart, Reason, MoveTemp(SectorTimes));
     }
     InvalidStart = -1.;
@@ -461,8 +488,8 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
         const bool ProjectionJump = FMath::Abs(Advance) >= FMath::Min(Length*.15, Distance*12.+15.);
         // At a tight apex two visible points on the same turn can trade
         // places as the nearest projection. A slide against the boundary
-        // earns no distance or crossing on that sample. The physical
-        // displacement and divider checks above still have to pass.
+        // earns no projected distance. Keep genuine physical crossings
+        // after the displacement and divider checks above have passed.
         if (Continuous && ProjectionJump)
         {
             const double BuggyRadius = CarpetRail::Buggy(Course.Layout.Sketch).Half.Size();
@@ -470,6 +497,8 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
             {
                 // Keep checking physical motion along the wall. A projection
                 // onto a distant lane must return before leaving the wall.
+                CrossLines(A, S, 0., Run);
+                if (Side < -3.) bArmed = true;
                 Previous = S;
                 if (FMath::Abs(Advance) < FMath::Min(Length*.15,Course.Layout.Lane*2.))
                     PreviousArc = Current;

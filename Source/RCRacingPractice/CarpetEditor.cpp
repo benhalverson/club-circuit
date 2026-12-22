@@ -185,7 +185,7 @@ void ACarpetEditor::Rebuild()
     Paint->ClearInstances();
     TimingLoop = FTimingLoop::Resolve(Layout.Sketch, Geometry);
     if (Layout.Sketch.bClosed && Layout.Sketch.bTimingLoop && !TimingLoop && Geometry.Problem.IsEmpty())
-        Geometry.Problem = TEXT("Timing lines must span the lane without crossing. Undo or delete the timing loop.");
+        Geometry.Problem = TEXT("Timing lines must span the lane. Correct the lane edges or remove timing.");
     Paint->SetVisibility(!Layout.bNorCalWallRides || TimingLoop.IsSet());
     if (TimingLoop)
     {
@@ -447,7 +447,7 @@ bool ACarpetEditor::CanDrive() const
 
 bool ACarpetEditor::StartReady() const
 {
-    return !Preview && Geometry.CanDrive() && DriveCheck.Problem.IsEmpty() &&
+    return !Preview && Geometry.CanDrive() && (!TimingLoop || !TimingLoop->OverlapCount) && DriveCheck.Problem.IsEmpty() &&
         JumpCheck.Problem.IsEmpty() && !JumpCheck.bStartBlocked && BuggyClass && VehicleInput;
 }
 
@@ -482,31 +482,46 @@ bool ACarpetEditor::SetLapRange(double Minimum, double Maximum)
 
 bool ACarpetEditor::PlaceTimingLoop(FVector2D Position, bool bReverse)
 {
-    return SetTimingLine(Position, bReverse, INDEX_NONE, true);
+    return EditTimingLine(Position, [bReverse](FCarpetSketch& Sketch, double Key) {
+        Sketch.bTimingLoop = true;
+        Sketch.bReverseLoop = bReverse;
+        Sketch.LoopKey = Key;
+    });
+}
+
+void ACarpetEditor::ReverseTimingLoop()
+{
+    if (Stand || Preview || !TimingLoop) return;
+    BeginEdit();
+    Layout.Sketch.bReverseLoop = !Layout.Sketch.bReverseLoop;
+    Rebuild();
 }
 
 int32 ACarpetEditor::PlaceSectorLine(FVector2D Position)
 {
-    const int32 Index = SectorLineCount();
-    return SetTimingLine(Position, Layout.Sketch.bReverseLoop, Index, true) ? Index : INDEX_NONE;
+    const bool Placed = EditTimingLine(Position, [](FCarpetSketch& Sketch, double Key) {
+        Sketch.SectorKeys.Add(Key);
+    });
+    return Placed ? SectorLineCount()-1 : INDEX_NONE;
 }
 
-bool ACarpetEditor::SetTimingLine(FVector2D Position, bool bReverse, int32 Sector, bool bBegin)
+bool ACarpetEditor::MoveSectorLine(int32 Index, FVector2D Position, bool bBegin)
+{
+    if (!Layout.Sketch.SectorKeys.IsValidIndex(Index)) return false;
+    return EditTimingLine(Position, [Index](FCarpetSketch& Sketch, double Key) {
+        Sketch.SectorKeys[Index] = Key;
+    }, bBegin);
+}
+
+bool ACarpetEditor::EditTimingLine(FVector2D Position, TFunctionRef<void(FCarpetSketch&, double)> Edit, bool bBegin)
 {
     if (Stand || Preview || Position.ContainsNaN() || !Layout.Sketch.bClosed ||
         !Geometry.Problem.IsEmpty() || !Geometry.InLane(Position, true)) return false;
     auto Candidate = Layout.Sketch;
-    const double Key = FPracticeCourse{Layout,Geometry}.NearestKey(Position);
-    if (Sector == INDEX_NONE)
-    {
-        Candidate.bTimingLoop = true;
-        Candidate.bReverseLoop = bReverse;
-        Candidate.LoopKey = Key;
-    }
-    else if (Sector == SectorLineCount()) Candidate.SectorKeys.Add(Key);
-    else if (Candidate.SectorKeys.IsValidIndex(Sector)) Candidate.SectorKeys[Sector] = Key;
-    else return false;
-    if (!FTimingLoop::Resolve(Candidate, Geometry)) return false;
+    Edit(Candidate, FPracticeCourse{Layout,Geometry}.NearestKey(Position));
+    const auto Lines = FTimingLoop::Resolve(Candidate, Geometry);
+    if (!Lines || (Lines->OverlapCount && (!TimingLoop || Lines->OverlapCount >= TimingLoop->OverlapCount)))
+        return false;
     if (bBegin) BeginEdit();
     Layout.Sketch = MoveTemp(Candidate);
     Rebuild();

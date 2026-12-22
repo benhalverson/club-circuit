@@ -30,20 +30,26 @@ def check():
 
     cmd("t.OverrideFPS 60")
     yield from frames(30)
-    tool.load_demo()
+    tool.load_nor_cal_ccw()
+
+    # Feet from the back-left corner. The stock start is at (64, 4) facing left.
+    def back_straight(x):
+        return ue.Vector2D((x-42.5)*30.48, (4-20)*30.48)
+
     assert not tool.has_timing_loop()
-    assert tool.place_sector_line(ue.Vector2D(-420,450)) == -1
+    assert tool.place_sector_line(back_straight(52)) == -1
     assert not tool.place_timing_loop(ue.Vector2D(4000,4000), False)
-    assert tool.place_timing_loop(ue.Vector2D(-365,450), False)
-    assert tool.place_timing_loop(ue.Vector2D(-350,450), False)
+    assert tool.place_timing_loop(back_straight(59), False)
+    assert tool.place_timing_loop(back_straight(58), False)
     tool.delete_timing_loop()
     assert not tool.has_timing_loop()
     tool.undo()
-    assert tool.place_sector_line(ue.Vector2D(-420,450)) == 0
-    assert tool.place_sector_line(ue.Vector2D(-350,450)) == -1
+    assert tool.place_sector_line(back_straight(52)) == 0
+    assert tool.place_sector_line(back_straight(58)) == -1
     assert tool.place_sector_line(ue.Vector2D(4000,4000)) == -1
     assert tool.delete_sector_line(0) and tool.sector_line_count() == 0
     tool.undo()
+    assert tool.place_sector_line(back_straight(20)) == 1
     assert not tool.set_lap_range(0, 240)
     assert not tool.set_lap_range(240, 11)
     assert tool.set_lap_range(5, 70)
@@ -51,10 +57,10 @@ def check():
     layout = tool.layout_id()
     tool.load_demo()
     assert tool.open_layout(layout) and tool.has_timing_loop()
-    assert tool.sector_line_count() == 1
+    assert tool.sector_line_count() == 2
     assert tool.drive()
     assert not tool.delete_sector_line(0)
-    assert tool.place_sector_line(ue.Vector2D(-520,450)) == -1
+    assert tool.place_sector_line(back_straight(48)) == -1
     assert not tool.set_lap_range(4, 240)
     yield from frames(30)
     drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
@@ -77,6 +83,8 @@ def check():
     yield from frames(4)
     assert not game.get_player_pawn(world, 0)
     assert "0 completed laps" in tool.run_summary()
+    assert "Missed sector" not in tool.run_summary(), tool.run_summary()
+    assert "unfinished" not in tool.run_summary(), tool.run_summary()
     assert "5–70 s" in tool.run_summary()
     assert "Best sectors" in tool.run_summary()
     slot = tool.last_run_slot()

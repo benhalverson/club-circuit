@@ -146,7 +146,9 @@ private:
     void DeleteJump(int32 Index);
     void AimApproach(int32 Index, double Yaw);
     void UpdateTiming();
-    bool SetTimingLine(FVector2D Position, bool bReverse, int32 Sector, bool bBegin);
+    bool EditTimingLine(FVector2D Position, TFunctionRef<void(FCarpetSketch&, double)> Edit, bool bBegin = true);
+    bool MoveSectorLine(int32 Index, FVector2D Position, bool bBegin);
+    void ReverseTimingLoop();
     bool EndRun();
     TOptional<FTimingLoop> TimingLoop;
     UPROPERTY() TObjectPtr<UPracticeRun> ActiveRun;

@@ -85,6 +85,7 @@ struct FTimingLine
 {
     FVector2D Center, Forward;
     FCarpetSection Line;
+    double Key = 0;
     int32 EditorIndex = INDEX_NONE;
     TOptional<double> Crossing(FVector2D From, FVector2D To) const;
 };
@@ -92,6 +93,7 @@ struct FTimingLine
 struct FTimingLoop : FTimingLine
 {
     TArray<FTimingLine> Sectors;
+    int32 OverlapCount = 0;
     static TOptional<FTimingLoop> Resolve(const FCarpetSketch& S, const FCarpetGeometry& G);
 };
 
@@ -135,12 +137,15 @@ private:
     double PreviousArc = 0;
     double Travel = 0;
     bool bArmed = false;
+    TArray<double> SectorEnds;
     TArray<double> SectorTimes;
     double SectorStart = 0;
     bool bSkippedSector = false;
     FString MissedSector() const;
+    FString InterruptionReason() const;
     void CrossLines(const FPracticeSample& From, const FPracticeSample& To, double Advance, UPracticeRun& Run);
     void CrossLoop(double Time, double Progress, UPracticeRun& Run);
     double Station(const FPracticeCourse& Course, FVector2D P) const;
+    double StationAtKey(const FCarpetPathSamples& Path, double Key) const;
     void Invalidate();
 };

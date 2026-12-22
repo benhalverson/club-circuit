@@ -63,12 +63,7 @@ FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
     }
     else if (bTiming && E.GetKey() == EKeys::R && Editor->TimingLoop)
     {
-        if (!E.IsRepeat())
-        {
-            Editor->BeginEdit();
-            Editor->Layout.Sketch.bReverseLoop = !Editor->Layout.Sketch.bReverseLoop;
-            Editor->Rebuild();
-        }
+        if (!E.IsRepeat()) Editor->ReverseTimingLoop();
     }
     else if (E.GetKey() == EKeys::Delete && Selected != INDEX_NONE)
     {
@@ -260,8 +255,7 @@ FReply SCarpetOverlay::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
         Editor->AimApproach(Selected, FVector(Cursor - Grab, 0).Rotation().Yaw);
     if (Drag == EDrag::Handle && bSectors)
     {
-        if (!Cursor.Equals(Grab,.01) && Editor->Layout.Sketch.SectorKeys.IsValidIndex(Selected) &&
-            Editor->SetTimingLine(Cursor, Editor->Layout.Sketch.bReverseLoop, Selected, !bChanged))
+        if (!Cursor.Equals(Grab,.01) && Editor->MoveSectorLine(Selected, Cursor, !bChanged))
         {
             Grab = Cursor;
             bChanged = true;

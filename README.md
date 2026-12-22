@@ -87,7 +87,7 @@ The test samples wheel speeds, suspension contacts, chassis motion and inputs to
 
 Close the circuit and place a start pose. Select **Timing loop** and click in the lane to place or move a stripe between the two edges. The pink arrow shows race direction. Press **R** to reverse the arrow and renumber the splits. Open tracks and layouts without a timing loop remain untimed.
 
-For an infield split, choose **Timing loop → Sector lines**. Click inside the lane to add a numbered line, drag a line to move it or select it and press **Delete** to remove it. Click **Timing loop** to return to editing the main stripe. **Delete** in that mode removes the loop and all its splits. **Undo** restores them. Save the layout to keep your changes.
+For an infield split, choose **Timing loop → Sector lines**. Click inside the lane to add a numbered line, drag a line to move it or select it and press **Delete** to remove it. If a lane edit makes two stripes overlap, move or delete a conflicting line before driving. Click **Timing loop** to return to editing the main stripe. **Delete** in that mode removes the loop and all its splits. **Undo** restores them. Save the layout to keep your changes.
 
 Choose **Drive**. The first forward crossing starts lap one. The clock uses interpolated physics-step times and checks signed progress around the centerline. Backing over the stripe and immediately returning cannot complete a lap. If you drive back onto the track after leaving the lane or teleport across the circuit, cross the stripe in the arrow direction to start a fresh lap.
 
@@ -99,7 +99,7 @@ Choose **Timing loop → Valid lap range** to adjust the inclusive 11–240 seco
 
 **Reports** reopens local runs, newest first. Choose **Compare with…** for aligned laps, equal graph scales and highlighted setup differences. The saved settings and range stay fixed after later edits. Older runs show the original setup description and keep their recorded laps. Top 5, 10 and 15 average the fastest valid laps. Best 3 consecutive sums uninterrupted laps. Consistency is 100 × (1 − population standard deviation / mean). A dash indicates insufficient samples. The C++17 test in `Tests/practice_stats.cpp` checks the [Nor-Cal practice example](https://norcalhobbies.liverc.com/practice/?p=view_session&id=25542316).
 
-`ClubCircuit.Carpet.PracticeSectors` replays forward and reverse laps, a marshal and a missed line on the Nor-Cal bank. `ClubCircuit.Carpet.NorCalTimingReplay` assigns synthetic 13.400 s and 14.100 s laps to the Nor-Cal CCW centerline to check interpolation and scoring with one and three lines. These timestamps test the clock and do not measure vehicle performance. Run `Tests/practice_timing.py` with the Windows carpet check arguments below to save a layout, reopen it and drive through the first split.
+`ClubCircuit.Carpet.PracticeSectors` replays forward and reverse laps, a marshal and a missed line on the Nor-Cal bank. `ClubCircuit.Carpet.NorCalTimingReplay` assigns synthetic 13.400 s and 14.100 s laps to the Nor-Cal CCW centerline to check interpolation and scoring with one and three lines. These timestamps test the clock and do not measure vehicle performance. Run `Tests/practice_timing.py` with the Windows carpet check arguments below to save and reopen Nor-Cal CCW, then drive through the first split on the back straight.
 
 ### Retry a section or marshal a timed run
 

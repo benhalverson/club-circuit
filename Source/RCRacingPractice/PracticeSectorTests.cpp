@@ -104,12 +104,13 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
             if (I < Count && P.X < Floor(6,20).X)
                 P.X -= FMath::Max(0., 6.*CmPerFoot-FMath::Abs(P.Y-Floor(4,20).Y));
             Clock.Step({I*.02,P,1000.},Track,*Run);
-            if (LaterLine && I == Count)
+            if (I == Count)
             {
                 auto* Stopped = DuplicateObject<UPracticeRun>(Run,GetTransientPackage());
                 Clock.Finish(*Stopped,Clock.LastTime);
-                TestTrue(TEXT("Out-of-order hit retained even when stopped before the finish"),
+                TestTrue(TEXT("A missed split is retained even when no later line was crossed"),
                     Stopped->CompletedCount()==0 && Stopped->Laps.Num()==1 && !Stopped->Laps[0].bValid &&
+                    Stopped->Laps[0].SectorTimes.Num()==1 &&
                     Stopped->Laps[0].Reason == TEXT("Missed sector 2 · unfinished"));
             }
         }
@@ -118,6 +119,37 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
             Run->Laps[0].Reason == TEXT("Missed sector 2") && Run->Laps[0].SectorTimes.Num() == 1);
         TestTrue(TEXT("The next full lap scores"),Run->Laps[1].bValid && Run->Laps[1].HasValidTimes(Run->SectorCount));
     }
+    // At the right-hand divider tip the nearest centerline point jumps
+    // while a continuous drive physically crosses the infield stripe.
+    S.LoopKey = 0.;
+    S.SectorKeys = {66.5};
+    const auto Hairpin = FTimingLoop::Resolve(S,Lane);
+    if (!TestTrue(TEXT("Hairpin stripe resolves"),Hairpin && Hairpin->Sectors.Num()==1)) return false;
+    const FVector2D A(821.788,146.5504), B(820.288,146.5504);
+    TestTrue(TEXT("Cross the stripe without crossing the divider"),
+        Hairpin->Sectors[0].Crossing(A,B).IsSet() && !Track.CrossesRail(A,B));
+    Clock.Start(*Hairpin,Lane);
+    Run = NewObject<UPracticeRun>();
+    Run->Begin(NorCal,TEXT("Hairpin"));
+    Clock.Step({0.,Path.Points.Last(1),1000.},Track,*Run);
+    double Time = .02;
+    for (int32 I=0; I<Path.Points.Num(); ++I)
+    {
+        if (Path.Keys[I]>66 && Path.Keys[I]<67) continue;
+        Clock.Step({Time,Path.Points[I],1000.},Track,*Run);
+        if (Path.Keys[I] == 66)
+        {
+            Time += .25;
+            Clock.Step({Time,A,500.},Track,*Run);
+            Time += .005;
+            Clock.Step({Time,B,300.},Track,*Run);
+            TestTrue(TEXT("Count a physical split during a projection jump"),Clock.Status(Time,*Run).Contains(TEXT("S1 ")));
+            Time += .25;
+        }
+        else Time += .02;
+    }
+    TestTrue(TEXT("Score the lap with the divider-side split"),Run->Laps.Num()==1 &&
+        Run->Laps[0].bValid && Run->Laps[0].HasValidTimes(2));
     return true;
 }
 
