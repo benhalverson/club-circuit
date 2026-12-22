@@ -108,13 +108,14 @@ def check_bar_transfer(world, tool):
                 assert min(left, right) >= 0, (s.time, i, left, right)
                 assert abs(left-bar.left_before_n-bar.applied_n) < 1e-5, (s.time, i, left, bar)
                 assert abs(right-bar.right_before_n+bar.applied_n) < 1e-5, (s.time, i, right, bar)
-        if any(s.contacts != 15 or min(s.load_n) <= 0 or s.front_bar.limited or
+        # A genuine clamp unloads a wheel. Trust measured loads here because
+        # an incorrect transfer can also set the runtime's limited flag.
+        if any(s.contacts != 15 or min(s.load_n) <= 0 or
                abs(s.front_bar.requested_n) < .01 for s in group):
             continue
         for diameter, s in zip(diameters, group):
             rear = s.rear_bar
-            if not rear.limited:
-                assert abs(rear.applied_n-rear.requested_n) < 1e-5, ("Rear bar changed", diameter, rear)
+            assert abs(rear.applied_n-rear.requested_n) < 1e-5, ("Rear bar changed", diameter, rear)
             bar = s.front_bar
             ratio = bar.applied_n/bar.requested_n
             expected = (diameter/1.7)**4
