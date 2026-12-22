@@ -12,6 +12,10 @@ struct FPracticeLap
     UPROPERTY() double Duration = 0;
     UPROPERTY() bool bValid = true;
     UPROPERTY() FString Reason;
+    // Durations, including the last split to the finish. A cut can leave a prefix.
+    UPROPERTY() TArray<double> SectorTimes;
+    FString SectorSummary() const;
+    bool HasValidTimes(int32 SectorCount) const;
 };
 
 USTRUCT()
@@ -45,6 +49,7 @@ public:
     UPROPERTY() FString LayoutName;
     UPROPERTY() FString LayoutRevision;
     UPROPERTY() bool bReverse = false;
+    UPROPERTY() int32 SectorCount = 0;
     UPROPERTY() FString Setup;
     UPROPERTY() TMap<FString, FString> SetupFields;
     UPROPERTY() FPracticeRange LapRange;
@@ -60,7 +65,7 @@ public:
     void RecordMarshal(double Elapsed, double SessionStart, FVector2D From, FVector2D To);
 
     void Begin(const FCarpetLayout& Layout, FString Identity);
-    void CompleteLap(double Start, double Seconds, FString Reason = {});
+    void CompleteLap(double Start, double Seconds, FString Reason = {}, TArray<double> SectorTimes = {});
     static FString SlotPrefix();
     static UPracticeRun* Read(const FString& RunSlot);
     FString Statistics() const;
@@ -76,10 +81,19 @@ struct FPracticeSample
     double Speed;
 };
 
-struct FTimingLoop
+struct FTimingLine
 {
     FVector2D Center, Forward;
     FCarpetSection Line;
+    double Key = 0;
+    int32 EditorIndex = INDEX_NONE;
+    TOptional<double> Crossing(FVector2D From, FVector2D To) const;
+};
+
+struct FTimingLoop : FTimingLine
+{
+    TArray<FTimingLine> Sectors;
+    int32 OverlapCount = 0;
     static TOptional<FTimingLoop> Resolve(const FCarpetSketch& S, const FCarpetGeometry& G);
 };
 
@@ -123,6 +137,18 @@ private:
     double PreviousArc = 0;
     double Travel = 0;
     bool bArmed = false;
+    double LoopStation = 0;
+    double RaceDirection = 1;
+    TArray<double> SectorEnds;
+    TArray<double> SectorTimes;
+    double SectorStart = 0;
+    bool bSkippedSector = false;
+    FString MissedSector() const;
+    FString InterruptionReason() const;
+    void CrossLines(const FPracticeSample& From, const FPracticeSample& To, double Advance, UPracticeRun& Run);
+    void CrossLoop(double Time, double Progress, UPracticeRun& Run);
     double Station(const FPracticeCourse& Course, FVector2D P) const;
+    double StationAtKey(const FCarpetPathSamples& Path, double Key) const;
+    double DistanceFromLoop(double AtStation) const;
     void Invalidate();
 };

@@ -2,7 +2,7 @@
 #include <cassert>
 #include <iostream>
 
-struct Lap { double Duration; bool bValid = true; };
+struct Lap { double Duration; bool bValid = true; std::vector<double> SectorTimes{}; };
 using Laps = std::vector<Lap>;
 
 int main()
@@ -12,6 +12,11 @@ int main()
     assert(!empty.valid && !empty.fastest && !empty.top5);
     const auto single = Calculate(Laps{{12}});
     assert(single.mean == 12 && !single.deviation && single.consistency == 100);
+    assert(single.bestSectors.empty());
+    const auto timed = Calculate(Laps{{12,true,{5,7}}, {1,false,{1}}, {3,false,{1,2}}, {13,true,{7,6}}});
+    assert(timed.valid == 2 && timed.fastest == 12 && timed.mean == 12.5);
+    assert(timed.bestSectors == std::vector<double>({5,6}));
+    assert(Calculate(Laps{{3,false,{1,2}}}).bestSectors.empty());
     assert(!Calculate(Laps{{11}, {12}, {1,false}, {13}, {14}}).consecutive);
     const auto broken = Calculate(Laps{{11}, {12}, {1,false}, {13}, {14}, {15}, {16}});
     assert(broken.valid == 6 && broken.fastest == 11 && broken.consecutive == 42);

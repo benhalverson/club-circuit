@@ -16,6 +16,7 @@ void FCarpetSketch::InsertCenter(int32 Index, FVector2D Position, double Width, 
         }
     };
     if (bTimingLoop) Remap(LoopKey);
+    for (double& Key : SectorKeys) Remap(Key);
     for (auto& J : Jumps) if (J.Attachment.bAttached) Remap(J.Attachment.Key);
     for (auto* Side : { &Left, &Right })
     {
@@ -56,7 +57,12 @@ bool FCarpetSketch::RemoveCenter(int32 Index, TArrayView<FCarpetJump> Jumps)
     if (bTimingLoop)
     {
         if (Center.Num() < 2 || LostSegment(LoopKey)) ClearLoop();
-        else Merge(LoopKey);
+        else
+        {
+            Merge(LoopKey);
+            SectorKeys.RemoveAll(LostSegment);
+            for (double& Key : SectorKeys) Merge(Key);
+        }
     }
     bool bDetached = false;
     for (auto& J : Jumps)
@@ -116,6 +122,9 @@ bool FCarpetLayout::IsReadable() const
         (Sketch.bClosed && Sketch.Center.Num() < 3) || Stand.Offset.ContainsNaN() ||
         !FMath::IsFinite(Stand.EyeHeight) || !FMath::IsFinite(Stand.HorizontalFOV) ||
         !FMath::IsFinite(Stand.RegionWidth) || !FMath::IsFinite(Stand.RegionHeight)) return false;
+    if (!Sketch.SectorKeys.IsEmpty() && (Version < 6 || !Sketch.bTimingLoop)) return false;
+    for (double Key : Sketch.SectorKeys)
+        if (!FMath::IsFinite(Key) || Key < 0 || Key > Sketch.Center.Num()) return false;
     TSet<FGuid> BarrierIds;
     for (const auto& B : Barriers)
     {

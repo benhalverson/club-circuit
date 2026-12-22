@@ -67,11 +67,33 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         First->Laps.Num() == 5 && !First->Laps[2].bValid && !First->Laps[2].Reason.IsEmpty());
     UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
     B74::Setup Factory;
+    A->Version = 3;
     for (const auto& Pair:B74TireFields(Factory)) A->SetupFields.Remove(Pair.Key);
     TestTrue(TEXT("Save pre-tire practice report"), UGameplayStatics::SaveGameToSlot(A,A->Slot(),0));
     const auto* Prior = UPracticeRun::Read(A->Slot());
     TestTrue(TEXT("Fixed-tire v3 runs match the current stock setup"),
-        First && Prior && Prior->SetupFields.OrderIndependentCompareEqual(First->SetupFields));
+        First && Prior && Prior->Version == 3 && Prior->SectorCount == 0 &&
+        Prior->SetupFields.OrderIndependentCompareEqual(First->SetupFields));
+    auto* Split = NewObject<UPracticeRun>();
+    Layout.Sketch.bTimingLoop = true;
+    Layout.Sketch.SectorKeys = {3.,7.};
+    Split->Begin(Layout,TEXT("With splits"));
+    Split->CompleteLap(0.,10.,{},{2.,3.,5.});
+    Split->CompleteLap(10.,6.,TEXT("Missed sector 2"),{1.});
+    Split->CompleteLap(16.,12.,{},{3.,2.,7.});
+    Split->Duration = 28.;
+    Split->EndedUtc = FDateTime::UtcNow();
+    TestTrue(TEXT("Save report with splits"), UGameplayStatics::SaveGameToSlot(Split,Split->Slot(),0));
+    const auto* Saved = UPracticeRun::Read(Split->Slot());
+    TestTrue(TEXT("Saved sector durations and cut reason survive"), Saved && Saved->SectorCount == 3 &&
+        Saved->Laps.Num() == 3 && Saved->Laps[0].SectorTimes == Split->Laps[0].SectorTimes &&
+        Saved->Laps[1].Reason == TEXT("Missed sector 2") && Saved->Laps[1].SectorTimes.Num() == 1 &&
+        Saved->Summary().Contains(TEXT("Best sectors   S1 2.000 s     S2 2.000 s     S3 5.000 s")));
+    auto Malformed = Split->Laps[0];
+    Malformed.SectorTimes.Pop();
+    TestFalse(TEXT("A valid lap must have every split"), Malformed.HasValidTimes(3));
+    Malformed.SectorTimes.Add(6.);
+    TestFalse(TEXT("Sector times must add up to the lap"), Malformed.HasValidTimes(3));
     auto* Tool = World->SpawnActor<ACarpetEditor>();
     {
         auto UI = SNew(SCarpetOverlay).Editor(Tool);
@@ -95,6 +117,12 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
             Text.Contains(TEXT("Rear tread    Mezzo yellow U6891")) &&
             Text.Contains(TEXT("Rear tread    Fuzz Bite LP pink 3152-101021")) &&
             Text.Contains(TEXT("Left EPA %    70")));
+        UI->ShowReports(A->Slot(), Split->Slot());
+        const auto Comparison = Captions();
+        TestTrue(TEXT("Sector comparison renders the cut prefix and excludes it from bests"),
+            Comparison.Contains(TEXT("Invalid · Missed sector 2\nS1 1.000 s")) &&
+            Comparison.Contains(TEXT("Best sectors   S1 2.000 s     S2 2.000 s     S3 5.000 s")) &&
+            Comparison.Contains(TEXT("Lap 1     10.000 s     Fastest\nS1 2.000 s     S2 3.000 s     S3 5.000 s")));
     }
     World->DestroyWorld(false);
     // An earlier run had no scoring limits. Its valid sub-11-second lap must stay visible.
@@ -108,6 +136,7 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         Legacy->Laps[0].bValid && Legacy->Summary().Contains(TEXT("Unrecorded")));
     UGameplayStatics::DeleteGameInSlot(A->Slot(), 0);
     UGameplayStatics::DeleteGameInSlot(B->Slot(), 0);
+    UGameplayStatics::DeleteGameInSlot(Split->Slot(), 0);
     return true;
 }
 

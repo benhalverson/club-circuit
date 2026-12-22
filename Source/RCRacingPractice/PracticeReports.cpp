@@ -181,6 +181,7 @@ void SCarpetOverlay::ShowReports(FString First, FString Second)
                 FString Caption = FString::Printf(TEXT("Lap %d     %.3f s"), Lap.Number, Lap.Duration);
                 if (Best) Caption += TEXT("     Fastest");
                 if (!Lap.bValid) Caption += TEXT("     Invalid · ") + Lap.Reason;
+                Caption += Lap.SectorSummary();
                 return ReportLabel(Caption, Best ? ReportAccent : Lap.bValid ? FLinearColor::White : ReportWarning);
             });
     }

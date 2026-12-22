@@ -31,13 +31,11 @@ TOptional<FCarpetSketch> PracticeRecovery::FindPose(const FCarpetLayout& Layout,
         const auto Extent = Body.Center.GetAbs() + Body.Bounds().GetExtent();
         if (Extent.X>Half.X || Extent.Y>Half.Y) return false;
         const auto Delta = Pose.Start-Anchor;
-        const double A = (Anchor-Gate.Center)|Gate.Forward;
-        const double B = (Pose.Start-Gate.Center)|Gate.Forward;
-        if (A*B<0.)
-        {
-            const auto Hit = Anchor + Delta*(A/(A-B));
-            if (((Hit-Gate.Line.Left)|(Hit-Gate.Line.Right))<=0.) return false;
-        }
+        if (Gate.Crossing(Anchor, Pose.Start) || Gate.Crossing(Pose.Start, Anchor)) return false;
+        // An upstream reset may revisit a recorded split. Never carry the
+        // buggy forward across an unvisited one.
+        for (const auto& Line : Gate.Sectors)
+            if (Line.Crossing(Anchor, Pose.Start)) return false;
         for (const auto& J : Jumps) if (J.Hits(Body)) return false;
         for (const auto& Obstacle : Obstacles)
         {

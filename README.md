@@ -85,15 +85,21 @@ The test samples wheel speeds, suspension contacts, chassis motion and inputs to
 
 ### Time an open-practice run
 
-Close the circuit and place a start pose. Select **Timing loop** and click in the lane to place or move a stripe between the two edges. The pink arrow shows race direction. With that tool selected, press **R** to reverse the arrow or **Delete** to remove the stripe. Save the layout to remember it. Open tracks and layouts without a stripe remain untimed.
+Close the circuit and place a start pose. Select **Timing loop** and click in the lane to place or move a stripe between the two edges. The pink arrow shows race direction. Press **R** to reverse the arrow and renumber the splits. Open tracks and layouts without a timing loop remain untimed.
+
+For an infield split, choose **Timing loop → Sector lines**. Click inside the lane to add a numbered line, drag a line to move it or select it and press **Delete** to remove it. If a lane edit makes two stripes overlap, move or delete a conflicting line before driving. Click **Timing loop** to return to editing the main stripe. **Delete** in that mode removes the loop and all its splits. **Undo** restores them. Save the layout to keep your changes.
 
 Choose **Drive**. The first forward crossing starts lap one. The clock uses interpolated physics-step times and checks signed progress around the centerline. Backing over the stripe and immediately returning cannot complete a lap. If you drive back onto the track after leaving the lane or teleport across the circuit, cross the stripe in the arrow direction to start a fresh lap.
 
+Cross the numbered lines in order between their marked ends. **S1** runs from the timing loop to the first line. With two lines, **S2** measures the section between them and **S3** runs back to the loop. Place the lines where your whole racing line fits between the lane edges. Passing outside a line on the Nor-Cal bank misses that split. A marshal keeps the recorded splits and the recovery time counts toward the current sector.
+
 **End Run** or **E** saves the session and shows numbered laps. Each local `Saved/SaveGames/PracticeRun_<id>.sav` contains start and end times in UTC, simulated duration from the first crossing, layout ID and revision, direction, starting setup and lap times. Steering settings are locked during timed runs. The report omits an ordinary unfinished lap. If a cut interrupted that attempt, the report keeps it as invalid and excludes it from the completed count. Out-lap marshals appear separately. `-CarpetTest` uses separate run slots. `ClubCircuit.Carpet.PracticeTiming` covers directional crossings, shortcuts and saved results.
 
-Choose **Timing loop → Valid lap range** to adjust the inclusive 11–240 second default. Save the layout to keep that range. Out-of-range laps and interrupted attempts completed at the next forward crossing stay visible in orange, interrupt consecutive sequences and are excluded from all pace statistics. A marshal that restores the live lap keeps its clock running.
+Choose **Timing loop → Valid lap range** to adjust the inclusive 11–240 second default. Save the layout to keep that range. Out-of-range laps, missed splits and interrupted attempts stay visible in orange with their reason and any recorded sectors. They break consecutive sequences and are excluded from all pace statistics, including the best time for each sector in that run.
 
 **Reports** reopens local runs, newest first. Choose **Compare with…** for aligned laps, equal graph scales and highlighted setup differences. The saved settings and range stay fixed after later edits. Older runs show the original setup description and keep their recorded laps. Top 5, 10 and 15 average the fastest valid laps. Best 3 consecutive sums uninterrupted laps. Consistency is 100 × (1 − population standard deviation / mean). A dash indicates insufficient samples. The C++17 test in `Tests/practice_stats.cpp` checks the [Nor-Cal practice example](https://norcalhobbies.liverc.com/practice/?p=view_session&id=25542316).
+
+`ClubCircuit.Carpet.PracticeSectors` replays forward and reverse laps, a marshal and a missed line on the Nor-Cal bank. `ClubCircuit.Carpet.NorCalTimingReplay` assigns synthetic 13.400 s and 14.100 s laps to the Nor-Cal CCW centerline to check interpolation and scoring with one and three lines. These timestamps test the clock and do not measure vehicle performance. Run `Tests/practice_timing.py` with the Windows carpet check arguments below to save and reopen Nor-Cal CCW, then drive through the first split on the back straight.
 
 ### Retry a section or marshal a timed run
 

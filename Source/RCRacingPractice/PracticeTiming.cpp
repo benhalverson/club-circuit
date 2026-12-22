@@ -10,16 +10,18 @@
 void UPracticeRun::Begin(const FCarpetLayout& Layout, FString Identity)
 {
     Id = FGuid::NewGuid();
-    Version = 3;
+    Version = 4;
     LapRange = Layout.Sketch.LapRange;
     LayoutId = Layout.Id;
     LayoutName = Layout.Name;
     bReverse = Layout.Sketch.bReverseLoop;
+    SectorCount = Layout.Sketch.SectorKeys.IsEmpty() ? 0 : Layout.Sketch.SectorKeys.Num()+1;
     Setup = MoveTemp(Identity);
     // Include unsaved course edits. Camera changes do not change the circuit.
     auto Copy = Layout;
     Copy.Stand = {};
     Copy.Sketch.LapRange = {};
+    Copy.Sketch.SectorKeys.Sort();
     TArray<uint8> Data;
     FMemoryWriter Archive(Data);
     Archive.SetWantBinaryPropertySerialization(true);
@@ -44,21 +46,37 @@ UPracticeRun* UPracticeRun::Read(const FString& RunSlot)
     if (!RunSlot.StartsWith(SlotPrefix()) || !FGuid::ParseExact(RunSlot.RightChop(SlotPrefix().Len()),
         EGuidFormats::Digits, Expected)) return nullptr;
     auto* Run = Cast<UPracticeRun>(UGameplayStatics::LoadGameFromSlot(RunSlot, 0));
-    if (!Run || Run->Id != Expected || !Run->IsEnded() || Run->Version < 1 || Run->Version > 3 ||
-        !Run->LapRange.IsValid()) return nullptr;
+    if (!Run || Run->Id != Expected || !Run->IsEnded() || Run->Version < 1 || Run->Version > 4 ||
+        !Run->LapRange.IsValid() || Run->SectorCount < 0 || Run->SectorCount == 1 ||
+        (Run->Version < 4 && Run->SectorCount)) return nullptr;
     for (const auto& Lap : Run->Laps)
-        if (!FMath::IsFinite(Lap.Duration) || Lap.Duration <= 0) return nullptr;
-    if (Run->Version == 3) RestoreFactoryTires(Run->SetupFields);
+        if (!Lap.HasValidTimes(Run->SectorCount)) return nullptr;
+    if (Run->Version >= 3) RestoreFactoryTires(Run->SetupFields);
     RestoreStockPackages(Run->SetupFields);
     return Run;
 }
 
-void UPracticeRun::CompleteLap(double Start, double Seconds, FString Reason)
+bool FPracticeLap::HasValidTimes(int32 SectorCount) const
+{
+    if (!FMath::IsFinite(Duration) || Duration <= 0 || SectorTimes.Num() > SectorCount) return false;
+    if (!SectorCount) return true;
+    double Total = 0;
+    for (double Time : SectorTimes)
+    {
+        if (!FMath::IsFinite(Time) || Time <= 0.) return false;
+        Total += Time;
+    }
+    if (SectorTimes.Num() == SectorCount) return FMath::IsNearlyEqual(Total,Duration,1.e-6);
+    return !bValid && Total <= Duration+1.e-6;
+}
+
+void UPracticeRun::CompleteLap(double Start, double Seconds, FString Reason, TArray<double> SectorTimes)
 {
     FPracticeLap Lap;
     Lap.Number = Laps.Num()+1;
     Lap.Start = Start;
     Lap.Duration = Seconds;
+    Lap.SectorTimes = MoveTemp(SectorTimes);
     // Subtracting two interpolated crossing times can move an exact
     // boundary by a few floating-point units.
     constexpr double TimeTolerance = 1.e-9;
@@ -75,6 +93,27 @@ void UPracticeRun::RecordMarshal(double Elapsed, double SessionStart, FVector2D 
         OutLapRecoveries.Add({TEXT("Marshal"),Elapsed,MarshalDelay,From,To});
     else
         Recoveries.Add({TEXT("Marshal"),FMath::Max(0.,Elapsed-SessionStart),MarshalDelay,From,To});
+}
+
+namespace
+{
+    template<typename Durations>
+    FString FormatSectors(const Durations& Times)
+    {
+        FString Text;
+        int32 Index = 0;
+        for (double Seconds : Times)
+        {
+            if (Index) Text += TEXT("     ");
+            Text += FString::Printf(TEXT("S%d %.3f s"), ++Index, Seconds);
+        }
+        return Text;
+    }
+}
+
+FString FPracticeLap::SectorSummary() const
+{
+    return SectorTimes.IsEmpty() ? FString() : TEXT("\n") + FormatSectors(SectorTimes);
 }
 
 FString UPracticeRun::Statistics() const
@@ -98,6 +137,8 @@ FString UPracticeRun::Statistics() const
         *Seconds(Stats.consecutive), *Seconds(Stats.mean), *Seconds(Stats.top5), *Seconds(Stats.top10), *Seconds(Stats.top15));
     Result += Stats.valid ? FString::Printf(TEXT("Std deviation   %.3f s     Consistency   %.3f%%"),
         Stats.deviation, Stats.consistency) : FString(TEXT("Std deviation   —     Consistency   —"));
+    if (SectorCount)
+        Result += TEXT("\nBest sectors   ") + (Stats.valid ? FormatSectors(Stats.bestSectors) : FString(TEXT("—")));
     return Result;
 }
 
@@ -105,19 +146,59 @@ FString UPracticeRun::Summary() const
 {
     FString Text = Statistics();
     for (const auto& Lap : Laps)
-        Text += FString::Printf(TEXT("\nLap %d     %.3f s   %s"), Lap.Number, Lap.Duration, *Lap.Reason);
+        Text += FString::Printf(TEXT("\nLap %d     %.3f s   %s"), Lap.Number, Lap.Duration, *Lap.Reason) + Lap.SectorSummary();
     return Text;
+}
+
+TOptional<double> FTimingLine::Crossing(FVector2D From, FVector2D To) const
+{
+    const double Before = (From-Center) | Forward;
+    const double After = (To-Center) | Forward;
+    if (Before >= 0. || After < 0.) return {};
+    const double Alpha = Before/(Before-After);
+    const auto Hit = FMath::Lerp(From,To,Alpha);
+    if (((Hit-Line.Left) | (Hit-Line.Right)) > 0.) return {};
+    return Alpha;
 }
 
 TOptional<FTimingLoop> FTimingLoop::Resolve(const FCarpetSketch& S, const FCarpetGeometry& G)
 {
-    if (!S.bTimingLoop || !S.bClosed || S.LoopKey < 0 || S.LoopKey > S.Center.Num()) return {};
-    const auto Section = G.Measure(S.LoopKey);
-    if (!Section || Section->Width() < 1.) return {};
+    if (!S.bTimingLoop || !S.bClosed) return {};
+    auto Place = [&](FTimingLine& Stripe, double AtKey) {
+        if (!FMath::IsFinite(AtKey) || AtKey < 0 || AtKey > S.Center.Num()) return false;
+        const auto Section = G.Measure(AtKey);
+        if (!Section || Section->Width() < 1.) return false;
+        Stripe.Line = *Section;
+        Stripe.Key = AtKey;
+        Stripe.Center = G.Frame(AtKey, Stripe.Forward);
+        if (S.bReverseLoop) Stripe.Forward *= -1.;
+        return true;
+    };
     FTimingLoop Result;
-    Result.Line = *Section;
-    Result.Center = G.Frame(S.LoopKey, Result.Forward);
-    if (S.bReverseLoop) Result.Forward *= -1.;
+    if (!Place(Result,S.LoopKey)) return {};
+    for (int32 I=0; I<S.SectorKeys.Num(); ++I)
+    {
+        FTimingLine Split;
+        if (!Place(Split,S.SectorKeys[I])) return {};
+        Split.EditorIndex = I;
+        // Intersecting stripes make the split order depend on the driving line.
+        auto Overlaps = [&](const FTimingLine& Other) {
+            FVector A, B;
+            FMath::SegmentDistToSegmentSafe(FVector(Split.Line.Left,0), FVector(Split.Line.Right,0),
+                FVector(Other.Line.Left,0), FVector(Other.Line.Right,0), A, B);
+            return (A-B).SizeSquared() < 1.;
+        };
+        // Keep the lines available for repair after changing the lane shape.
+        if (Overlaps(Result)) ++Result.OverlapCount;
+        for (const auto& Other : Result.Sectors)
+            if (Overlaps(Other)) ++Result.OverlapCount;
+        Result.Sectors.Add(Split);
+    }
+    auto Order = [&](const FTimingLine& Split) {
+        const double Relative = (Split.Key-S.LoopKey) * (S.bReverseLoop ? -1. : 1.);
+        return Relative < 0. ? Relative + S.Center.Num() : Relative;
+    };
+    Result.Sectors.Sort([&](const FTimingLine& A, const FTimingLine& B) { return Order(A) < Order(B); });
     return Result;
 }
 
@@ -221,12 +302,28 @@ void FPracticeClock::Start(const FTimingLoop& Loop, const FCarpetGeometry& Lane)
     Arc.Add(0.);
     for (int32 I = 1; I < Points.Num(); ++I)
         Arc.Add(Arc.Last() + FVector2D::Distance(Points[I-1], Points[I]));
+    if (Gate.Sectors.IsEmpty()) return;
+    FVector2D Forward;
+    Lane.Frame(Gate.Key,Forward);
+    RaceDirection = (Forward | Gate.Forward) < 0 ? -1. : 1.;
+    LoopStation = StationAtKey(Lane.Paths[0],Gate.Key);
+    for (const auto& Sector : Gate.Sectors)
+        SectorEnds.Add(DistanceFromLoop(StationAtKey(Lane.Paths[0],Sector.Key)));
+}
+
+double FPracticeClock::DistanceFromLoop(double AtStation) const
+{
+    const double Distance = RaceDirection*(AtStation-LoopStation);
+    return Distance < 0. ? Distance + Arc.Last() : Distance;
 }
 
 double FPracticeClock::Station(const FPracticeCourse& Course, FVector2D P) const
 {
-    const auto& Path = Course.Lane.Paths[0];
-    const double Key = Course.NearestKey(P);
+    return StationAtKey(Course.Lane.Paths[0], Course.NearestKey(P));
+}
+
+double FPracticeClock::StationAtKey(const FCarpetPathSamples& Path, double Key) const
+{
     const int32 I = FMath::Clamp(Algo::UpperBound(Path.Keys, Key), 1, Arc.Num()-1);
     return FMath::Lerp(Arc[I-1], Arc[I], (Key-Path.Keys[I-1])/(Path.Keys[I]-Path.Keys[I-1]));
 }
@@ -242,9 +339,11 @@ void FPracticeClock::Finish(UPracticeRun& Run, double Elapsed) const
         return;
     }
     const double End = FMath::Max(Elapsed, LastTime);
-    if (InvalidStart >= 0 && End > InvalidStart)
+    const double Interrupted = LapStart >= 0 ? LapStart : InvalidStart;
+    const FString Reason = InterruptionReason();
+    if (!Reason.IsEmpty() && Interrupted >= 0 && End > Interrupted)
     {
-        Run.CompleteLap(InvalidStart, End-InvalidStart, TEXT("Course interrupted · unfinished"));
+        Run.CompleteLap(Interrupted, End-Interrupted, Reason + TEXT(" · unfinished"), SectorTimes);
         Run.bInterruptedAtEnd = true;
     }
     for (auto& Lap : Run.Laps) Lap.Start -= SessionStart;
@@ -253,12 +352,108 @@ void FPracticeClock::Finish(UPracticeRun& Run, double Elapsed) const
 void FPracticeClock::Invalidate()
 {
     // Preserve a started attempt until the next genuine crossing. A marshal
-    // back to its last legal pose can still restore the original lap.
+    // back to its last legal pose can still restore the original lap. Freeze
+    // the split prefix while interrupted, even if we bounce back on course.
     if (LapStart >= 0) InvalidStart = LapStart;
     Previous.Reset();
     Travel = 0;
     LapStart = -1;
     bArmed = false;
+}
+
+FString FPracticeClock::MissedSector() const
+{
+    return FString::Printf(TEXT("Missed sector %d"), SectorTimes.Num()+1);
+}
+
+FString FPracticeClock::InterruptionReason() const
+{
+    // No later stripe may reveal a bypass on the bank. Require both
+    // progress and position to be past the stripe. A projection jump
+    // beside a divider can put one ahead of the other.
+    if (bSkippedSector) return MissedSector();
+    const int32 Next = SectorTimes.Num();
+    if (LapStart >= 0. && SectorEnds.IsValidIndex(Next) && Travel > SectorEnds[Next])
+    {
+        // The bank can bypass the loop as well. Unwrap the position to
+        // the circuit nearest Travel, even if no new lap was started.
+        const double Position = DistanceFromLoop(PreviousArc);
+        const double Circuits = FMath::RoundToDouble((Travel-Position)/Arc.Last());
+        if (Position + Circuits*Arc.Last() > SectorEnds[Next]) return MissedSector();
+    }
+    return InvalidStart >= 0. ? FString(TEXT("Course interrupted")) : FString();
+}
+
+void FPracticeClock::CrossLoop(double Time, double Progress, UPracticeRun& Run)
+{
+    if (SessionStart < 0.)
+    {
+        SessionStart = Time;
+        Run.StartedUtc = FDateTime::UtcNow();
+    }
+    if (LapStart >= 0.)
+    {
+        FString Reason;
+        if (SectorTimes.Num() != Gate.Sectors.Num()) Reason = MissedSector();
+        else if (Progress < Arc.Last()*.95) Reason = TEXT("Incomplete course");
+        else if (!SectorTimes.IsEmpty()) SectorTimes.Add(Time-SectorStart);
+        Run.CompleteLap(LapStart, Time-LapStart, MoveTemp(Reason), MoveTemp(SectorTimes));
+    }
+    else if (InvalidStart >= 0. && Time > InvalidStart)
+    {
+        const FString Reason = InterruptionReason();
+        Run.CompleteLap(InvalidStart, Time-InvalidStart, Reason, MoveTemp(SectorTimes));
+    }
+    InvalidStart = -1.;
+    SectorTimes.Reset();
+    bSkippedSector = false;
+    SectorStart = LapStart = Time;
+    BeforeExit.Reset();
+}
+
+void FPracticeClock::CrossLines(const FPracticeSample& From, const FPracticeSample& To,
+    double Advance, UPracticeRun& Run)
+{
+    // A single physics step can span the finish and the first split of
+    // the next lap. Dispatch hits by crossing time, not by stripe number.
+    struct FHit { double Alpha; int32 Index; };
+    TArray<FHit,TInlineAllocator<4>> Hits;
+    if (bArmed)
+        if (const auto Alpha = Gate.Crossing(From.Position, To.Position))
+            Hits.Add({*Alpha, INDEX_NONE});
+    for (int32 I=0; I<Gate.Sectors.Num(); ++I)
+        if (const auto Alpha = Gate.Sectors[I].Crossing(From.Position, To.Position))
+            Hits.Add({*Alpha, I});
+    Hits.Sort([](const FHit& A, const FHit& B) { return A.Alpha < B.Alpha; });
+    Travel += Advance;
+    for (const FHit& Hit : Hits)
+    {
+        const double Time = FMath::Lerp(From.Time, To.Time, Hit.Alpha);
+        const double Remainder = Advance*(1.-Hit.Alpha);
+        const double Progress = Travel-Remainder;
+        if (Hit.Index == INDEX_NONE)
+        {
+            bArmed = false;
+            // Signed progress at the same stripe is near zero after a
+            // backtrack, near one circuit for a returning lap.
+            if (LapStart >= 0. && Progress < Arc.Last()*.5) continue;
+            CrossLoop(Time, Progress, Run);
+            Travel = Remainder;
+        }
+        // Use the stripe's position to disambiguate laps. Close to a
+        // divider, projected progress alone can fall either side of zero.
+        else if (LapStart >= 0. && !bSkippedSector &&
+            FMath::Abs(Progress-SectorEnds[Hit.Index]) < Arc.Last()*.5)
+        {
+            if (Hit.Index < SectorTimes.Num()) continue; // Already crossed before backtracking.
+            if (Hit.Index > SectorTimes.Num()) bSkippedSector = true;
+            else
+            {
+                SectorTimes.Add(Time-SectorStart);
+                SectorStart = Time;
+            }
+        }
+    }
 }
 
 void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPracticeRun& Run)
@@ -283,7 +478,7 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
     }
     // A crash can bounce back into the lane while the driver reaches
     // for Marshal. Preserve its original exit until a fresh lap begins.
-    const double Current = Station(Course, S.Position);
+    double Current = Station(Course, S.Position);
     const double Side = (S.Position - Gate.Center) | Gate.Forward;
     if (Previous)
     {
@@ -306,54 +501,23 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
         const bool ProjectionJump = FMath::Abs(Advance) >= FMath::Min(Length*.15, Distance*12.+15.);
         // At a tight apex two visible points on the same turn can trade
         // places as the nearest projection. A slide against the boundary
-        // earns no distance or crossing on that sample. The physical
-        // displacement and divider checks above still have to pass.
+        // earns no projected distance. Keep genuine physical crossings
+        // after the displacement and divider checks above have passed.
         if (Continuous && ProjectionJump)
         {
             const double BuggyRadius = CarpetRail::Buggy(Course.Layout.Sketch).Half.Size();
-            if (Course.NearBoundary(A.Position,BuggyRadius) && Course.NearBoundary(S.Position,BuggyRadius))
+            Continuous = Course.NearBoundary(A.Position,BuggyRadius) && Course.NearBoundary(S.Position,BuggyRadius);
+            if (Continuous)
             {
-                // Keep checking physical motion along the wall. A projection
-                // onto a distant lane must return before leaving the wall.
-                Previous = S;
-                if (FMath::Abs(Advance) < FMath::Min(Length*.15,Course.Layout.Lane*2.))
-                    PreviousArc = Current;
-                return;
+                // Keep the last projection if this one belongs to a
+                // distant lane. The car must return to it before leaving the wall.
+                if (FMath::Abs(Advance) >= FMath::Min(Length*.15,Course.Layout.Lane*2.))
+                    Current = PreviousArc;
+                Advance = 0.;
             }
-            Continuous = false;
         }
         if (!Continuous) Invalidate();
-        else
-        {
-            Travel += Advance;
-            const double Before = (A.Position - Gate.Center) | Gate.Forward;
-            if (bArmed && Before < 0 && Side >= 0)
-            {
-                const double Alpha = Before / (Before - Side);
-                const auto Hit = FMath::Lerp(A.Position, S.Position, Alpha);
-                if (((Hit - Gate.Line.Left) | (Hit - Gate.Line.Right)) <= 0.)
-                {
-                    bArmed = false;
-                    const double Crossing = FMath::Lerp(A.Time, S.Time, Alpha);
-                    if (LapStart < 0 || Travel >= Length*.95)
-                    {
-                        if (SessionStart < 0)
-                        {
-                            SessionStart = Crossing;
-                            Run.StartedUtc = FDateTime::UtcNow();
-                        }
-                        if (LapStart >= 0)
-                            Run.CompleteLap(LapStart, Crossing-LapStart);
-                        else if (InvalidStart >= 0 && Crossing > InvalidStart)
-                            Run.CompleteLap(InvalidStart, Crossing-InvalidStart, TEXT("Course interrupted"));
-                        InvalidStart = -1;
-                        LapStart = Crossing;
-                        BeforeExit.Reset();
-                        Travel = Advance*(1.-Alpha);
-                    }
-                }
-            }
-        }
+        else CrossLines(A, S, Advance, Run);
     }
     if (Side < -3. || (FirstSample && Side < 0.)) bArmed = true;
     Previous = S;
@@ -396,6 +560,8 @@ FString FPracticeClock::Status(double Elapsed, const UPracticeRun& Run) const
 {
     if (LapStart < 0) return TEXT("Out-lap   ·   Cross the timing loop in the arrow direction");
     FString Text = FString::Printf(TEXT("Lap %d     %.3f s"), Run.Laps.Num()+1, FMath::Max(0., Elapsed-LapStart));
+    if (bSkippedSector) Text += TEXT("     ") + MissedSector();
+    else if (!SectorTimes.IsEmpty()) Text += FString::Printf(TEXT("     S%d %.3f s"),SectorTimes.Num(),SectorTimes.Last());
     if (!Run.Laps.IsEmpty()) Text += FString::Printf(TEXT("     Last  %.3f s"), Run.Laps.Last().Duration);
     return Text;
 }

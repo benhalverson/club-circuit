@@ -48,12 +48,14 @@ struct FCarpetSketch
     UPROPERTY() bool bTimingLoop = false;
     UPROPERTY() bool bReverseLoop = false;
     UPROPERTY() double LoopKey = 0;
+    // Stable editor indices. Resolve their race order relative to the main loop.
+    UPROPERTY() TArray<double> SectorKeys;
     UPROPERTY() FPracticeRange LapRange;
     UPROPERTY() bool bHasSection = false;
     UPROPERTY() FVector2D SectionStart = FVector2D::ZeroVector;
     UPROPERTY() double SectionYaw = 0;
 
-    void ClearLoop() { bTimingLoop = bReverseLoop = false; LoopKey = 0; }
+    void ClearLoop() { bTimingLoop = bReverseLoop = false; LoopKey = 0; SectorKeys.Reset(); }
     TArray<FEdgeHandle>& Edge(ECarpetPath Path) { return Path == ECarpetPath::Left ? Left : Right; }
     void InsertCenter(int32 Index, FVector2D Position, double Width, double Split = .5,
         TArrayView<struct FCarpetJump> Jumps = {});
@@ -149,7 +151,7 @@ struct FCarpetLayout
 {
     GENERATED_BODY()
 
-    static constexpr int32 CurrentVersion = 5;
+    static constexpr int32 CurrentVersion = 6;
     UPROPERTY() int32 Version = CurrentVersion;
     UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
     UPROPERTY(VisibleAnywhere, Category="Layout") FString Name;

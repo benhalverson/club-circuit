@@ -60,6 +60,7 @@ private:
     ECarpetPath Path = ECarpetPath::Center;
     bool bStart = false;
     bool bTiming = false;
+    bool bSectors = false;
     bool bSection = false;
     bool bJumps = false;
     bool bSettingApproach = false;

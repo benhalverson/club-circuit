@@ -104,6 +104,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="Layout") bool Drive();
     UFUNCTION(BlueprintCallable, Category="Timing") bool PlaceTimingLoop(FVector2D Position, bool bReverse);
     UFUNCTION(BlueprintCallable, Category="Timing") void DeleteTimingLoop();
+    UFUNCTION(BlueprintCallable, Category="Timing") int32 PlaceSectorLine(FVector2D Position);
+    UFUNCTION(BlueprintCallable, Category="Timing") bool DeleteSectorLine(int32 Index);
+    UFUNCTION(BlueprintPure, Category="Timing") int32 SectorLineCount() const { return Layout.Sketch.SectorKeys.Num(); }
     UFUNCTION(BlueprintCallable, Category="Timing") bool SetLapRange(double Minimum, double Maximum);
     UFUNCTION(BlueprintPure, Category="Timing") bool HasTimingLoop() const { return TimingLoop.IsSet(); }
     UFUNCTION(BlueprintPure, Category="Timing") FString PracticeStatus() const;
@@ -143,6 +146,9 @@ private:
     void DeleteJump(int32 Index);
     void AimApproach(int32 Index, double Yaw);
     void UpdateTiming();
+    bool EditTimingLine(FVector2D Position, TFunctionRef<void(FCarpetSketch&, double)> Edit, bool bBegin = true);
+    bool MoveSectorLine(int32 Index, FVector2D Position, bool bBegin);
+    void ReverseTimingLoop();
     bool EndRun();
     TOptional<FTimingLoop> TimingLoop;
     UPROPERTY() TObjectPtr<UPracticeRun> ActiveRun;
