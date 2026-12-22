@@ -5,8 +5,8 @@ from runpy import run_path
 from types import SimpleNamespace
 import unittest
 
-from b74_corner_metrics import (Crossing, PresentedSamples, TrackPoint, handling_evidence,
-                                nor_cal, tire_clearance_mm)
+from b74_corner_metrics import (Crossing, Observation, PresentedSamples, TrackPoint,
+                                handling_evidence, nor_cal, tire_clearance_mm, valid_exit)
 
 
 class CornerTests(unittest.TestCase):
@@ -53,9 +53,20 @@ class CornerTests(unittest.TestCase):
         aligner = PresentedSamples()
         a,b,c,d = [SimpleNamespace(time=t) for t in (.005,.01,.015,.02)]
         grounded,visible = (0,0,0,0),(4,0,0,0)
-        self.assertEqual(list(aligner.collect([a,b],a.time,grounded)),[(a,grounded)])
-        self.assertEqual(list(aligner.collect([c],b.time,visible)),[(b,visible)])
-        self.assertEqual(list(aligner.collect([d],b.time,visible,finished=True)),[(c,None),(d,None)])
+        self.assertEqual(list(aligner.collect([a,b],a.time,grounded,0)),[(a,grounded,0)])
+        self.assertEqual(list(aligner.collect([c],b.time,visible,0)),[(b,visible,0)])
+        self.assertEqual(list(aligner.collect([d],b.time,visible,0,finished=True)),[(c,None,0),(d,None,0)])
+
+    def test_collision_flush_preserves_slope_and_grip_from_earlier_batches(self):
+        aligner = PresentedSamples()
+        steps = [SimpleNamespace(time=t,slope=slope,grip=grip)
+                 for t,slope,grip in ((.005,0.,1.25),(.01,1.09,1.25),(.015,2.44,.5),(.02,90.,0.))]
+        rows = list(aligner.collect(steps[:3],.005,None,0))
+        rows.extend(aligner.collect(steps[3:],.015,None,2,finished=True))
+        self.assertEqual([hits for _,_,hits in rows],[0,0,0,2])
+        before_hit = [s for s,_,hits in rows if not hits]
+        self.assertEqual(max(s.slope for s in before_hit),2.44)
+        self.assertFalse(all(s.grip == 1.25 for s in before_hit))
 
     def test_lift_onset_is_the_visible_frame_after_trace_loss(self):
         self.enter(self.quarter)
@@ -161,19 +172,52 @@ class CornerTests(unittest.TestCase):
             rolled.path[1] = (0,0)
             self.assertIn("line offset",clean.pair_mismatch(rolled))
 
+    def test_verified_low_demand_roll_is_valid_only_for_stud_comparisons(self):
+        rolled = self.drive_turn(0,300,True)
+        self.assertTrue(valid_exit(rolled.complete,rolled.rolled))
+        self.assertFalse(valid_exit(rolled.complete,rolled.rolled,matrix=True))
+        self.assertFalse(valid_exit(False,False))
+        self.assertTrue(valid_exit(True,False,matrix=True))
+
+    def handling_attempts(self):
+        return [Observation(setup,60,True,self.drive_turn(index,speed,roll))
+                for setup in ("stock","+1 mm") for index in (0,1)
+                for speed,roll in ((300,False),(310,True))]
+
     def test_handling_requires_both_setups_and_both_turns(self):
-        attempts = []
-        for setup in ("stock","+1 mm"):
-            for index in (0,1):
-                attempts.append((setup,60,True,self.drive_turn(index,300,False)))
-                attempts.append((setup,60,True,self.drive_turn(index,310,True)))
+        attempts = self.handling_attempts()
         matched,missing = handling_evidence(attempts[:-1])
-        self.assertEqual(len(matched),3)
+        self.assertEqual(len(matched),2)
         self.assertEqual(missing,["+1 mm hairpin no flat roll"])
         self.assertTrue(handling_evidence(attempts[:2])[1])
         self.assertEqual(handling_evidence(attempts)[1],[])
-        attempts[-1] = ("+1 mm",120,True,attempts[-1][-1])
+        attempts[-1] = attempts[-1]._replace(fps=120)
         self.assertIn("FPS",handling_evidence(attempts)[1][0])
+
+    def test_stock_and_paired_handling_require_shared_conditions_per_turn(self):
+        attempts = self.handling_attempts()
+        for change in (dict(fps=120),dict(paced=False)):
+            altered = [o._replace(**change) if o.setup=="+1 mm" and o.turn.name=="90" else o
+                       for o in attempts]
+            matched,missing = handling_evidence(altered)
+            self.assertEqual(len(matched),2)
+            self.assertEqual(missing,["90 no common FPS and approach across setups"])
+            self.assertEqual(handling_evidence(altered+attempts)[1],[])
+        separate = [o._replace(fps=120) if o.turn.name=="90" else o for o in attempts]
+        self.assertEqual(handling_evidence(separate)[1],[])
+
+    def test_unsupported_flight_breaks_the_link_between_lift_and_roll(self):
+        recovered = self.drive_turn(0,300,False)
+        self.previous = None
+        self.enter(self.quarter,310)
+        for _ in range(4):
+            self.sample(4,9,speed=310,contacts=14,gap=4)
+        self.assertTrue(self.quarter.lifted)
+        for i in range(1,31):
+            self.sample(4,9+i*.1,speed=310,contacts=0,gap=6)
+        self.sample(4,12.1,speed=310,contacts=0,gap=6,roll=95)
+        self.assertFalse(self.quarter.rolled)
+        self.assertFalse(recovered.faster_roll(self.quarter))
 
     def test_roll_must_follow_lift_on_the_same_faster_approach(self):
         self.enter(self.quarter)

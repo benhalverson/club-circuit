@@ -19,11 +19,13 @@ class PresentedSamples:
     def __init__(self):
         self.pending = deque()
 
-    def collect(self, samples, presented_time_s, mesh, finished=False):
-        self.pending.extend(samples)
-        while self.pending and (finished or self.pending[0].time <= presented_time_s):
-            sample = self.pending.popleft()
-            yield sample, mesh if sample.time == presented_time_s else None
+    def collect(self, samples, presented_time_s, mesh, hit_count, finished=False):
+        # Collisions are reported per game frame. A hit in the frame that
+        # flushes this queue must not rewrite the history of earlier batches.
+        self.pending.extend((sample,hit_count) for sample in samples)
+        while self.pending and (finished or self.pending[0][0].time <= presented_time_s):
+            sample, hits = self.pending.popleft()
+            yield sample, mesh if sample.time == presented_time_s else None, hits
 
 
 class TrackPoint(NamedTuple):
@@ -92,27 +94,41 @@ def nor_cal():
                              Gate(1,31,-1,9,16), Gate(1,20,-1,9,16))))
 
 
+class Observation(NamedTuple):
+    setup: str
+    fps: int
+    paced: bool
+    turn: "Turn"
+
+    @property
+    def conditions(self):
+        return self.fps, self.paced
+
+
+def valid_exit(clean, flat_roll, *, matrix=False):
+    # Only the stud comparison can use a verified roll instead of a clean exit.
+    return clean or (flat_roll and not matrix)
+
+
 def handling_evidence(observations):
     """Only stock/+1 pairs with matching trajectories enter this comparison."""
     matches, missing = [], []
-    for setup in ("stock","+1 mm"):
-        for corner in nor_cal():
+    for corner in nor_cal():
+        by_setup = {}
+        for setup in ("stock","+1 mm"):
             label = f"{setup} {corner.name}"
-            attempts = [(fps, paced, t) for side, fps, paced, t in observations
-                        if setup == side and t.name == corner.name]
-            recovered = [(fps,paced,t) for fps,paced,t in attempts
-                         if t.complete and t.recoveries and not t.lifted]
-            rolled = [(fps,paced,t) for fps,paced,t in attempts if t.rolled]
-            pairs = [(a.crossings[0].speed_cm_s,b.crossings[0].speed_cm_s,fps,paced)
-                     for fps,paced,a in recovered for other_fps,other_paced,b in rolled
-                     if (fps,paced)==(other_fps,other_paced) and a.faster_roll(b)]
+            attempts = [o for o in observations if o.setup == setup and o.turn.name == corner.name]
+            recovered = [o for o in attempts if o.turn.complete and o.turn.recoveries and not o.turn.lifted]
+            rolled = [o for o in attempts if o.turn.rolled]
+            pairs = [(a,b) for a in recovered for b in rolled
+                     if a.conditions == b.conditions and a.turn.faster_roll(b.turn)]
             if pairs:
-                matches.append((label,pairs))
+                by_setup[setup] = pairs
                 continue
             reasons = []
             if not attempts:
                 reasons.append("no matched setup pair")
-            elif not any(t.lifts for _,_,t in attempts):
+            elif not any(o.turn.lifts for o in attempts):
                 reasons.append("no visible lift")
             if not recovered:
                 reasons.append("no clean recovery")
@@ -121,6 +137,16 @@ def handling_evidence(observations):
             if recovered and rolled:
                 reasons.append("roll lacks a faster entry on the same line, FPS and approach")
             missing.append(f"{label} {', '.join(reasons)}")
+        if len(by_setup) < 2:
+            continue
+        shared = set.intersection(*({a.conditions for a,_ in pairs} for pairs in by_setup.values()))
+        if not shared:
+            missing.append(f"{corner.name} no common FPS and approach across setups")
+            continue
+        for setup,pairs in by_setup.items():
+            matches.append((f"{setup} {corner.name}",
+                            [(a.turn.crossings[0].speed_cm_s,b.turn.crossings[0].speed_cm_s,a.fps,a.paced)
+                             for a,b in pairs if a.conditions in shared]))
     return matches, missing
 
 
@@ -132,6 +158,7 @@ class Turn:
         self.peak_roll = self.peak_slip = self.peak_gap = 0.
         self.min_load = float("inf")
         self.lifts = []
+        self.lifted = False
         self.recoveries = []
         self.gaps = [None]*4
         self.down = None
@@ -142,10 +169,6 @@ class Turn:
     @property
     def complete(self):
         return len(self.crossings) == len(self.gates)
-
-    @property
-    def lifted(self):
-        return len(self.lifts) > len(self.recoveries)
 
     def step(self, previous, point, sample, mesh):
         if self.complete or self.rolled:
@@ -188,7 +211,11 @@ class Turn:
         if mesh is not None:
             self.visible_samples += 1
         self.peak_gap = max(self.peak_gap, *sample.wheel_bottom_mm)
-        supported = max(sample.load_n) > 0
+        supported = sample.contacts != 0 and max(sample.load_n) > 0
+        if not supported:
+            # An unsupported flight breaks the link to a preceding lift.
+            # A new supported lift must precede any later recovery or roll.
+            self.lifted = False
         for i in range(4):
             if not supported or sample.contacts & (1 << i):
                 self.gaps[i] = None
@@ -197,6 +224,7 @@ class Turn:
             elif (not self.lifted and sample.time-self.gaps[i] >= .025 and
                   sample.wheel_bottom_mm[i] > 3 and mesh and mesh[i] > 3):
                 self.lifts.append(Lift(i, self.gaps[i], sample.time, mesh[i]))
+                self.lifted = True
         if sample.contacts != 15 or min(sample.load_n) <= 0:
             self.down = None
         elif self.down is None:
@@ -204,6 +232,7 @@ class Turn:
         elif (self.lifted and sample.time-self.down >= .025 and mesh and
               all(abs(mm) < 3 for mm in (*sample.wheel_bottom_mm, *mesh))):
             self.recoveries.append(sample.time)
+            self.lifted = False
 
     def line_mismatch(self, other):
         # A rollover may stop before the last gate. Require both entry and
