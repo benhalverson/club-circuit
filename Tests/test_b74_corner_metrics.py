@@ -15,8 +15,8 @@ class CornerTests(unittest.TestCase):
         self.previous = None
         self.time = 0.
 
-    def sample(self, x, y, *, turn=None, speed=300, contacts=15, gap=0., visible=None, roll=0.):
-        self.time += .01
+    def sample(self, x, y, *, turn=None, speed=300, contacts=15, gap=0., visible=None, roll=0., dt=.01):
+        self.time += dt
         step = SimpleNamespace(time=self.time, speed=speed, contacts=contacts, roll=roll,
                                load_n=[4 if contacts & (1 << i) else 0 for i in range(4)],
                                slip_degrees=(0,0,0,0), wheel_bottom_mm=(gap,0,0,0))
@@ -240,6 +240,32 @@ class CornerTests(unittest.TestCase):
                     self.sample(4,9,turn=turn,speed=310,contacts=0,gap=6,roll=angle)
                 self.assertEqual(turn.rolled,expected)
                 self.assertEqual(recovered.faster_roll(turn),expected)
+
+    def test_recontact_does_not_reinstate_or_extend_a_roll(self):
+        for sign in (1,-1):
+            for angles,expected in (((84,86,90),False),((86,88,90),False),((90,),True)):
+                with self.subTest(sign=sign,angles=angles):
+                    self.previous = None
+                    turn = nor_cal()[0]
+                    self.enter(turn)
+                    for angle in (30,45,60,80):
+                        self.sample(4,9,turn=turn,contacts=14,gap=4,roll=sign*angle)
+                    self.sample(4,9,turn=turn,contacts=0,gap=6,roll=sign*85)
+                    for angle in angles:
+                        self.sample(4,9,turn=turn,contacts=14,gap=4,roll=sign*angle)
+                    self.assertEqual(turn.rolled,expected)
+
+    def test_roll_window_includes_six_recorded_240_hz_steps(self):
+        for dt,expected in ((.004166666884,True),(.025001/6,False)):
+            with self.subTest(dt=dt):
+                self.previous = None
+                turn = nor_cal()[0]
+                self.enter(turn)
+                for angle in (30,45,60,80):
+                    self.sample(4,9,turn=turn,contacts=14,gap=4,roll=angle)
+                for angle in (81,83,85,87,89,90):
+                    self.sample(4,9,turn=turn,contacts=0,gap=6,roll=angle,dt=dt)
+                self.assertEqual(turn.rolled,expected)
 
     def test_roll_must_follow_lift_on_the_same_faster_approach(self):
         self.enter(self.quarter)

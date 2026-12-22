@@ -237,7 +237,9 @@ Run `Tests/b74_corner.py` with `-CarpetTest -BoardFixture`. It resets only the B
 
 Lift requires at least 25 ms of lost trace contact while another tire supports the car, with both fitted and visible clearance above 3 mm on exit. The log gives the wheel index (FL, FR, RL, RR from zero), trace loss and first qualifying visible frame in seconds, and visible clearance in mm. Recovery needs all four wheels loaded for 25 ms and both clearances back within 3 mm.
 
-The test counts a flat rollover at 90° after a confirmed lift. If all wheels lose support, the car must already be rolling toward that side and continue rotating in the same direction. The test allows up to 25 ms from the last supported sample, including when contact first disappears at 90°. Other airborne events require fresh evidence of lift. Handling remains inconclusive until both setups show a clean recovery and a faster roll on the same line in each turn. Each turn needs a common frame rate and approach across both setups. Run `python3 -B Tests/test_b74_corner_metrics.py` to check these rules independently of Unreal.
+The test counts a flat rollover at 90° after a confirmed lift. If all wheels lose support, the car must already be rolling toward that side and continue rotating in the same direction. The test allows up to 25 ms from the last supported sample before takeoff, including when contact first disappears at 90°. Touching down cannot extend that window. Other airborne events require fresh evidence of lift.
+
+Handling remains inconclusive until both setups show a clean recovery and a faster roll on the same line in each turn. Each turn needs a common frame rate and approach across both setups. Run `python3 -B Tests/test_b74_corner_metrics.py` to check these rules independently of Unreal.
 
 The [mechanical steering model](Docs/B74/Steering.md) drives the front wheels through a ProTek 160T at 7.4 V, the PTK-7819-BK horn, both bellcranks, rack and fixed-length rods. The shaft travel and servo motion are provisional pending measurements on the assembled car.
 

@@ -6,6 +6,8 @@ from typing import NamedTuple
 
 TIRE_RADIUS_MM = 32.5
 CONTACT_WINDOW_S = .025
+# Six single-precision physics steps at 240 Hz can exceed 25 ms by 1.3 ns.
+STEP_TOLERANCE_S = 1.e-8
 
 
 def tire_clearance_mm(front, center_z_mm, axis_z):
@@ -164,6 +166,7 @@ class Turn:
         self.gaps = [None]*4
         self.down = None
         self.previous_roll = 0.
+        self.last_supported_rotation = None
         self.roll_until = None
         self.rolled = False
         self.left_exit = False
@@ -212,12 +215,17 @@ class Turn:
         outward = (sample.roll*self.previous_roll > 0 and
                    abs(sample.roll) > abs(self.previous_roll))
         self.previous_roll = sample.roll
-        if supported:
-            self.roll_until = sample.time + CONTACT_WINDOW_S if outward else None
-        elif not outward or self.roll_until is None or sample.time > self.roll_until:
+        if not supported and self.lifted:
+            # A wheel touching down cannot restart the window. Only a
+            # fresh, sustained lift can qualify a new roll or recovery.
+            if self.last_supported_rotation is not None:
+                self.roll_until = self.last_supported_rotation + CONTACT_WINDOW_S
             self.lifted = False
+        self.last_supported_rotation = sample.time if supported and outward else None
+        if self.roll_until is not None and (not outward or sample.time > self.roll_until + STEP_TOLERANCE_S):
+            self.roll_until = None
         if abs(sample.roll) >= 90:
-            self.rolled = self.lifted
+            self.rolled = self.lifted or self.roll_until is not None
             return
         self.observe_lift(sample,mesh,supported)
 
