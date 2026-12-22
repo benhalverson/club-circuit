@@ -32,6 +32,7 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Inclusive range"), A->Laps[0].bValid && A->Laps[1].bValid &&
         !A->Laps[2].bValid && !A->Laps[3].bValid && A->Laps[4].bValid);
     TestTrue(TEXT("Save first"), UGameplayStatics::SaveGameToSlot(A, A->Slot(), 0));
+    Setup.suspension.IslandGeometry();
     Setup.leftEPA = 70;
     Setup.tires[0].glued = true;
     Setup.tires[1].tread = B74::Tread::FuzzRear;
@@ -51,6 +52,11 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         Second->SetupFields.FindRef(TEXT("Rear tread"))==TEXT("Fuzz Bite LP pink 3152-101021") &&
         First->SetupFields.FindRef(TEXT("Front sidewall glue"))==TEXT("Off") &&
         Second->SetupFields.FindRef(TEXT("Front sidewall glue"))==TEXT("On"));
+    TestTrue(TEXT("Run snapshots preserve geometry and distinguish an unset bar from removal"),
+        First && Second && First->SetupFields.FindRef(TEXT("Front bar mm"))==TEXT("?") &&
+        Second->SetupFields.FindRef(TEXT("Front bar mm"))==TEXT("1.7") &&
+        Second->SetupFields.FindRef(TEXT("RL C up"))==TEXT("2") &&
+        Second->SetupFields.FindRef(TEXT("RR D out"))==TEXT("-2"));
     TestTrue(TEXT("Only post-stripe marshals count toward the session"), First &&
         First->Recoveries.Num()==1 && First->Recoveries[0].At==2. &&
         First->OutLapRecoveries.Num()==1 && First->OutLapRecoveries[0].At==2.);

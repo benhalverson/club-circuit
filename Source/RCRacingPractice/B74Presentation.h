@@ -11,6 +11,7 @@ class UInputMappingContext;
 class USkeletalMeshComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UInstancedStaticMeshComponent;
 enum class EVisibilityBasedAnimTickOption : uint8;
 
 // Possession is shared by the authored track and the layout editor. Neither
@@ -58,7 +59,10 @@ private:
     {
         FName Socket;
         UStaticMeshComponent *Wheel, *Arm, *Hub, *Link, *Shaft, *Spring, *Shock, *Rod, *Collar, *Tie;
-        void Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved,const B74::SuspensionSetup& Settings) const;
+        UStaticMeshComponent *Axle, *Stud, *Nut, *OuterStud, *RackStud, *Plate, *PlateStud, *LinkMount;
+        void Update(const FTransform& WheelPose,int Index,const B74::Upright* Solved,const B74::SuspensionSetup& Settings) const;
+        void FitStuds(int Index,const B74::Pose& Pose,const B74::SuspensionSetup& Settings,
+            UInstancedStaticMeshComponent& Rings,int& Count) const;
     };
 
     void ToggleSteering();

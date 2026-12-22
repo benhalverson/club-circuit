@@ -212,26 +212,18 @@ namespace
             const auto& Servo=Settings.power.servo;
             Model.cal.speed=Servo.speed*Servo.volts/7.4;
             Model.cal.deadband=Servo.deadband;
-            double Trace[4],Travel[4];
+            double Trace[4],Travel[4]{};
             for (int I=0;I<4;++I)
                 Trace[I]=FMath::Clamp(10.*PVehicle->GetSuspension(I).GetSuspensionOffset(),-B74::Droop,B74::Bump);
-            Model.Step(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,Settings,
-                Trace[0],Trace[1],bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,Trace[2],Trace[3]);
-            B74::Pose Fitted;
-            bool FitOK=B74::Fit(Fitted,Settings,Model.angle,Model.cal,Trace,Travel);
             B74::ShockStop Stops[4]{};
-            bool Refit=false;
-            for (int I=0;I<4;++I)
-            {
-                Stops[I]=B74::Constrain(I,Settings.suspension.shocks[I/2],Trace[I],Travel[I]);
-                Refit |= Travel[I]!=Stops[I].travel;
-                Travel[I]=Stops[I].travel;
-            }
-            if (FitOK && Refit)
-                FitOK=B74::Solve(Fitted,Model.cal,Settings.innerHole,Model.angle,Travel[0],Travel[1],
-                    Settings.suspension,Travel[2],Travel[3]);
-            if (FitOK) Model.pose=Fitted;
-            else Model.failed=true;
+            Model.StepWithSolver(StepSeconds,RadioStep.bOverride ? RadioStep.Controls.Steering : Input.SteeringInput,
+                Settings,bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,
+                [&](double Shaft,B74::Pose& Candidate)
+                {
+                    return B74::Fit(Candidate,Settings,Shaft,Model.cal,Trace,Travel,B74::Z,Stops);
+                });
+            const bool FitOK=StepSeconds>0 && !Model.failed;
+            const auto& Fitted=Model.pose;
             if (!HaveRest) HaveRest=B74::Settle(Settings,Rest);
             float StockLoad[4]{};
             int Contacts=0;
@@ -254,19 +246,17 @@ namespace
                     const double Damper=Spring.GetSuspensionForce()-Spring.GetLastDisplacement()*Spring.Setup().SpringRate;
                     const double Stop=Stops[I].overrun;
                     Bottom |= Stops[I].bottom;
-                    Correction=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar,Shock)
+                    Correction=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar,Shock,&Settings.suspension)
                         - B74::WheelRate*(Trace[I]+B74::Droop)+Stop*4.)+Lateral[I]*Path.slope
                         +Damper*(Shock.Damping(I>=2)-1.);
-                    if (Stops[I].extended)
-                        Correction=-Spring.GetSuspensionForce();
                 }
-                const double Normal=B74::SupportedLoad(Spring.GetSuspensionForce(),Correction,FitOK);
+                const double Normal=B74::SupportedLoad(Spring.GetSuspensionForce(),Correction,FitOK,Stops[I].extended);
                 AddForceAtPosition(VehicleState.VehicleUpAxis*(Normal-Spring.GetSuspensionForce()),
                     WheelState.WheelWorldLocation[I]+Spring.Setup().SuspensionForceOffset);
                 Wheel.SetWheelLoadForce(Normal);
                 if (Normal>0) { ++Contacts; Grip+=Wheel.GetSurfaceFriction(); }
             }
-            BalanceRollBars(StockLoad);
+            BalanceRollBars(StockLoad,Settings.suspension.geometry);
             if (HaveRest)
             {
                 FScopeLock Guard(&Bridge->Lock);
@@ -275,7 +265,7 @@ namespace
                     Contacts?Grip/Contacts:0,Travel,Rest.travel,Bottom);
             }
             for (int32 I=0; I<4; ++I)
-                PVehicle->Wheels[I].SetSteeringAngle(I<2 ? Model.pose.front[I].yaw : 0.);
+                PVehicle->Wheels[I].SetSteeringAngle(Model.pose.Wheel(I).yaw);
             UpdateContactPatches();
             if (Recorder)
             {
@@ -401,11 +391,11 @@ namespace
                 PVehicle->GetEngine().SetThrottle(Input.ThrottleInput);
         }
 
-        void BalanceRollBars(const float (&StockLoad)[4])
+        void BalanceRollBars(const float (&StockLoad)[4],const B74::GeometryPackage& Geometry)
         {
             // Chaos 5.9 already applied the bar couple to the chassis, but
-            // its wheel loads omit the bar. Keep the configured demand,
-            // cancelling only the part unsupported by the fitted tires.
+            // its wheel loads omit the bar. Replace the applied couple by
+            // the fitted, load-limited one, including when the bar is removed.
             static const auto* Disabled=IConsoleManager::Get().FindConsoleVariable(TEXT("p.Vehicle.DisableRollbarForces"));
             if (Disabled && Disabled->GetBool()) return;
             for (const auto& Axle:PVehicle->GetAxles())
@@ -416,7 +406,8 @@ namespace
                 auto& Left=PVehicle->Wheels[A];
                 auto& Right=PVehicle->Wheels[B];
                 const float Requested=(StockLoad[A]-StockLoad[B])*Axle.Setup.RollbarScaling;
-                const float Transfer=B74::BarTransfer(Requested,Left.GetWheelLoadForce(),Right.GetWheelLoadForce());
+                const double Demand=Requested*Geometry.hardware[A/2].BarScale(A>=2);
+                const float Transfer=B74::BarTransfer(Demand,Left.GetWheelLoadForce(),Right.GetWheelLoadForce());
                 Left.SetWheelLoadForce(Left.GetWheelLoadForce()+Transfer);
                 Right.SetWheelLoadForce(Right.GetWheelLoadForce()-Transfer);
                 if (Transfer==Requested) continue;

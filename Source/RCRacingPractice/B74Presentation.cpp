@@ -110,13 +110,15 @@ UB74PresentationComponent::UB74PresentationComponent()
         Catalog.Add(FName(*Group), TSoftObjectPtr<UStaticMesh>(Path));
     };
     for (const TCHAR* Name : { TEXT("Chassis"), TEXT("Electronics"), TEXT("Battery"), TEXT("PackLeads"), TEXT("ShellCustom"),
-            TEXT("Stud_FL"), TEXT("Stud_FR"), TEXT("Nut_FL"), TEXT("Nut_FR"), TEXT("Spacer"),
+            TEXT("Outdrive_F"), TEXT("Outdrive_B"), TEXT("Spacer"), TEXT("LinkMount_BL"), TEXT("LinkMount_BR"),
+            TEXT("Plate_FL"), TEXT("Plate_FR"), TEXT("PlateStud_FL"), TEXT("PlateStud_FR"), TEXT("RackStud_FL"), TEXT("RackStud_FR"),
             TEXT("Horn"), TEXT("HornBall"), TEXT("ServoLink"), TEXT("CrankL"), TEXT("CrankR"),
             TEXT("Rack"), TEXT("Caster_FL"), TEXT("Caster_FR"), TEXT("WingCustom"), TEXT("ShellStock"), TEXT("WingStock"), TEXT("Tie_FL"), TEXT("Tie_FR") })
         Reference(Name);
     for (const TCHAR* Corner : CornersByAxle)
         for (const TCHAR* Group : { TEXT("Wheel"), TEXT("Arm"), TEXT("Hub"), TEXT("Link"),
-                TEXT("Shaft"), TEXT("Spring"), TEXT("Shock"), TEXT("Rod"), TEXT("Collar") })
+                TEXT("Shaft"), TEXT("Spring"), TEXT("Shock"), TEXT("Rod"), TEXT("Collar"),
+                TEXT("Axle"), TEXT("Stud"), TEXT("Nut"), TEXT("OuterStud") })
             Reference(FString::Printf(TEXT("%s_%s"), Group, Corner));
 }
 
@@ -155,7 +157,10 @@ bool UB74PresentationComponent::BuildParts(USceneComponent* Parent,FName Socket)
         auto Part = [&](const TCHAR* Group) { return Parts.FindChecked(FName(*(Group + Suffix))).Get(); };
         Corners[i] = { FName(*(TEXT("Phys_Wheel") + Suffix)), Part(TEXT("Wheel")), Part(TEXT("Arm")),
             Part(TEXT("Hub")), Part(TEXT("Link")), Part(TEXT("Shaft")), Part(TEXT("Spring")),
-            Part(TEXT("Shock")), Part(TEXT("Rod")), Part(TEXT("Collar")), i < 2 ? Part(TEXT("Tie")) : nullptr };
+            Part(TEXT("Shock")), Part(TEXT("Rod")), Part(TEXT("Collar")), i < 2 ? Part(TEXT("Tie")) : nullptr,
+            Part(TEXT("Axle")), Part(TEXT("Stud")), Part(TEXT("Nut")), Part(TEXT("OuterStud")),
+            i<2?Part(TEXT("RackStud")):nullptr, i<2?Part(TEXT("Plate")):nullptr,
+            i<2?Part(TEXT("PlateStud")):nullptr, i>=2?Part(TEXT("LinkMount")):nullptr };
     }
     return true;
 }
@@ -330,36 +335,87 @@ void UB74PresentationComponent::PoseRig(const B74::Pose& P,const B74::Suspension
         Set(TEXT("CrankL"),Rigid(P.crank[0]));
         Set(TEXT("CrankR"),Rigid(P.crank[1]));
         Set(TEXT("Rack"),Rigid(P.rack,P.rackShift));
+        Set(TEXT("Outdrive_F"),FTransform(Cm(Settings.Differential(0)-B74::Outdrive(0))));
+        Set(TEXT("Outdrive_B"),FTransform(Cm(Settings.Differential(2)-B74::Outdrive(2))));
         auto* Rings=CastChecked<UInstancedStaticMeshComponent>(Parts.FindChecked(TEXT("Spacer")).Get());
         int Index=0;
         for (int I=0; I<2; ++I)
-        {
             Set(I?TEXT("Caster_FR"):TEXT("Caster_FL"),Rigid(P.front[I].camber,P.front[I].travel));
-            auto M=Settings.front[I];
-            auto Hole=M.Bore();
-            Set(I?TEXT("Stud_FR"):TEXT("Stud_FL"),FTransform(Cm(M.Offset())));
-            Set(I?TEXT("Nut_FR"):TEXT("Nut_FL"),FTransform(Cm(Hole)));
-            for (int K=0;K<M.washers;++K,++Index)
-            {
-                auto Base=B74::Sides[I].upperBase+Hole+B74::StudAxis*(K-4.46);
-                FTransform Ring(FQuat::FindBetweenNormals(FVector::UpVector,Cm(B74::StudAxis)*10),Cm(Base));
-                FTransform Old;
-                if (!Rings->GetInstanceTransform(Index,Old,false)) Rings->AddInstance(Ring);
-                else if (!Ring.Equals(Old)) Rings->UpdateInstanceTransform(Index,Ring,false,true);
-            }
-        }
+        for (int I=0;I<4;++I) Corners[I].FitStuds(I,P,Settings,*Rings,Index);
         while (Rings->GetInstanceCount()>Index) Rings->RemoveInstance(Rings->GetInstanceCount()-1);
     }
     for (int32 i = 0; i < 4; ++i)
     {
         FTransform Pose=FTransform::Identity;
         if (Source.IsValid()) Pose=Source->GetSocketTransform(Corners[i].Socket).GetRelativeTransform(Source->GetSocketTransform(ChassisSocket));
-        Corners[i].Update(Pose,i<2,i%2?1.:-1.,bSolved?&P.Wheel(i):nullptr,Settings);
+        Corners[i].Update(Pose,i,bSolved?&P.Wheel(i):nullptr,Settings);
     }
 }
 
-void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, bool bFront, double Side, const B74::Upright* Solved,const B74::SuspensionSetup& Settings) const
+void UB74PresentationComponent::FCorner::FitStuds(int Index,const B74::Pose& Pose,const B74::SuspensionSetup& Settings,
+    UInstancedStaticMeshComponent& Rings,int& Count) const
 {
+    // A 31382 is authored from Z=0 to 1 mm. Scale one instance to the
+    // stack's height and anchor its top at the shoulder of the stud.
+    auto Stack=[&](B74::Point End,B74::Point Axis,double Height)
+    {
+        if (Height<=0) return;
+        FTransform Ring(FQuat::FindBetweenNormals(FVector::UpVector,Cm(Axis)*10.),
+            Cm(End-Axis*Height),FVector(1,1,Height));
+        FTransform Old;
+        if (!Rings.GetInstanceTransform(Count,Old,false)) Rings.AddInstance(Ring);
+        else if (!Ring.Equals(Old)) Rings.UpdateInstanceTransform(Count,Ring,false,true);
+        ++Count;
+    };
+    const bool Front=Index<2;
+    const auto& W=Settings.geometry.wheel[Index];
+    const auto& U=Pose.Wheel(Index);
+    const auto Ref=B74::Suspension(Index);
+    const auto Inner=Settings.Mount(Index);
+    const auto InnerAxis=(Front?B74::StudAxis:B74::X*(-1.))*(W.reverseInner?-1.:1.);
+    const double InnerStack=Front?Settings.front[Index].washers:W.innerSpace;
+    Stud->SetRelativeTransform(FTransform(Cm(Inner-Ref.base)));
+    Nut->SetRelativeTransform(FTransform(Cm(Inner-Ref.base-InnerAxis*InnerStack)));
+    Stack(Inner-InnerAxis*4.65,InnerAxis,InnerStack);
+
+    const auto Outer=U.Carrier(Settings.Resolve(Index).upper);
+    const FQuat HubTurn=Turn(U.steer)*Turn(U.camber);
+    const FQuat StudTurn=Front?Turn(U.camber):HubTurn;
+    const auto Axis=U.camber.Vector(Settings.OuterAxis(Index));
+    const auto OuterAxis=(Front?Axis:U.steer.Vector(Axis))*(W.reverseOuter?-1.:1.);
+    OuterStud->SetRelativeTransform(Pivot(Cm(Ref.upper),Cm(Outer),StudTurn));
+    Stack(Outer-OuterAxis*4.65,OuterAxis,W.outerSpace);
+    if (Front)
+    {
+        const auto& S=B74::Sides[Index];
+        const auto Ball=U.Hub(Settings.PlateBall(Index));
+        const auto PlateAxis=U.steer.Vector(Axis)*(W.reversePlate?-1.:1.);
+        Plate->SetRelativeTransform(Pivot(Cm(S.outer),Cm(Ball-PlateAxis*W.plateSpace),HubTurn));
+        PlateStud->SetRelativeTransform(Pivot(Cm(S.outer),Cm(Ball),HubTurn));
+        RackStud->SetRelativeTransform(Pivot(Cm(S.inner),Cm(U.inner),Turn(Pose.rack)));
+        Stack(Ball-PlateAxis*4.65,PlateAxis,W.plateSpace);
+        const auto RackAxis=B74::Z*(W.reverseRack?1.:-1.);
+        Stack(U.inner-RackAxis*4.65,RackAxis,W.rackSpace);
+    }
+    else
+    {
+        const auto Shift=Settings.LinkMountShift(Index);
+        LinkMount->SetRelativeTransform(FTransform(HubTurn,Cm(U.Hub(Shift))));
+        const auto Inboard=Settings.LinkMountAxis(Index);
+        const auto Direction=U.steer.Vector(U.camber.Vector(Inboard));
+        constexpr B74::Point Seats[][2]={
+            {B74::CAD(-90.661,37.422,31.779),B74::CAD(-91.438,22.952,31.274)},
+            {B74::CAD(90.654,37.250,31.779),B74::CAD(91.394,22.778,31.274)}
+        };
+        for (const auto Base:Seats[Index-2])
+            Stack(U.Hub(Base+Inboard*W.linkSpace),Direction,W.linkSpace);
+    }
+}
+
+void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose,int Index,const B74::Upright* Solved,const B74::SuspensionSetup& Settings) const
+{
+    const bool bFront=Index<2;
+    const double Side=Index%2?1.:-1.;
     // CAD coordinates in mm. +Y is forward in the assembly. Use the measured
     // pivots on the reference chassis and animate only the presentation layer.
     auto CAD = [Side](double X, double Y, double Z)
@@ -373,46 +429,58 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose, boo
     const FVector Axis=Bone.GetAxisY();
     const FQuat Spin=Solved ? Steer*FQuat(FVector::UpVector,-FMath::Atan2(-Axis.X,Axis.Y))*Bone : Bone;
     Wheel->SetRelativeTransform(Pivot(Center,Center+Travel,Spin));
-    const FVector Knuckle = bFront ? CAD(100.36,314.05,24.77) : CAD(92.42,30.46,23.23);
-    const FTransform Upright=Pivot(Center,Center+Travel,Steer);
+    // Hex and axle adjustments move the wheel within the upright. Transform
+    // the authored hub from its own attachment points, not the tire center.
+    const FTransform Upright=Solved?FTransform(Steer,Cm(Solved->Hub({}))):Pivot(Center,Center+Travel,Steer);
     Hub->SetRelativeTransform(Upright);
+    const auto AxleShift=B74::Z*(Settings.geometry.wheel[Index].axle-3);
+    Axle->SetRelativeTransform(FTransform(Steer,Upright.TransformPosition(Cm(AxleShift))));
 
-    const FVector Inner = bFront ? CAD(22.4, 318.08, 8.41) : CAD(22.23, 26.52, 7.61);
-    const FVector Outer = bFront ? CAD(94.4, 318.26, 11.) : CAD(95.1, 30.97, 12.74);
-    const FVector Pin = (bFront ? FVector(1, 0, .1405) : FVector(1, -.052 * Side, .035)).GetSafeNormal();
+    const auto G=B74::Suspension(Index);
+    const FVector Inner=Cm(G.hinge),Outer=Cm(G.lower),Pin=Cm(G.pin)*10.;
     const FVector Lever = FVector::VectorPlaneProject(Outer - Inner, Pin);
     const FVector MovedLever = FVector::VectorPlaneProject(Outer + Travel - Inner, Pin);
     const FQuat Swing = FQuat::FindBetweenVectors(Lever, MovedLever);
-    const FTransform ArmPose = Solved ? Rigid(Solved->arm) : Pivot(Inner, Inner, Swing);
+    const auto Fitted=Settings.Resolve(Index);
+    const FTransform ArmPose = Solved ? Pivot(Cm(Fitted.installation.origin),Cm(Fitted.hinge),
+        Turn(Solved->arm)*Turn(Fitted.installation)) : Pivot(Inner, Inner, Swing);
     Arm->SetRelativeTransform(ArmPose);
 
-    const FVector Outdrive = bFront ? CAD(26.4, 316., 21.8) : CAD(26.6, 25.8, 19.);
+    const FVector Outdrive=Cm(B74::Outdrive(Index)),Knuckle=Cm(B74::AxleJoint(Index));
     const double Roll = (Steer.Inverse() * Spin).GetTwistAngle(FVector::RightVector);
-    Shaft->SetRelativeTransform(LinkPose(Outdrive, Knuckle, Upright.TransformPosition(Knuckle), Roll * Side));
-    const int Index=(bFront?0:2)+(Side>0?1:0);
-    const FVector LinkTip = bFront ? CAD(88.1, 304.4, 42.05) : CAD(87.55, 29.7, 41.3);
+    const FVector LinkTip=Cm(G.upper);
     if (Solved)
     {
-        const auto G=B74::Suspension(Index);
+        const auto Joints=B74::FittedShaft(Index,Settings,*Solved);
+        const FVector Offset=Cm(Joints.inner)-Outdrive;
+        auto ShaftPose=LinkPose(Outdrive,Knuckle,Cm(Joints.outer)-Offset,Joints.ShaftRoll(Roll*Side));
+        ShaftPose.AddToTranslation(Offset);
+        Shaft->SetRelativeTransform(ShaftPose);
         FVector Shift=Cm(Settings.Mount(Index)-G.base);
-        auto LinkTransform=LinkPose(Cm(G.base),Cm(G.upper),Cm(Solved->Carrier(G.upper))-Shift);
+        auto LinkTransform=LinkPose(Cm(G.base),LinkTip,Cm(Solved->Carrier(Fitted.upper))-Shift);
         LinkTransform.AddToTranslation(Shift);
         Link->SetRelativeTransform(LinkTransform);
         if (bFront)
         {
             const auto& S=B74::Sides[Index];
-            Tie->SetRelativeTransform(RigidRod(S.inner,S.outer,Solved->inner,Solved->Hub(S.outer)));
+            const auto RackOffset=Cm(Solved->inner-S.inner);
+            auto TiePose=LinkPose(Cm(S.inner),Cm(S.outer),Cm(Solved->Hub(Settings.PlateBall(Index)))-RackOffset);
+            TiePose.AddToTranslation(RackOffset);
+            Tie->SetRelativeTransform(TiePose);
         }
     }
-    else Link->SetRelativeTransform(LinkPose(bFront ? CAD(23.72,301.,31.) : CAD(22.51,33.3,22.8),
-        LinkTip,LinkTip+Travel));
+    else
+    {
+        Shaft->SetRelativeTransform(LinkPose(Outdrive,Knuckle,Upright.TransformPosition(Knuckle),Roll*Side));
+        Link->SetRelativeTransform(LinkPose(Cm(G.base),LinkTip,LinkTip+Travel));
+    }
 
     const FVector Top = bFront ? CAD(26., 316.65, 60.83) : CAD(33.60, 51.98, 62.74);
     const FVector Bottom = bFront ? CAD(60.9, 333.65, 9.66) : CAD(72.05, 46.44, 8.42);
     const auto& Package=Settings.shocks[Index/2];
-    const auto Anchor=Package.Anchors(Index);
+    const auto Anchor=Package.Anchors(Index,Fitted);
     const FVector Mount=Cm(Anchor.top);
-    const FVector Foot = ArmPose.TransformPosition(Cm(Anchor.foot));
+    const FVector Foot = Solved?Cm(Solved->arm.Move(Anchor.foot)):ArmPose.TransformPosition(Cm(Anchor.foot));
     const FQuat Lean = FQuat::FindBetweenVectors(Bottom - Top, Foot - Mount);
     const FTransform Barrel = Pivot(Top, Mount, Lean);
     const FTransform Plunger = Pivot(Bottom, Foot, Lean);

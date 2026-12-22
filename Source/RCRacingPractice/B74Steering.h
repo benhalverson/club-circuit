@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include "B74Geometry.h"
 #include "B74Power.h"
 #include "B74Drivetrain.h"
 #include "B74Tires.h"
@@ -62,6 +63,13 @@ constexpr Side Sides[2]={
 struct Geometry
 {
     Point hinge,lower,base,upper,center,pin,top,foot;
+    // First install the rigid arm between the two inserts. The suspension
+    // swing is a separate rotation about the installed pin.
+    Rotation installation{hinge};
+    Point Installed(Point reference) const
+    {
+        return hinge+installation.Vector(reference-installation.origin);
+    }
 };
 
 inline Geometry Suspension(int i)
@@ -73,9 +81,30 @@ inline Geometry Suspension(int i)
         return {f.hinge,f.lower,f.upperBase,f.upper,f.center,Point{1,0,.1405}.Unit(),
             CAD(side*26,316.65,60.83),CAD(side*60.9,333.65,9.66)};
     }
-    return {CAD(side*22.23,26.52,7.61),CAD(side*95.1,30.97,12.74),
-        CAD(side*22.51,33.3,22.8),CAD(side*87.55,29.7,41.3),{-141.5,side*104.3,32.5},
-        Point{1,-.052*side,.035}.Unit(),CAD(side*33.60,51.98,62.74),CAD(side*72.05,46.44,8.42)};
+    // The 92187 pins and 92308 ball cups in the assembly are slightly
+    // asymmetric. A mirrored average misses the right outer ball by 0.21 mm.
+    const bool left=i==2;
+    return {left?CAD(-22.247,26.518,7.613):CAD(22.213,26.518,7.613),
+        left?CAD(-95.109,31.061,12.738):CAD(95.085,30.878,12.738),
+        left?CAD(-22.523,33.335,22.801):CAD(22.503,33.335,22.801),
+        left?CAD(-87.573,29.658,41.321):CAD(87.546,29.494,41.321),
+        {-141.5,side*104.3,32.5},Point{1,left?.05369:-.05113,.03492}.Unit(),
+        CAD(side*33.60,51.98,62.74),CAD(side*72.05,46.44,8.42)};
+}
+
+// Pin centers at either end of the 74 mm front and 66 mm rear CVAs.
+inline Point Outdrive(int i)
+{
+    constexpr Point pins[]={CAD(-26.593,316.001,21.839),CAD(26.285,316.001,21.839),
+        CAD(-26.730,25.935,19),CAD(26.693,25.935,19)};
+    return pins[i];
+}
+
+inline Point AxleJoint(int i)
+{
+    constexpr Point pins[]={CAD(-100.509,314.052,24.772),CAD(100.201,314.052,24.772),
+        CAD(-92.432,30.551,23.232),CAD(92.408,30.374,23.232)};
+    return pins[i];
 }
 
 struct Adjusters
@@ -110,12 +139,12 @@ struct Shock
         if (rear) { s.diameter=1.8; s.oil=32.5; s.freeLength=35; s.external=4; s.stroke=28; s.eyelet=0; s.arm=2; }
         return s;
     }
-    Geometry Anchors(int i) const
+    Geometry Anchors(int i) const { return Anchors(i,Suspension(i)); }
+    Geometry Anchors(int i,Geometry g) const
     {
-        auto g=Suspension(i);
         const double side=i%2?1.:-1.;
         g.top=g.top+Y*(side*(tower-2)*2.5);
-        g.foot=g.foot+Y*(side*(arm-(i<2?1:2))*3.);
+        g.foot=g.foot+g.installation.Vector(Y*(side*(arm-(i<2?1:2))*3.));
         return g;
     }
     double Damping(bool rear) const
@@ -130,6 +159,7 @@ struct SuspensionSetup
     Shock shocks[2]={Shock::Stock(false),Shock::Stock(true)};
     Mounting front[2];
     Adjusters corner[4];
+    GeometryPackage geometry;
     SuspensionSetup()
     {
         for (int i=0;i<4;++i)
@@ -138,7 +168,122 @@ struct SuspensionSetup
             corner[i].length=(g.upper-g.base).Length();
         }
     }
-    Point Mount(int i) const { return Suspension(i).base+(i<2?front[i].Offset():Point{}); }
+    // Provisional 0.5 mm grid pitch and 40 mm block span. Preserve the
+    // original hinge axis exactly when both inserts are centered.
+    Point Insert(int i,bool forward) const
+    {
+        const auto& w=geometry.wheel[i];
+        auto m=forward?w.forward:w.aft;
+        return {0,(i%2?.5:-.5)*m.out,.5*m.up};
+    }
+    Point Shift(int i) const
+    {
+        return (Insert(i,true)+Insert(i,false))*.5+X*geometry.wheel[i].shim;
+    }
+    double PinYaw(int i) const
+    {
+        return std::atan2(Insert(i,true).y-Insert(i,false).y,40.)/Rad;
+    }
+    static Point OuterAxis(int i)
+    {
+        // The front plate and caster studs share the kingpin inclination.
+        // The 92180 rear bracket follows the tilted rear hinge.
+        return i<2 ? Point{-.30573,0,1}.Unit() : Point{-.035,i%2?.0019:-.0019,1}.Unit();
+    }
+    static Point LinkMountAxis(int i) { return Point{i==2?-.05369:-.05113,i==2?1.:-1.,0}.Unit(); }
+    Point LinkMountShift(int i) const
+    {
+        if (i<2) return {};
+        // The pair of 89202 screws runs across the hub. Its spacers
+        // move the whole bracket inboard independently of stud height.
+        return LinkMountAxis(i)*(geometry.wheel[i].linkSpace-Alignment::LinkStack);
+    }
+    Geometry Resolve(int i) const
+    {
+        auto g=Suspension(i);
+        const auto& w=geometry.wheel[i];
+        const auto& hardware=geometry.hardware[i/2];
+        const double side=i%2?1.:-1.;
+        g.hinge=g.hinge+Shift(i);
+        const auto delta=Insert(i,true)-Insert(i,false);
+        if (delta.Dot(delta)>0)
+        {
+            const Point fitted=(g.pin+delta*(1./40)).Unit();
+            const Point axis=g.pin.Cross(fitted);
+            g.installation.axis=axis.Unit();
+            g.installation.degrees=std::atan2(axis.Length(),g.pin.Dot(fitted))/Rad;
+            g.pin=fitted;
+        }
+        g.lower=g.Installed(g.lower);
+        g.foot=g.Installed(g.foot-Z*hardware.armDrop);
+        g.top=g.top+Z*hardware.towerLift;
+        g.center=g.center+Y*(side*(w.hex-(i<2?5:6)))+Z*(w.axle-3);
+        const double stack=(w.reverseOuter?-w.outerSpace:w.outerSpace)-Alignment::OuterStack;
+        g.upper=g.upper+Y*(side*(w.outer-1)*2)+LinkMountShift(i)+OuterAxis(i)*stack;
+        return g;
+    }
+    Point Mount(int i) const
+    {
+        auto base=Suspension(i).base;
+        const auto& w=geometry.wheel[i];
+        if (i<2)
+            return base+front[i].Bore()+StudAxis*((w.reverseInner?-1.:1.)*front[i].washers)
+                +Y*((i?1.:-1.)*(w.inner-1)*2.5);
+        return base+Z*((w.inner-1)*2.5)+X*((w.reverseInner?1.:-1.)*w.innerSpace);
+    }
+    Point RackBall(int i) const
+    {
+        const auto& w=geometry.wheel[i];
+        return Sides[i].inner+X*((w.rackHole-1)*-2.)+Z*(Alignment::RackStack+(w.reverseRack?w.rackSpace:-w.rackSpace));
+    }
+    Point PlateBall(int i) const
+    {
+        const auto& w=geometry.wheel[i];
+        return Sides[i].outer-X*geometry.plateOffset+OuterAxis(i)*((w.reversePlate?-1.:1.)*w.plateSpace);
+    }
+    Point Differential(int i) const
+    {
+        const double height=geometry.hardware[i/2].diff;
+        return Outdrive(i)+Z*std::max(0.,height);
+    }
+    void ResetGeometry()
+    {
+        geometry={};
+        for (auto& m:front) m={};
+    }
+    // June 9, 2024 Island Speedway. Only suspension hardware is copied.
+    // The sheet leaves rear toe unspecified. Preserve the current trim.
+    void IslandGeometry()
+    {
+        auto& g=geometry;
+        g.hardware[0]={"#92328 FT gullwing","Kit","CVA","#92121","#92122",1.7,2};
+        g.hardware[1]={"#92298 FT carbon","Kit","CVA","#92260 LRC","#92261 LRC",1.9,3};
+        g.rack="Kit";
+        g.plate="#92376 FT +2";
+        g.plateOffset=2;
+        for (int i=0;i<2;++i)
+        {
+            front[i]={0,0};
+            auto& f=g.wheel[i];
+            f={};
+            f.shim=.5;
+            f.forward=f.aft={-2,0};
+            f.rackSpace=1;
+            f.outerSpace=0;
+            auto& r=g.wheel[i+2];
+            // Forward arms and rearward hub are modeled as opposing 1 mm shifts.
+            const double toe=r.toe;
+            r={};
+            r.toe=toe;
+            r.hex=6;
+            r.shim=1;
+            r.hub=-1;
+            r.forward={2,2};
+            r.aft={-2,-2};
+            r.outerSpace=2;
+            r.linkSpace=0;
+        }
+    }
 };
 
 struct Setup
@@ -169,6 +314,30 @@ struct Upright
     Point Carrier(Point p) const { return camber.Move(p)+travel; }
     Point Hub(Point p) const { return steer.Move(Carrier(p)); }
 };
+
+// Articulation at the wheel joint, in the current suspension pose. The
+// ideal double Cardan splits the bend equally and cancels the speed ripple.
+struct Driveshaft
+{
+    Point inner,outer;
+    double bend;
+    bool doubleCardan;
+    double JointDegrees() const { return bend/Rad/(doubleCardan?2.:1.); }
+    double ShaftRoll(double axleRoll) const
+    {
+        if (doubleCardan) return axleRoll;
+        return std::atan2(std::sin(axleRoll),std::cos(axleRoll)*std::cos(bend));
+    }
+};
+
+inline Driveshaft FittedShaft(int i,const SuspensionSetup& setup,const Upright& wheel)
+{
+    const auto inner=setup.Differential(i);
+    const auto outer=wheel.Hub(AxleJoint(i)+Z*(setup.geometry.wheel[i].axle-3));
+    const auto axis=wheel.steer.Vector(wheel.camber.Vector(Y));
+    const double cosine=std::abs((outer-inner).Unit().Dot(axis));
+    return {inner,outer,std::acos(std::min(1.,cosine)),setup.geometry.hardware[i/2].shaft=="DCV"};
+}
 
 struct Pose
 {
@@ -213,12 +382,30 @@ inline bool Swing(const Geometry& g,double mm,Rotation& arm)
 
 inline bool Carrier(Upright& u,const SuspensionSetup& setup,int i,double mm,double& error)
 {
-    auto g=Suspension(i);
+    auto g=setup.Resolve(i);
     if (!Swing(g,mm,u.arm)) return false;
-    u.travel=u.arm.Move(g.lower)-g.lower;
-    u.camber={g.lower,g.pin};
+    // Rear hub spacers slide both pickups and the axle along the outer
+    // hinge pin. Hex width alone offsets the wheel from the axle.
+    const auto lower=Suspension(i).lower;
+    const auto hub=i<2?g.lower:g.lower+g.pin*setup.geometry.wheel[i].hub;
+    u.travel=u.arm.Move(hub)-lower;
+    u.camber={lower,g.pin};
     if (!Close(u.camber,g.upper,setup.Mount(i)-u.travel,setup.corner[i].length,error)) return false;
     u.center=u.Carrier(g.center);
+    if (i>=2)
+    {
+        u.yaw=setup.PinYaw(i)+(i%2?-1.:1.)*setup.geometry.wheel[i].toe;
+        // Rotate about both hub pickups so toe cannot detach either link.
+        // The inclined hinge already adds yaw. Solve for the remaining
+        // rotation that puts the final axle perpendicular to the heading.
+        u.steer={u.Carrier(lower),u.camber.Vector((g.upper-lower).Unit())};
+        const Point heading{std::cos(u.yaw*Rad),std::sin(u.yaw*Rad),0};
+        const Point axle=u.camber.Vector(Y);
+        const Point parallel=u.steer.axis*u.steer.axis.Dot(axle);
+        if (!Intersection(heading.Dot(axle-parallel),heading.Dot(u.steer.axis.Cross(axle)),
+                          -heading.Dot(parallel),u.steer)) return false;
+        u.center=u.Hub(g.center);
+    }
     return true;
 }
 
@@ -245,10 +432,18 @@ inline bool Solve(Pose& p,const Calibration& cal,bool inner,double angle,double 
         auto& u=p.front[i];
         if (!Carrier(u,setup,i,i?rightMM:leftMM,p.error) ||
             !Carrier(p.rear[i],setup,i+2,i?rearRight:rearLeft,p.error)) return false;
-        u.inner=p.Rack(s.inner);
-        u.steer={u.Carrier(s.kingpin),u.camber.Vector(Point{-.30573,0,1}.Unit())};
-        if (!Close(u.steer,u.Carrier(s.outer),u.inner,cal.tie[i],p.error)) return false;
-        u.center=u.Hub(s.center);
+        const auto& w=setup.geometry.wheel[i];
+        const auto king=Rotation{{},Y,9-w.caster}.Vector(Point{-.30573,0,1}.Unit());
+        const auto outer=setup.PlateBall(i);
+        const auto rack=setup.RackBall(i);
+        u.inner=p.Rack(rack);
+        u.steer={u.Carrier(s.kingpin),u.camber.Vector(king)};
+        // Toe trim changes tie length at the reference pose. Keep that
+        // length fixed during suspension movement and rack travel.
+        const Rotation trim{s.kingpin,king,(i?-1.:1.)*w.toe+setup.PinYaw(i)};
+        const double length=cal.tie[i]+((trim.Move(outer)-rack).Length()-(outer-rack).Length());
+        if (!Close(u.steer,u.Carrier(outer),u.inner,length,p.error)) return false;
+        u.center=u.Hub(setup.Resolve(i).center);
         Point axle=u.steer.Vector(u.camber.Vector(Y));
         u.yaw=std::atan2(-axle.x,axle.y)/Rad;
         if (!std::isfinite(u.yaw)) return false;
@@ -269,6 +464,16 @@ struct Steering
     double time=0;
 
     void Step(double dt,double input,const Setup& setup,double leftMM,double rightMM,Source source=Source::Local,double rearLeft=0,double rearRight=0)
+    {
+        StepWithSolver(dt,input,setup,source,[&](double shaft,Pose& candidate) {
+            return Solve(candidate,cal,setup.innerHole,shaft,leftMM,rightMM,setup.suspension,rearLeft,rearRight);
+        });
+    }
+
+    // Driving uses the fitted tire contacts and shock limits for each trial.
+    // Bench fixtures supply travel directly.
+    template<class Solver>
+    void StepWithSolver(double dt,double input,const Setup& setup,Source source,Solver solve)
     {
         if (!(dt>0)) return;
         command=std::clamp(input,-1.,1.);
@@ -308,8 +513,41 @@ struct Steering
         }
         time+=dt;
         Pose candidate;
-        failed=!Solve(candidate,cal,setup.innerHole,next,leftMM,rightMM,setup.suspension,rearLeft,rearRight);
-        if (failed) { velocity=0; return; }
+        failed=false;
+        if (!solve(next,candidate))
+        {
+            // Suspension motion can move the entire reachable interval off
+            // neutral. Recheck the last angle at the new travel first.
+            double reachable=angle,blocked=next;
+            velocity=0;
+            if (!solve(reachable,candidate))
+            {
+                reachable=cal.center;
+                if (!solve(reachable,candidate))
+                {
+                    // Both ends of the attempted move are blocked. Find an
+                    // interior pose before refining the stop toward the goal.
+                    bool found=false;
+                    for (int k=0;k<=64;++k)
+                    {
+                        reachable=-cal.leftStop+(cal.leftStop+cal.rightStop)*k/64.;
+                        if (solve(reachable,candidate)) { found=true; break; }
+                    }
+                    if (!found) { failed=true; return; }
+                }
+            }
+            for (int i=0;i<14;++i)
+            {
+                const double mid=(reachable+blocked)*.5;
+                if (solve(mid,candidate)) reachable=mid;
+                else blocked=mid;
+            }
+            // Republish contacts for the accepted angle, never the last trial.
+            if (!solve(reachable,candidate)) { failed=true; return; }
+            stopped=true;
+            next=reachable;
+            rate=0;
+        }
         pose=candidate;
         angle=next;
         velocity=rate;

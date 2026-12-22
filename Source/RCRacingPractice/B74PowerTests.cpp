@@ -10,7 +10,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FB74SaveTest,"ClubCircuit.Carpet.Powertrain",
 
 bool FB74SaveTest::RunTest(const FString& Parameters)
 {
-    for (int Version:{1,2,3,4,5,6})
+    for (int Version=1;Version<=UB74BoardSave::CurrentVersion;++Version)
     {
         auto* Save=NewObject<UB74BoardSave>();
         Save->Version=Version;
@@ -44,9 +44,18 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
             F.cupName=R.cupName="Schumacher Cougar Laydown";
             Stock.drivetrain.axle[0].oil=12.5;
             Stock.drivetrain.axle[1].oil=200;
+            Stock.suspension.geometry.wheel[3].toe=1.25;
+            Stock.suspension.geometry.wheel[0].reverseOuter=true;
+            Stock.suspension.geometry.wheel[0].rackSpace=0;
+            Stock.suspension.geometry.wheel[1].rackSpace=1;
+            Stock.suspension.geometry.wheel[2].outerSpace=0;
+            Stock.suspension.geometry.hardware[1].arm="#92298";
+            Stock.suspension.geometry.hardware[0].armDrop=.5;
+            Stock.suspension.geometry.hardware[1].towerLift=.5;
+            Stock.suspension.geometry.wheel[2].linkSpace=1;
             Save->CapturePower(Stock);
             for (const auto& Field:B74Fields(Stock))
-                if (int32(Field.Group())>Version) Save->Power.Remove(Field.Key);
+                if (Field.Since()>Version) Save->Power.Remove(Field.Key);
             Save->Power.Add(TEXT("Radio reference"),TEXT("NB4 / carpet"));
         }
         TArray<uint8> Bytes;
@@ -54,6 +63,17 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
         auto* Loaded=Cast<UB74BoardSave>(UGameplayStatics::LoadGameFromMemory(Bytes));
         B74::Setup S;
         if (!TestTrue(TEXT("Migrate board"),Loaded && Loaded->Restore(S))) return false;
+        TestTrue(TEXT("Retain fitted dimensions and migrate earlier geometry"),
+            S.suspension.geometry.hardware[0].armDrop==(Version>=8?.5:0) &&
+            S.suspension.geometry.hardware[1].towerLift==(Version>=8?.5:0) &&
+            S.suspension.geometry.wheel[2].linkSpace==(Version>=8?1:2));
+        TestTrue(TEXT("Distinguish bare mounts from v7 factory stacks"),
+            S.suspension.geometry.wheel[0].rackSpace==(Version>=8?0:3) &&
+            S.suspension.geometry.wheel[1].rackSpace==(Version>=7?1:3) &&
+            S.suspension.geometry.wheel[2].outerSpace==(Version>=8?0:2));
+        TestTrue(TEXT("Geometry migration"),S.suspension.geometry.wheel[3].toe==(Version>=7?1.25:0) &&
+            S.suspension.geometry.wheel[0].reverseOuter==(Version>=7) &&
+            S.suspension.geometry.hardware[1].arm==(Version>=7?"#92298":"Kit"));
         TestTrue(TEXT("Retain steering"),S.leftEPA==91 && S.rightEPA==87 && S.innerHole);
         TestTrue(TEXT("Retain links and collars"),S.suspension.corner[0].length==Save->Links[0] &&
             S.suspension.corner[3].collar==.25);
@@ -76,8 +96,8 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
                 Front.cupName=="Schumacher Cougar Laydown" && Rear.cupName==Front.cupName);
         }
         auto Snapshot=B74Snapshot(S);
-        TestEqual(TEXT("K front"),Snapshot.FindRef(TEXT("Front diff oil")),FString(Version==6?TEXT("12.5K"):TEXT("?")));
-        TestEqual(TEXT("K rear"),Snapshot.FindRef(TEXT("Rear diff oil")),FString(Version==6?TEXT("200K"):TEXT("?")));
+        TestEqual(TEXT("K front"),Snapshot.FindRef(TEXT("Front diff oil")),FString(Version>=6?TEXT("12.5K"):TEXT("?")));
+        TestEqual(TEXT("K rear"),Snapshot.FindRef(TEXT("Rear diff oil")),FString(Version>=6?TEXT("200K"):TEXT("?")));
         TestEqual(TEXT("No center fluid on decoupled car"),Snapshot.FindRef(TEXT("Center diff oil")),FString(TEXT("N/A")));
         if (Version<4)
             TestTrue(TEXT("Legacy tire defaults"),S.tires[0].tread==B74::Tread::PinSwag &&
@@ -115,7 +135,36 @@ bool FB74SaveTest::RunTest(const FString& Parameters)
     First.Metrics.Init(1,B74::MetricCount);
     Second=First;
     B74::Setup Factory;
-    for (auto F:B74Fields(Factory)) if (F.Group()==EB74Group::Shocks) First.Settings.Remove(F.Key);
+    auto V7=First.Settings;
+    for (const auto& F:B74Fields(Factory)) if (F.Since()==8) V7.Remove(F.Key);
+    V7.Add(TEXT("FL Rack stack mm"),TEXT("0"));
+    V7.Add(TEXT("RR Outer stack mm"),TEXT("0"));
+    TestTrue(TEXT("Default new dimensions in complete v7 comparisons only"),
+        B74ComparisonFields(V7).OrderIndependentCompareEqual(First.Settings) &&
+        !V7.Contains(TEXT("RL Link mount mm")) && V7.FindRef(TEXT("FL Rack stack mm"))==TEXT("0"));
+    V7.Remove(TEXT("FL Hex mm"));
+    TestTrue(TEXT("Keep incomplete v7 reports unchanged"),B74ComparisonFields(V7).OrderIndependentCompareEqual(V7));
+    for (auto F:B74Fields(Factory))
+        if (F.Group()==EB74Group::Shocks || F.Group()==EB74Group::Geometry) First.Settings.Remove(F.Key);
+    const auto LegacyFields=First.Settings;
+    const auto Comparable=B74ComparisonFields(First.Settings);
+    TestTrue(TEXT("Geometry comparison keeps the original snapshot and stud keys"),
+        !First.Settings.Contains(TEXT("Steering rack")) && Comparable.Contains(TEXT("FL hole")) &&
+        !Comparable.Contains(TEXT("FL Row 0 = top")) && Comparable.Contains(TEXT("Steering rack")));
+    auto Partial=LegacyFields;
+    Partial.Add(TEXT("RL Toe trim °"),TEXT("1"));
+    TestTrue(TEXT("Keep partially recorded geometry"),B74ComparisonFields(Partial).OrderIndependentCompareEqual(Partial));
+    Comparison->LastCorner=First;
+    Comparison->Corner=Second;
+    Comparison->LastCorner.Drive.Init(1.,B74::DriveStats::Count);
+    Comparison->Corner.Drive.Init(1.,B74::DriveStats::Count);
+    TestFalse(TEXT("Legacy corner has no spurious geometry delta"),Comparison->DriveReport().Contains(TEXT("Steering rack")));
+    Comparison->Corner.Settings.Add(TEXT("Front bar mm"),TEXT("0"));
+    TestTrue(TEXT("Legacy corner reports changed bar"),Comparison->DriveReport().Contains(TEXT("Front bar mm")));
+    Second.Settings.Add(TEXT("FL Hex mm"),TEXT("7"));
+    TestTrue(TEXT("Only changed geometry differs from legacy pass"),Comparison->Notes().Contains(TEXT("FL Hex mm")) &&
+        !Comparison->Notes().Contains(TEXT("Multiple")));
+    Second.Settings.Add(TEXT("FL Hex mm"),TEXT("5"));
     for (const auto& Field:B74TireFields(Factory)) First.Settings.Remove(Field.Key);
     TestTrue(TEXT("Legacy stock pass keeps stock tires"),Comparison->Notes().Contains(TEXT("Same setup")));
     Second.Settings.Add(TEXT("Front sidewall glue"),TEXT("On"));

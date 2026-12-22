@@ -1,5 +1,6 @@
 #include "CarpetOverlay.h"
 #include "CarpetEditor.h"
+#include "B74Board.h"
 #include "PlatformFeatures.h"
 #include "SaveGameSystem.h"
 #include "Rendering/DrawElements.h"
@@ -188,11 +189,14 @@ void SCarpetOverlay::ShowReports(FString First, FString Second)
         const int32 End = Run.Setup.Find(TEXT(" / "));
         return ReportLabel(Run.SetupFields.IsEmpty() || End == INDEX_NONE ? Run.Setup : Run.Setup.Left(End));
     });
+    TArray<TMap<FString,FString>> Compared;
+    if (Runs.Num()==2)
+        for (const auto* Run:Runs) Compared.Add(B74ComparisonFields(Run->SetupFields));
     Keys.Sort();
     for (const auto& Key : Keys)
     {
-        const bool Changed = Runs.Num() == 2 && (!Runs[0]->SetupFields.Contains(Key) || !Runs[1]->SetupFields.Contains(Key) ||
-            Runs[0]->SetupFields.FindRef(Key) != Runs[1]->SetupFields.FindRef(Key));
+        const bool Changed = Compared.Num()==2 && (!Compared[0].Contains(Key) || !Compared[1].Contains(Key) ||
+            Compared[0].FindRef(Key)!=Compared[1].FindRef(Key));
         Row([&](const UPracticeRun& Run) {
             const auto* Value = Run.SetupFields.Find(Key);
             return ReportLabel(Key + TEXT("    ") + (Value ? **Value : TEXT("—")),

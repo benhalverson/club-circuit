@@ -4,6 +4,7 @@
 #include "CarpetEditor.h"
 #include "CarpetOverlay.h"
 #include "StandOverlay.h"
+#include "Algo/Find.h"
 #include "Materials/MaterialInterface.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -27,6 +28,23 @@ const FLinearColor BoardInk(.012f,.021f,.035f,.98f), BoardMint(.22f,.93f,.66f), 
 constexpr float BoardWidth=456.f;
 constexpr float MarkerRadius=15.f;
 const TCHAR* CornerNames[]={TEXT("FL"),TEXT("FR"),TEXT("RL"),TEXT("RR")};
+struct FB74Page { int Index; EB74Group Group; };
+constexpr FB74Page HardwarePages[]={
+    {1,EB74Group::Power},{3,EB74Group::Tires},{4,EB74Group::Shocks},
+    {5,EB74Group::Drive},{6,EB74Group::Geometry}
+};
+struct FB74GeometryTarget { const TCHAR* Letter; const TCHAR* Label; const TCHAR* Field; };
+constexpr FB74GeometryTarget InnerLink[]={
+    {TEXT("I"),TEXT("Inner link"),TEXT("Inner column")},
+    {TEXT("I"),TEXT("Inner link"),TEXT("Inner hole")}
+};
+constexpr FB74GeometryTarget OuterLink{TEXT("O"),TEXT("Outer link"),TEXT("Outer hole")};
+constexpr FB74GeometryTarget ArmBlocks[][2]={
+    {{TEXT("A"),TEXT("A block"),TEXT("A out")},{TEXT("B"),TEXT("B block"),TEXT("B out")}},
+    {{TEXT("C"),TEXT("C block"),TEXT("C out")},{TEXT("D"),TEXT("D block"),TEXT("D out")}}
+};
+constexpr FB74GeometryTarget RackBall{TEXT("R"),TEXT("Rack"),TEXT("Rack hole")};
+constexpr FB74GeometryTarget PlateBall{TEXT("P"),TEXT("Steering plate"),TEXT("Plate stack mm")};
 const FVector Bench(0,0,800);
 FString PowerMarker(EB74Panel Panel,int Index)
 {
@@ -59,6 +77,8 @@ public:
     B74::SuspensionSetup Prior;
     FString Notice;
     int Axle=0,Side=0,Tool=0;
+    const FB74GeometryTarget* GeoTarget=nullptr;
+    TMap<FString,TWeakPtr<SWidget>> GeometryRows;
     int Page=0,Tile=0,Mode=0;
     EB74Panel Panel=EB74Panel::Gearing;
     TSharedPtr<SScrollBox> Scroll;
@@ -80,13 +100,14 @@ public:
     void SelectPage(int Index)
     {
         Page=Index;
-        if (Page==1) { Shell=false; Preset(4); }
+        if (Page==6) { Side=0; GeoTarget=nullptr; }
+        if (Page==1 || Page==6) { Shell=false; Preset(4); }
         Notice.Reset();
         Refresh();
         if (Scroll) Scroll->ScrollToStart();
     }
 
-    bool ChangePower(const FString& Name,const FString& Value)
+    bool ChangePower(const FString& Name,const FString& Value,bool Pair=false)
     {
         auto Candidate=Draft;
         for (const auto& F:B74Fields(Candidate))
@@ -94,6 +115,14 @@ public:
             if (F.Key!=Name) continue;
             if (!F.Available(Candidate)) { Notice=TEXT("Not fitted"); return false; }
             if (!F.Assign(Value)) { Notice=TEXT("Invalid value for ")+Name; return false; }
+            if (Pair && F.Corner>=0)
+            {
+                const FString Other=FString(CornerNames[F.Corner^1])+Name.Mid(2);
+                bool Applied=false;
+                for (const auto& Mate:B74Fields(Candidate))
+                    if (Mate.Key==Other) Applied=Mate.Assign(Value);
+                if (!Applied) return false;
+            }
             for (auto& W:Candidate.power.weights)
                 if (F.Mount==&W.mount) W.x=FMath::Clamp(W.x,W.MinX(),W.MaxX());
             auto& B=Candidate.power.battery;
@@ -113,7 +142,7 @@ public:
         B74::Reading Next;
         if (!B74::Settle(Candidate,Next))
         {
-            Notice=TEXT("Check tile clearance, pack travel and suspension");
+            Notice=Page==6?TEXT("Cannot settle · Reduce offsets or check link lengths and shock travel"):TEXT("Check tile clearance, pack travel and suspension");
             return false;
         }
         Prior=Draft.suspension;
@@ -190,7 +219,7 @@ public:
 
     bool Change(int A,int S,int Field,double Value,bool Relative)
     {
-        if (Field<0 || Field>5) return false;
+        if (Field<0 || Field>int(B74::Field::Toe)) return false;
         auto Next=Current;
         auto Before=Draft.suspension;
         if (!B74::Adjust(Draft,Next,A,S,B74::Field(Field),Value,Relative))
@@ -231,8 +260,8 @@ public:
                 .Font(FCoreStyle::GetDefaultFontStyle("Bold",Size)).ColorAndOpacity(Color).AutoWrapText(true));
         };
         auto Row=[&]() { auto Box=SNew(SHorizontalBox); Add(Box); return Box; };
-        auto Button=[](TSharedRef<SHorizontalBox> Box,FString Name,TFunction<void()> Act,TFunction<bool()> Selected={}) {
-            Box->AddSlot().FillWidth(1).Padding(1,0)[SNew(SButton)
+        auto Button=[](TSharedRef<SHorizontalBox> Box,FString Name,TFunction<void()> Act,TFunction<bool()> Selected={},float Width=1.f) {
+            Box->AddSlot().FillWidth(Width).Padding(1,0)[SNew(SButton)
                 .HAlign(HAlign_Center).ContentPadding(FMargin(3,5))
                 .ButtonColorAndOpacity_Lambda([Selected]{return FSlateColor(Selected && Selected()?BoardMint:FLinearColor::White);})
                 .OnClicked_Lambda([Act]{Act();return FReply::Handled();})
@@ -240,13 +269,14 @@ public:
         };
         Text([] {return TEXT("B74.2    /    SETUP BOARD");},BoardMint,22);
         auto Tabs=Row();
-        Button(Tabs,TEXT("Suspension"),[this]{SelectPage(0);},[this]{return Page==0;});
+        Button(Tabs,TEXT("Suspension"),[this]{SelectPage(0);},[this]{return Page==0;},1.6f);
         Button(Tabs,TEXT("Power"),[this]{SelectPage(1);},[this]{return Page==1;});
         Button(Tabs,TEXT("Tires"),[this]{SelectPage(3);},[this]{return Page==3;});
         Button(Tabs,TEXT("Test"),[this]{SelectPage(2);},[this]{return Page==2;});
         auto HardwareTabs=Row();
         Button(HardwareTabs,TEXT("Shocks"),[this]{SelectPage(4);},[this]{return Page==4;});
         Button(HardwareTabs,TEXT("Drivetrain"),[this]{SelectPage(5);},[this]{return Page==5;});
+        Button(HardwareTabs,TEXT("Geometry"),[this]{SelectPage(6);},[this]{return Page==6;});
         auto RootColumn=Column;
         auto Section=[&](int Index) {
             Column=SNew(SVerticalBox);
@@ -262,6 +292,7 @@ public:
         Button(Cover,TEXT("Body on"),[this]{Shell=true;Refresh();},[this]{return Shell;});
         Button(Cover,TEXT("Body off"),[this]{Shell=false;Refresh();},[this]{return !Shell;});
         Text([this] {
+            if (Page==6) return TEXT("Select I / O for inner / outer links, R / P for rack / plate, A–D for arm mounts.");
             if (Page==5) return TEXT("Oil 1K–200K · Enter 12.5 or 12.5K. ? = unknown (stock split / torque). Coupling is provisional.");
             if (Page==4) return TEXT("Simulated rates and damping · Inspect mounts with body off. Adjust collars or target height in Suspension.");
             if (Page==3) return TEXT("Select a tire for each axle. The 3D tread is illustrative.");
@@ -293,17 +324,22 @@ public:
             return SideText(0)+TEXT("     ")+SideText(1);
         },FLinearColor::White,14);
         Text([] {return TEXT("TARGETS AND ADJUSTERS");},BoardMint);
-        const TCHAR* Fields[]={TEXT("Collar  mm"),TEXT("Link  mm"),TEXT("Ride height (mm)"),TEXT("Camber  °")};
-        for (int I:{2,3,0,1})
+        using B74::Field;
+        struct FAdjuster { Field Parameter; const TCHAR* Label; };
+        const FAdjuster Adjusters[]={{Field::Height,TEXT("Ride height (mm)")},{Field::Camber,TEXT("Camber  °")},
+            {Field::Toe,TEXT("Toe  °  (+ in)")},{Field::Collar,TEXT("Collar  mm")},{Field::Length,TEXT("Link  mm")}};
+        for (const auto& Adjuster:Adjusters)
         {
+            const int I=int(Adjuster.Parameter);
             auto Box=Row();
-            Box->AddSlot().VAlign(VAlign_Center).FillWidth(2.9)[SNew(STextBlock).Text(BoardLabel(Fields[I]))
+            Box->AddSlot().VAlign(VAlign_Center).FillWidth(2.9)[SNew(STextBlock).Text(BoardLabel(Adjuster.Label))
                 .Font(FCoreStyle::GetDefaultFontStyle("Bold",16))
                 .ColorAndOpacity_Lambda([this,I]{return FSlateColor(I==Tool?Amber:FLinearColor::White);})];
             Box->AddSlot().FillWidth(1.7)[SNew(SEditableTextBox).Text_Lambda([this,I]{
                 int Index=Axle*2+(Side==2);
                 auto Value=[&](int J){
                     const auto& A=Draft.suspension.corner[J];
+                    if (I==int(Field::Toe)) return Current.Toe(J);
                     return I==0?A.collar:I==1?A.length:I==2?Current.height[J]:Current.camber[J];
                 };
                 if (!Side && FMath::Abs(Value(Index)-Value(Index+1))>.005) return BoardLabel(TEXT("Mixed"));
@@ -317,7 +353,7 @@ public:
                     else Notice=TEXT("Enter a number and press Enter");
                 })];
             for (int Sign:{-1,1}) Button(Box,Sign<0?TEXT("−"):TEXT("+"),[this,I,Sign]{
-                Tool=I%2;
+                if (I!=int(Field::Toe)) Tool=I%2;
                 Change(Axle,Side,I,Sign*(I==1?.05:.1),true);
             });
         }
@@ -366,17 +402,18 @@ public:
                 .Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).SelectAllTextWhenFocused(true)
                 .Text_Lambda([F]{return BoardLabel(F.Value());})
                 .OnTextCommitted_Lambda([this,F](const FText& Value,ETextCommit::Type How){
-                    if (How!=ETextCommit::OnCleared && Value.ToString()!=F.Value()) ChangePower(F.Key,Value.ToString());
+                    if (How!=ETextCommit::OnCleared && (Value.ToString()!=F.Value() || (F.Corner>=0 && !Side && How==ETextCommit::OnEnter))) ChangePower(F.Key,Value.ToString(),!Side);
                 })];
-            if (F.Number) for (int Sign:{-1,1}) Button(Line,Sign<0?TEXT("−"):TEXT("+"),[this,F,Sign]{
-                double Start=*F.Number==-1 && F.Fallback>=-1?FMath::Max(F.Fallback,F.Min):*F.Number;
+            if (F.Number || F.Stud) for (int Sign:{-1,1}) Button(Line,Sign<0?TEXT("−"):TEXT("+"),[this,F,Sign]{
+                double Start=F.Stud?*F.Stud:*F.Number;
+                if (Start==-1 && F.Fallback>=-1) Start=FMath::Max(F.Fallback,F.Min);
                 if (Start==0 && F.Group()==EB74Group::Shocks)
                 {
                     const int End=F.Panel==EB74Panel::RearShock;
                     if (F.Number==&Draft.suspension.shocks[End].rate) Start=B74::AutoRate(2*End);
                 }
                 double Next=FMath::Clamp(Start+F.Step*Sign,F.Min,F.Max);
-                ChangePower(F.Key,FString::Printf(TEXT("%.15g"),Next));
+                ChangePower(F.Key,FString::Printf(TEXT("%.15g"),Next),!Side);
             });
         };
         auto FieldsForPage=B74Fields(Draft);
@@ -496,7 +533,7 @@ public:
         for (int I=0;I<4;++I) Text([this,I]{return Readout(I);},FLinearColor::White,14);
         Text([this]{
             const int I=2*Axle;
-            auto Range=B74::Limits(I,Draft.suspension.shocks[Axle]);
+            auto Range=B74::Limits(I,Draft.suspension.shocks[Axle],&Draft.suspension);
             return FString::Printf(TEXT("Left wheel · droop %.2f / bump %.2f mm"),Current.travel[I]-Range.low,Range.high-Current.travel[I]);
         },BoardMint,14);
         for (auto F:FieldsForPage) if (F.Group()==EB74Group::Shocks)
@@ -507,9 +544,94 @@ public:
             }));
             EditField(F,Line);
         }
+        Section(6);
+        Packages(6);
+        auto GeoPresets=Row();
+        for (bool Island:{false,true})
+            Button(GeoPresets,Island?TEXT("Island 2024"):TEXT("Fusion geometry"),[this,Island]{
+                if (Editor.IsValid()) Editor->PreviewGeometry(Island);
+            });
+        Button(Row(),TEXT("Set 11 mm ride · −2° camber · 0° front toe"),[this]{
+            if (Editor.IsValid()) Editor->MatchIslandAlignment();
+        });
+        auto GeoEnds=Row();
+        for (int I:{0,1}) Button(GeoEnds,I?TEXT("Rear"):TEXT("Front"),[this,I]{Axle=I;GeoTarget=nullptr;},[this,I]{return Axle==I;});
+        auto GeoSides=Row();
+        for (int I=0;I<3;++I) Button(GeoSides,Options[I],[this,I]{Side=I;},[this,I]{return Side==I;});
+        Text([this]{
+            const int L=2*Axle,R=L+1;
+            auto Summary=[&](const B74::Reading& Reading,const B74::SuspensionSetup& S){
+                const auto& P=Reading.pose;
+                auto Span=[&](int I){return (P.Wheel(I).center.x+P.Wheel(I+1).center.x)*.5;};
+                const double Track=P.Wheel(R).center.y-P.Wheel(L).center.y;
+                const double RC=(B74::Reaction(L,S,P.Wheel(L)).centerHeight+B74::Reaction(R,S,P.Wheel(R)).centerHeight)*.5;
+                FString Line=FString::Printf(TEXT("WB %.2f   Track %.2f mm\nRoll center %.2f mm   Toe %+.2f° / %+.2f°"),
+                    Span(0)-Span(2),Track,RC,Reading.Toe(L),Reading.Toe(R));
+                Line+=FString::Printf(TEXT("\nOuter shaft joint %.1f° / %.1f°"),
+                    B74::FittedShaft(L,S,P.Wheel(L)).JointDegrees(),B74::FittedShaft(R,S,P.Wheel(R)).JointDegrees());
+                if (!Axle)
+                {
+                    auto Caster=[&](int I){
+                        auto Axis=P.front[I].steer.axis;
+                        return std::atan2(-Axis.x,Axis.z)/B74::Rad;
+                    };
+                    Line+=FString::Printf(TEXT("\nCaster %.1f° / %.1f°"),Caster(0),Caster(1));
+                }
+                return Line;
+            };
+            return TEXT("Before · ")+Summary(Previous,Prior)+TEXT("\nNow · ")+Summary(Current,Draft.suspension);
+        },BoardMint,14);
+        for (int I:{0,1}) Text([this,I]{return Readout(2*Axle+I);},FLinearColor::White,14);
+        Text([]{return TEXT("Both shows left values and sets both sides. Positive toe points in. Positive inserts move out or up. Bar 0 off, ? stock. Enter arm drop and tower lift separately from part IDs. Joint angles and rates are estimates.");},Amber,14);
+        // Source part shortcuts from the same preset used for the complete
+        // build. Keep free text for hardware outside the reference catalog.
+        B74::Setup ReferenceCar;
+        ReferenceCar.suspension.IslandGeometry();
+        TMap<FString,FString> ReferenceParts;
+        for (const auto& Field:B74Fields(ReferenceCar))
+            if (Field.Group()==EB74Group::Geometry && Field.Label)
+                ReferenceParts.Add(Field.Key,Field.Value());
+        for (auto F:FieldsForPage)
+        {
+            if (F.Group()!=EB74Group::Geometry) continue;
+            auto Line=Row();
+            Line->SetVisibility(TAttribute<EVisibility>::CreateLambda([this,F]{
+                const bool Rear=F.Panel==EB74Panel::RearGeometry;
+                const bool Show=Axle==int(Rear) && (F.Corner<0 || F.Corner%2==int(Side==2));
+                return Show?EVisibility::Visible:EVisibility::Collapsed;
+            }));
+            GeometryRows.Add(F.Key,Line);
+            if (F.Flag)
+            {
+                Line->AddSlot().VAlign(VAlign_Center)[SNew(STextBlock).Text(BoardLabel(F.Caption()))];
+                for (auto Choice:F.Options)
+                    Button(Line,Choice.Name,[this,F,Choice]{ChangePower(F.Key,Choice.Name,!Side);},
+                        [F,Choice]{return F.Value()==Choice.Name;});
+            }
+            else
+            {
+                EditField(F,Line);
+                if (F.Label)
+                {
+                    const auto Part=ReferenceParts.FindRef(F.Key);
+                    const bool Shaft=F.Key.EndsWith(TEXT("axle type"));
+                    if (Shaft || Part!=TEXT("Kit"))
+                    {
+                        auto Choices=Row();
+                        Choices->SetVisibility(TAttribute<EVisibility>::CreateLambda([this,F]{
+                            return Axle==int(F.Panel==EB74Panel::RearGeometry)?EVisibility::Visible:EVisibility::Collapsed;
+                        }));
+                        for (auto Option:{FString(Shaft?TEXT("CVA"):TEXT("Kit")),Shaft?FString(TEXT("DCV")):Part})
+                            Button(Choices,Option,[this,F,Option]{ChangePower(F.Key,Option);},
+                                [F,Option]{return F.Value()==Option;});
+                    }
+                }
+            }
+        }
+        DriveSummary=Owner->Comparison->DriveReport();
+        Text([this]{return DriveSummary;},Amber,14);
         Section(5);
         Packages(5);
-        DriveSummary=Owner->Comparison->DriveReport();
         Text([this]{return DriveSummary;},Amber,14);
         Text([this]{return Draft.drivetrain.CenterDiff()?TEXT("Slipper · N/A"):TEXT("Center differential · N/A");},BoardMint,14);
         for (auto F:FieldsForPage)
@@ -557,7 +679,7 @@ public:
             if (ApplyPower(B74::FactoryAlignment(Draft)))
                 Notice=TEXT("Factory alignment in draft. Cancel to discard.");
         });
-        Text([]{return TEXT("Resets collars, camber links and front studs. Uses the outer horn. Starting a pass saves the draft.");},FLinearColor::White,14);
+        Text([]{return TEXT("Resets collars, camber link lengths, toe trim and front inner studs. Uses the outer horn. Keeps the remaining geometry. Starting a pass saves this draft.");},FLinearColor::White,14);
         Button(Row(),TEXT("Clear Comparison"),[this]{
             if (!Editor->Comparison->Clear()) Notice=TEXT("Could not clear saved comparison");
             else
@@ -579,14 +701,14 @@ public:
         Text([this]{return Editor.IsValid()?Editor->Comparison->Notes():FString();},Amber,14);
         Column=RootColumn;
         auto Exit=SNew(SHorizontalBox);
-        Button(Exit,TEXT("Cancel"),[this]{if (Editor.IsValid()) Editor->CloseBoard(false);});
+        Button(Exit,TEXT("Cancel"),[this]{if (Editor.IsValid()) Editor->CloseBoard(false);},{},.8f);
         const bool Ready=Owner->StartReady();
         if (!Owner->Stand)
             Button(Exit,TEXT("Save Setup"),[this]{
                 if (Editor.IsValid()) Editor->FinishBoard(ACarpetEditor::EBoardExit::Save);
             },[Ready]{return !Ready;});
         if (Ready || Owner->Stand)
-            Button(Exit,TEXT("Save & Drive"),[this]{if (Editor.IsValid()) Editor->CloseBoard(true);},[]{return true;});
+            Button(Exit,TEXT("Save & Drive"),[this]{if (Editor.IsValid()) Editor->CloseBoard(true);},[]{return true;},1.15f);
         ChildSlot.HAlign(HAlign_Left)[SNew(SBox).WidthOverride(BoardWidth)
             [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(BoardInk).Padding(15)
                 [
@@ -608,15 +730,15 @@ public:
         return FReply::Handled();
     }
 
-    struct FMarker { FVector2f Anchor,Screen; int Corner,Kind; };
+    struct FMarker { FVector2f Anchor,Screen; int Corner,Kind; const FB74GeometryTarget* Geometry=nullptr; };
     TArray<FMarker> Markers(const FGeometry& G) const
     {
         TArray<FMarker> Result;
         if (!PC.IsValid() || !Stage.IsValid()) return Result;
         int W,H;
         PC->GetViewportSize(W,H);
-        if (!W || !H || Page>=2) return Result;
-        struct FTarget { B74::Point Position; int Index,Kind; };
+        if (!W || !H || (Page>=2 && Page!=6)) return Result;
+        struct FTarget { B74::Point Position; int Index,Kind; const FB74GeometryTarget* Geometry=nullptr; };
         TArray<FTarget> Targets;
         if (Page==1)
         {
@@ -631,8 +753,23 @@ public:
         else
         for (int I=0;I<4;++I)
         {
-            auto Geo=B74::Suspension(I);
+            auto Geo=Draft.suspension.shocks[I/2].Anchors(I,Draft.suspension.Resolve(I));
             const auto& Wheel=Current.pose.Wheel(I);
+            if (Page==6)
+            {
+                if (I/2!=Axle) continue;
+                auto Mark=[&](B74::Point P,const FB74GeometryTarget& Target){Targets.Add({P,I,0,&Target});};
+                Mark(Draft.suspension.Mount(I),InnerLink[Axle]);
+                Mark(Wheel.Carrier(Geo.upper),OuterLink);
+                Mark(Geo.hinge+Geo.pin*20,ArmBlocks[Axle][0]);
+                Mark(Geo.hinge-Geo.pin*20,ArmBlocks[Axle][1]);
+                if (I<2)
+                {
+                    Mark(Wheel.inner,RackBall);
+                    Mark(Wheel.Hub(Draft.suspension.PlateBall(I)),PlateBall);
+                }
+                continue;
+            }
             auto Collar=Geo.top+(Wheel.arm.Move(Geo.foot)-Geo.top).Unit()*
                 ((I<2?21.4:21.3)+Draft.suspension.corner[I].collar);
             auto Rod=(Draft.suspension.Mount(I)+Wheel.Carrier(Geo.upper))*.5;
@@ -673,7 +810,7 @@ public:
                             TryPosition({Other.Screen.X+Offset,Center.Y});
                             TryPosition({Center.X,Other.Screen.Y+Offset});
                         }
-                Result.Add({Anchor,Screen,Target.Index,Target.Kind});
+                Result.Add({Anchor,Screen,Target.Index,Target.Kind,Target.Geometry});
         }
         return Result;
     }
@@ -687,7 +824,12 @@ public:
                 Axle==M.Corner/2 && (!Side || Side==1+M.Corner%2) && Tool==M.Kind;
             FString Letter=Page==1?PowerMarker(EB74Panel(M.Kind),M.Corner):
                 (M.Kind==0?TEXT("C"):M.Kind==1?TEXT("L"):TEXT("S"));
-            FLinearColor C=Active?Amber:M.Kind?BoardMint:FLinearColor(.27f,.74f,1);
+            if (M.Geometry)
+            {
+                Letter=M.Geometry->Letter;
+                Active=Side==M.Corner%2+1 && GeoTarget==M.Geometry;
+            }
+            FLinearColor C=Active?Amber:(M.Kind || M.Geometry)?BoardMint:FLinearColor(.27f,.74f,1);
             if ((M.Screen-M.Anchor).Size()>MarkerRadius)
             {
                 const TArray<FVector2f> Line{M.Anchor,M.Screen};
@@ -733,6 +875,16 @@ public:
                 }
                 Axle=M.Corner/2;
                 Side=1+M.Corner%2;
+                if (M.Geometry)
+                {
+                    GeoTarget=M.Geometry;
+                    Turning=false;
+                    Notice=FString(CornerNames[M.Corner])+TEXT(" · ")+GeoTarget->Label;
+                    const auto Key=FString(CornerNames[M.Corner])+TEXT(" ")+GeoTarget->Field;
+                    if (auto Widget=GeometryRows.FindRef(Key).Pin())
+                        Scroll->ScrollDescendantIntoView(Widget,true,EDescendantScrollDestination::Center);
+                    continue;
+                }
                 Tool=M.Kind;
             }
         return FReply::Handled().CaptureMouse(SharedThis(this));
@@ -895,9 +1047,9 @@ TArray<double> ACarpetEditor::BoardReadings() const
             Result.Append({A.collar,A.length,Board->Current.height[I],Board->Current.camber[I],
                 Board->Previous.height[I],Board->Previous.camber[I]});
         }
-    }
-    if (Board)
         for (const auto& M:Board->Draft.suspension.front) Result.Append({double(M.hole),double(M.washers)});
+        for (int I=0;I<4;++I) Result.Add(Board->Current.Toe(I));
+    }
     return Result;
 }
 
@@ -914,11 +1066,47 @@ void ACarpetEditor::ShowComparison()
     if (OpenBoard()) Board->SelectPage(2);
 }
 
+bool ACarpetEditor::PreviewGeometry(bool bIsland)
+{
+    if (!Board) return false;
+    if (Board->Page!=6) Board->SelectPage(6);
+    auto Candidate=Board->Draft;
+    if (bIsland)
+    {
+        Candidate.suspension.IslandGeometry();
+        B74::Reading Settled;
+        if (!B74::Adjust(Candidate,Settled,0,0,B74::Field::Toe,0))
+        {
+            Board->Notice=TEXT("Cannot set Island toe · Check ride height and camber");
+            return false;
+        }
+    }
+    else Candidate.suspension.ResetGeometry();
+    if (!Board->ApplyPower(Candidate)) return false;
+    Board->Notice=TEXT("Draft · Check ride height and camber");
+    return true;
+}
+
+bool ACarpetEditor::MatchIslandAlignment()
+{
+    if (!Board) return false;
+    auto Candidate=Board->Draft;
+    if (!B74::MatchIslandAlignment(Candidate))
+    {
+        Board->Notice=TEXT("Cannot match alignment · Check mounts and travel");
+        return false;
+    }
+    if (!Board->ApplyPower(Candidate)) return false;
+    Board->Notice=TEXT("Draft · 11 mm ride · −2° camber · 0° front toe");
+    return true;
+}
+
 bool ACarpetEditor::PackageSet(int32 Page,int32 Index,bool bSave)
 {
-    if (!Board || (Page!=4 && Page!=5)) return false;
+    const auto* Entry=Algo::FindBy(HardwarePages,Page,&FB74Page::Index);
+    if (!Board || !Entry) return false;
     auto Candidate=Board->Draft;
-    const bool OK=B74Package(Page==4?EB74Group::Shocks:EB74Group::Drive,Index,bSave,Candidate) && (bSave || Board->ApplyPower(Candidate));
+    const bool OK=B74Package(Entry->Group,Index,bSave,Candidate) && (bSave || Board->ApplyPower(Candidate));
     Board->Notice=OK?(bSave?TEXT("Package saved"):TEXT("Loaded into draft")):TEXT("Package unavailable or invalid");
     return OK;
 }
@@ -940,9 +1128,16 @@ bool ACarpetEditor::ChangePower(const FString& Name,const FString& Value)
         for (const auto& Field:B74Fields(Board->Draft))
             if (Field.Key==Name)
             {
-                const int Page=Field.Group()==EB74Group::Drive?5:Field.Group()==EB74Group::Shocks?4:Field.Group()==EB74Group::Tires?3:1;
+                const auto* Entry=Algo::FindBy(HardwarePages,Field.Group(),&FB74Page::Group);
+                if (!Entry) return false;
+                const int Page=Entry->Index;
                 if (Page==4) Board->Axle=Field.Panel==EB74Panel::RearShock;
                 if (Board->Page!=Page) Board->SelectPage(Page);
+                if (Page==6)
+                {
+                    Board->Axle=Field.Panel==EB74Panel::RearGeometry;
+                    Board->Side=Field.Corner<0?0:1+Field.Corner%2;
+                }
                 if (Page==3) Board->Axle=Field.Panel==EB74Panel::RearTires;
                 break;
             }
@@ -951,5 +1146,8 @@ bool ACarpetEditor::ChangePower(const FString& Name,const FString& Value)
 
 FString ACarpetEditor::PowerValue(const FString& Name) const
 {
-    return Board?B74Snapshot(Board->Draft).FindRef(Name):FString();
+    if (!Board) return {};
+    for (const auto& Field:B74Fields(Board->Draft))
+        if (Field.Stud && Field.Key==Name) return Field.Value();
+    return B74Snapshot(Board->Draft).FindRef(Name);
 }

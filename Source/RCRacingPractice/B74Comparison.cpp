@@ -134,10 +134,10 @@ FString UB74Comparison::Notes() const
         Notes+=TEXT("Grip changed\n");
     TArray<FString> Differences;
     // Pre-tire power passes always ran the factory carpet assemblies.
-    auto PriorSettings=Previous.Settings;
+    auto PriorSettings=B74ComparisonFields(Previous.Settings);
     RestoreFactoryTires(PriorSettings);
     RestoreStockPackages(PriorSettings);
-    for (const auto& Pair:Current.Settings)
+    for (const auto& Pair:B74ComparisonFields(Current.Settings))
     {
         if (Pair.Key.StartsWith(TEXT("Tile "))) continue;
         auto Old=B74HardwareValue(Pair.Key,PriorSettings.FindRef(Pair.Key));
@@ -203,10 +203,11 @@ FString UB74Comparison::DriveReport() const
     auto Format=[](double X){return X<0?FString(TEXT("—")):FString::Printf(TEXT("%.5g"),X);};
     for (int I=0;I<B74::DriveStats::Count;++I)
         Result+=FString::Printf(TEXT("\n%s  %s / %s"),Labels[I],HasPrior?*Format(LastCorner.Drive[I]):TEXT("—"),*Format(Corner.Drive[I]));
-    for (const auto& Pair:Corner.Settings)
+    const auto Prior=B74ComparisonFields(LastCorner.Settings);
+    for (const auto& Pair:B74ComparisonFields(Corner.Settings))
         if (Pair.Key.Contains(TEXT("diff oil")) || Pair.Key==TEXT("Center drive") ||
-            (HasPrior && Pair.Value!=LastCorner.Settings.FindRef(Pair.Key)))
-            Result+=TEXT("\n")+Pair.Key+TEXT("  ")+LastCorner.Settings.FindRef(Pair.Key)+TEXT(" / ")+Pair.Value;
+            (HasPrior && Pair.Value!=Prior.FindRef(Pair.Key)))
+            Result+=TEXT("\n")+Pair.Key+TEXT("  ")+Prior.FindRef(Pair.Key)+TEXT(" / ")+Pair.Value;
     return Result;
 }
 

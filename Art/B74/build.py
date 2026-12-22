@@ -8,6 +8,7 @@ from mathutils import Vector, Matrix
 root=Path(__file__).resolve().parent
 sys.path.insert(0,str(root))
 from cad import create_cad,to_blender,parts
+from geometry_groups import GEOMETRY_GROUPS
 from wheels import create_wheels
 from electronics import create_electronics
 from finish import FINISH
@@ -208,10 +209,11 @@ steering={'Chassis','Hub_FL','Hub_FR','Caster_FL','Caster_FR','Horn','HornBall',
           'ServoLink','CrankL','CrankR','Rack'}
 for lod in (3,2,1,0):
     by_group=defaultdict(list)
-    create_cad(add,lod)
+    create_cad(add,lod,articulated=True)
     create_wheels(add,lod)
     create_electronics(add,lod)
     for g,pieces in sorted(by_group.items()):
+        if '--geometry' in sys.argv and g not in GEOMETRY_GROUPS:continue
         if '--power' in sys.argv and g not in {'Chassis','Battery','Electronics','PackLeads'}:continue
         if '--studs' in sys.argv and g not in {'Chassis','Stud_FL','Stud_FR','Nut_FL','Nut_FR','Spacer'}:continue
         if '--collars' in sys.argv and not g.startswith(('Collar_', 'Shock_')):continue
@@ -221,8 +223,14 @@ for lod in (3,2,1,0):
     print('LOD',lod,len(by_group),flush=True)
 if report:
     report={g:v[::-1] for g,v in report.items()}
-    if any(flag in sys.argv for flag in ('--steering','--horn-only','--collars','--studs','--power')):
+    if '--geometry' in sys.argv:assert report.keys()==GEOMETRY_GROUPS
+    if any(flag in sys.argv for flag in ('--steering','--horn-only','--collars','--studs','--power','--geometry')):
         report={**json.loads((root/'triangles.json').read_text()),**report}
     (root/'triangles.json').write_text(json.dumps(report,indent=2),newline='\n')
     print('ACTIVE CUSTOM TRIANGLES', [sum(v[l] for g,v in report.items() if 'Stock' not in g and g!='Spacer' and len(v)>l) for l in range(4)])
-if not any(flag in sys.argv for flag in ('--collars','--studs','--power')):master()
+if not any(flag in sys.argv for flag in ('--collars','--studs','--power','--geometry')):
+    by_group=defaultdict(list)
+    create_cad(add,0)
+    create_wheels(add,0)
+    create_electronics(add,0)
+    master()
