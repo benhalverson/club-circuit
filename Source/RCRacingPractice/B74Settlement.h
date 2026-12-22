@@ -103,6 +103,13 @@ inline double Spring(int i,double travel,double collar,const Shock& s,const Susp
 }
 
 inline Point Axle(const Upright& u) { return u.steer.Vector(u.camber.Vector(Y)); }
+// Height of the tread above a flat, horizontal floor. Project the nominal
+// radius rather than using the bottom of the hub or the trace end point.
+inline double WheelBottomMM(const Upright& u,Point worldUp,double chassisHeightMM)
+{
+    return chassisHeightMM+u.center.Dot(worldUp)-32.5*Axle(u).Cross(worldUp).Length();
+}
+
 inline Point Contact(const Upright& u,Point normal=Z)
 {
     Point axis=Axle(u);

@@ -428,7 +428,10 @@ void UB74PresentationComponent::FCorner::Update(const FTransform& WheelPose,int 
     const FQuat Bone=WheelPose.GetRotation();
     const FVector Axis=Bone.GetAxisY();
     const FQuat Spin=Solved ? Steer*FQuat(FVector::UpVector,-FMath::Atan2(-Axis.X,Axis.Y))*Bone : Bone;
-    Wheel->SetRelativeTransform(Pivot(Center,Center+Travel,Spin));
+    // A scene component stores the relative rotation as an FRotator.
+    // Near ±90° pitch that conversion snaps the spinning wheel upright.
+    // Pivot around the hub using the same rotation the component will show.
+    Wheel->SetRelativeTransform(Pivot(Center,Center+Travel,Spin.Rotator().Quaternion()));
     // Hex and axle adjustments move the wheel within the upright. Transform
     // the authored hub from its own attachment points, not the tire center.
     const FTransform Upright=Solved?FTransform(Steer,Cm(Solved->Hub({}))):Pivot(Center,Center+Travel,Steer);

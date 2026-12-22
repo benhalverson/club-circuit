@@ -40,6 +40,9 @@ struct FJumpStep
     UPROPERTY(BlueprintReadOnly, Category="Suspension") double Roll = 0;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> TravelMM;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> LoadN;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> WheelBottomMM;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> EffectiveGrip;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") bool bSuspensionFitted = false;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") FBarStep FrontBar;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") FBarStep RearBar;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> CamberDegrees;
@@ -72,6 +75,7 @@ class UBuggyDrive : public UActorComponent
 public:
     UBuggyDrive();
     UFUNCTION(BlueprintPure, Category="Setup") TArray<double> DriveMetrics() const;
+    UFUNCTION(BlueprintPure, Category="Setup") TMap<FString,FString> AppliedSetupSnapshot() const;
     B74::Landing LandingResult() const;
     B74::Setup AppliedSetup() const;
     void StartPass(B74::TestMode Mode);

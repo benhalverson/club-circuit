@@ -8,6 +8,7 @@
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "PhysicsEngine/BodyInstance.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/Pawn.h"
@@ -50,6 +51,11 @@ B74::Setup UBuggyDrive::AppliedSetup() const
 {
     FScopeLock Guard(&Bridge->Lock);
     return Bridge->Settings;
+}
+
+TMap<FString,FString> UBuggyDrive::AppliedSetupSnapshot() const
+{
+    return Bridge ? B74Snapshot(AppliedSetup()) : TMap<FString,FString>{};
 }
 
 void UBuggyDrive::StartPass(B74::TestMode Mode)
@@ -273,14 +279,22 @@ namespace
                 // may drain Pending between ApplyInput and ProcessSteering.
                 auto& Sample=InProgress;
                 Sample.Roll=VehicleState.VehicleWorldTransform.Rotator().Roll;
+                Sample.bSuspensionFitted=FitOK;
+                const auto Up=VehicleState.VehicleWorldTransform.InverseTransformVectorNoScale(FVector::UpVector);
                 for (int I=0;I<4;++I)
                 {
                     const auto& W=Model.pose.Wheel(I);
+                    Sample.WheelBottomMM.Add(B74::WheelBottomMM(W,{Up.X,Up.Y,Up.Z},Sample.Position.Z*10.));
                     Sample.TravelMM.Add(W.travel.z);
                     Sample.LoadN.Add(.01*PVehicle->Wheels[I].GetWheelLoadForce());
                     Sample.CamberDegrees.Add((I%2?-1:1)*FMath::Asin(B74::Axle(W).z)/B74::Rad);
                     Sample.RollCenterMM.Add(B74::Reaction(I,Settings.suspension,W).centerHeight);
                     const auto& Wheel=PVehicle->Wheels[I];
+                    // Chaos refreshes the surface coefficient from this trace
+                    // when applying friction, after this sample is recorded.
+                    const auto* Material=WheelState.TraceResult[I].PhysMaterial.Get();
+                    const float Surface=Material?Material->Friction:Wheel.GetSurfaceFriction();
+                    Sample.EffectiveGrip.Add(Wheel.InContact()?Surface*Wheel.FrictionMultiplier:0.f);
                     float Slip=0;
                     if (WheelState.TraceResult[I].bBlockingHit)
                     {
