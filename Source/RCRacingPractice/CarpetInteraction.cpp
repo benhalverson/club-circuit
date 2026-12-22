@@ -49,7 +49,11 @@ FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
     if (E.IsControlDown() && E.GetKey() == EKeys::Z) Editor->Undo();
     else if (E.IsControlDown() && E.GetKey() == EKeys::Y) Editor->Redo();
     else if (E.IsControlDown() && E.GetKey() == EKeys::S) Editor->SaveLayout(TEXT(""));
-    else if (bTiming && E.GetKey() == EKeys::Delete) Editor->DeleteTimingLoop();
+    else if (bTiming && E.GetKey() == EKeys::Delete)
+    {
+        if (bSectors) Editor->DeleteSectorLine(Selected);
+        else Editor->DeleteTimingLoop();
+    }
     else if (bSection && E.GetKey() == EKeys::Delete && Editor->Layout.Sketch.bHasSection)
     {
         Editor->BeginEdit();
@@ -59,7 +63,12 @@ FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
     }
     else if (bTiming && E.GetKey() == EKeys::R && Editor->TimingLoop)
     {
-        if (!E.IsRepeat()) Editor->PlaceTimingLoop(Editor->TimingLoop->Center, !Editor->Layout.Sketch.bReverseLoop);
+        if (!E.IsRepeat())
+        {
+            Editor->BeginEdit();
+            Editor->Layout.Sketch.bReverseLoop = !Editor->Layout.Sketch.bReverseLoop;
+            Editor->Rebuild();
+        }
     }
     else if (E.GetKey() == EKeys::Delete && Selected != INDEX_NONE)
     {
@@ -88,10 +97,34 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
             Drag = EDrag::Section;
             return FReply::Handled().SetUserFocus(AsShared()).CaptureMouse(AsShared());
         }
+        if (bSectors)
+        {
+            Selected = INDEX_NONE;
+            double Best = HandleRadius(G, Editor->ViewWidth);
+            if (Editor->TimingLoop)
+                for (const auto& Split : Editor->TimingLoop->Sectors)
+                {
+                    const auto Closest = FMath::ClosestPointOnSegment2D(Cursor, Split.Line.Left, Split.Line.Right);
+                    const double Distance = FVector2D::Distance(Cursor, Closest);
+                    if (Distance < Best) { Best = Distance; Selected = Split.EditorIndex; }
+                }
+            if (Selected == INDEX_NONE)
+            {
+                Selected = Editor->PlaceSectorLine(Cursor);
+                if (Selected == INDEX_NONE)
+                {
+                    Editor->Notice = TEXT("Place the loop first, then choose a clear part of the lane");
+                    return FReply::Handled().SetUserFocus(AsShared());
+                }
+                bChanged = true;
+            }
+            Drag = EDrag::Handle;
+            return FReply::Handled().SetUserFocus(AsShared()).CaptureMouse(AsShared());
+        }
         if (bTiming)
         {
             if (!Editor->PlaceTimingLoop(Cursor, Editor->Layout.Sketch.bReverseLoop))
-                Editor->Notice = TEXT("Choose a valid closed lane");
+                Editor->Notice = TEXT("Choose a closed lane clear of other timing lines");
             return FReply::Handled().SetUserFocus(AsShared());
         }
         if (bJumps)
@@ -225,6 +258,16 @@ FReply SCarpetOverlay::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
     }
     if (Drag == EDrag::Approach && JumpSelected() && !Cursor.Equals(Grab, .01))
         Editor->AimApproach(Selected, FVector(Cursor - Grab, 0).Rotation().Yaw);
+    if (Drag == EDrag::Handle && bSectors)
+    {
+        if (!Cursor.Equals(Grab,.01) && Editor->Layout.Sketch.SectorKeys.IsValidIndex(Selected) &&
+            Editor->SetTimingLine(Cursor, Editor->Layout.Sketch.bReverseLoop, Selected, !bChanged))
+        {
+            Grab = Cursor;
+            bChanged = true;
+        }
+        return FReply::Handled();
+    }
     if (Drag == EDrag::Handle && bJumps)
     {
         if (JumpSelected() && !Editor->Layout.Jumps[Selected].Position.Equals(Cursor + Grab, .01))
@@ -389,6 +432,23 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
             const FLinearColor Ink(1.f,.36f,.86f);
             Line({Gate.Line.Left,Gate.Line.Right}, Ink, 4);
             Line({Gate.Center,Tip,Tip-Dir*18+Side*14,Tip,Tip-Dir*18-Side*14}, Ink, 3);
+            for (int32 I=0; I<Gate.Sectors.Num(); ++I)
+            {
+                const auto& Split = Gate.Sectors[I];
+                const FLinearColor Color = bSectors && Selected == Split.EditorIndex ?
+                    FLinearColor::Yellow : FLinearColor(.38f,1.f,.84f);
+                Line({Split.Line.Left,Split.Line.Right}, Color, 3);
+                const auto Label = FString::Printf(TEXT("S%d"),I+1);
+                const FVector2f HalfLabel(5.f*Label.Len(),10.f), Padding(4,3);
+                const auto TopLeft = Screen(Split.Center)-HalfLabel;
+                // Slate can batch boxes before lines on a shared layer.
+                FSlateDrawElement::MakeBox(Out, Layer+1, G.ToPaintGeometry((HalfLabel+Padding)*2.f,
+                    FSlateLayoutTransform(TopLeft-Padding)), FCoreStyle::Get().GetBrush("WhiteBrush"),
+                    ESlateDrawEffect::None, FLinearColor::Black);
+                FSlateDrawElement::MakeText(Out, Layer+2, G.ToPaintGeometry(HalfLabel*2.f,
+                    FSlateLayoutTransform(TopLeft)), Label, FCoreStyle::GetDefaultFontStyle("Bold",12),
+                    ESlateDrawEffect::None, Color);
+            }
         }
         if (Layout.Sketch.bHasStart)
         {
@@ -401,7 +461,7 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
             const FVector2D Tip = P + Dir * 38;
             Line({P, Tip, Tip - Dir*9 + Side*7, Tip, Tip - Dir*9 - Side*7}, Color, 2);
         }
-        ++Layer;
+        Layer += 3;
         for (FVector2D P : Geometry.Conflicts)
         {
             const FVector2D A = FVector2D(8, 8) / Scale, B = FVector2D(8, -8) / Scale;

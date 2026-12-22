@@ -195,6 +195,11 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             SNew(SHorizontalBox).Visibility_Lambda([this] {
                 return Editor.IsValid() && !Editor->Preview && bTiming ? EVisibility::Visible : EVisibility::Collapsed;
             })
+            + SHorizontalBox::Slot().AutoWidth().Padding(12,0)[ Button(TEXT("Sector lines"), [this] {
+                ResetSelection();
+                bSectors = !bSectors;
+            }, TAttribute<bool>::CreateLambda([this] { return Editor.IsValid() && (bSectors || Editor->HasTimingLoop()); }),
+                TAttribute<FSlateColor>::CreateLambda([this] { return FSlateColor(bSectors ? Mint : FLinearColor::White); })) ]
             + SHorizontalBox::Slot().AutoWidth()[ Button(TEXT("− 0.5 s"), [this] { Editor->SetMarshalDelay(Editor->Delay-.5); }) ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10,0)
             [ SNew(STextBlock).Text_Lambda([this] { return Editor.IsValid() ?
@@ -309,7 +314,8 @@ FText SCarpetOverlay::ToolHint() const
         TEXT("Apply replaces rails and keeps dots. Cancel discards preview edits.") :
         TEXT("Drag to snap, swap a piece or try Connect joints. If the catalog cannot fit, cancel and revise the edges."));
     if (bSection) return Text(TEXT("Click to mark the approach and drag to aim. Test section starts untimed practice. Delete removes the mark."));
-    if (bTiming) return Text(TEXT("Closed circuit · Click inside the lane to place or move the loop. R reverses the arrow. Delete removes it."));
+    if (bSectors) return Text(TEXT("Click in the lane to add a split. Drag a line to move it. Delete removes the selected split. R reverses the order."));
+    if (bTiming) return Text(TEXT("Click in a closed lane to place or move the loop. R reverses direction. Delete removes the loop and splits."));
     if (bSettingApproach) return Text(TEXT("Click the saved start for this jump and drag to aim the buggy."));
     if (bJumps) return Text(TEXT("Click to place a double. Drag to move. Double-click to edit the side profile. Delete removes the selection."));
     if (EditingBarriers()) return Text(TEXT("Click to add, drag to move or press Delete to remove. Choose a type to swap. Enter yaw and press Enter to rotate."));
@@ -372,7 +378,8 @@ void SCarpetOverlay::DrawingGuide()
         TEXT("Fix any red crosses. Select Start pose, then click inside the lane and drag to aim the buggy. ")
         TEXT("Choose Drive for the driver’s stand, even on an open section. Press E to return and Ctrl+S to save."));
     Section(TEXT("Time a practice run"),
-        TEXT("Close the circuit. Select Timing loop and click inside the lane. R reverses direction and Delete removes timing. ")
+        TEXT("Close the circuit. Select Timing loop and click inside the lane. Choose Sector lines to add splits. ")
+        TEXT("Cross the numbered lines in order. Missing a split invalidates the lap. R reverses direction. ")
         TEXT("Drive the out-lap, then cross the stripe in the arrow direction to start lap one. E ends the run and saves completed laps."));
     Section(TEXT("Recover or retry"),
         TEXT("Set the marshal delay under Timing loop. During a timed run choose Marshal, then release the controls. Timing continues. ")
@@ -568,6 +575,7 @@ void SCarpetOverlay::ResetSelection(bool bResetTool)
     if (bResetTool)
     {
         bTiming = false;
+        bSectors = false;
         bSection = false;
         BarrierMode = EBarrierMode::None;
         bJumps = false;

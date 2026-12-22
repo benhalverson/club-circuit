@@ -17,6 +17,7 @@ namespace Practice
         double top5 = 0, top10 = 0, top15 = 0;
         double deviation = 0;
         double consistency = 0;
+        std::vector<double> bestSectors;
     };
 
     template<class LapList>
@@ -33,6 +34,13 @@ namespace Practice
                 continue;
             }
             times.push_back(lap.Duration);
+            std::size_t index = 0;
+            for (double sector : lap.SectorTimes)
+            {
+                if (index == result.bestSectors.size()) result.bestSectors.push_back(sector);
+                else result.bestSectors[index] = std::min(result.bestSectors[index], sector);
+                ++index;
+            }
             if (++streak >= 3)
             {
                 const double total = std::accumulate(times.end()-3, times.end(), 0.);

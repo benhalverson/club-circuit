@@ -185,14 +185,17 @@ void ACarpetEditor::Rebuild()
     Paint->ClearInstances();
     TimingLoop = FTimingLoop::Resolve(Layout.Sketch, Geometry);
     if (Layout.Sketch.bClosed && Layout.Sketch.bTimingLoop && !TimingLoop && Geometry.Problem.IsEmpty())
-        Geometry.Problem = TEXT("Move the timing loop to a clear part of the lane or remove it.");
+        Geometry.Problem = TEXT("Timing lines must span the lane without crossing. Undo or delete the timing loop.");
     Paint->SetVisibility(!Layout.bNorCalWallRides || TimingLoop.IsSet());
     if (TimingLoop)
     {
-        const auto& Line = TimingLoop->Line;
-        const FVector Delta(Line.Right-Line.Left, 0);
-        Paint->AddInstance(FTransform(Delta.Rotation(), FVector((Line.Left+Line.Right)*.5, .22),
-            FVector(Delta.Size()/100., .09, .002)));
+        auto Stripe = [&](const FCarpetSection& Line, double Width) {
+            const FVector Delta(Line.Right-Line.Left, 0);
+            Paint->AddInstance(FTransform(Delta.Rotation(), FVector((Line.Left+Line.Right)*.5, .22),
+                FVector(Delta.Size()/100., Width, .002)));
+        };
+        Stripe(TimingLoop->Line, .09);
+        for (const auto& Split : TimingLoop->Sectors) Stripe(Split.Line, .04);
     }
     if (!Layout.bNorCalWallRides)
     {
@@ -479,15 +482,43 @@ bool ACarpetEditor::SetLapRange(double Minimum, double Maximum)
 
 bool ACarpetEditor::PlaceTimingLoop(FVector2D Position, bool bReverse)
 {
+    return SetTimingLine(Position, bReverse, INDEX_NONE, true);
+}
+
+int32 ACarpetEditor::PlaceSectorLine(FVector2D Position)
+{
+    const int32 Index = SectorLineCount();
+    return SetTimingLine(Position, Layout.Sketch.bReverseLoop, Index, true) ? Index : INDEX_NONE;
+}
+
+bool ACarpetEditor::SetTimingLine(FVector2D Position, bool bReverse, int32 Sector, bool bBegin)
+{
     if (Stand || Preview || Position.ContainsNaN() || !Layout.Sketch.bClosed ||
         !Geometry.Problem.IsEmpty() || !Geometry.InLane(Position, true)) return false;
-    double Distance;
-    const double Key = Geometry.Paths[0].NearestKey(Position, Distance);
-    if (!Geometry.Measure(Key)) return false;
+    auto Candidate = Layout.Sketch;
+    const double Key = FPracticeCourse{Layout,Geometry}.NearestKey(Position);
+    if (Sector == INDEX_NONE)
+    {
+        Candidate.bTimingLoop = true;
+        Candidate.bReverseLoop = bReverse;
+        Candidate.LoopKey = Key;
+    }
+    else if (Sector == SectorLineCount()) Candidate.SectorKeys.Add(Key);
+    else if (Candidate.SectorKeys.IsValidIndex(Sector)) Candidate.SectorKeys[Sector] = Key;
+    else return false;
+    if (!FTimingLoop::Resolve(Candidate, Geometry)) return false;
+    if (bBegin) BeginEdit();
+    Layout.Sketch = MoveTemp(Candidate);
+    Rebuild();
+    return true;
+}
+
+bool ACarpetEditor::DeleteSectorLine(int32 Index)
+{
+    if (Stand || Preview || !Layout.Sketch.SectorKeys.IsValidIndex(Index)) return false;
     BeginEdit();
-    Layout.Sketch.bTimingLoop = true;
-    Layout.Sketch.bReverseLoop = bReverse;
-    Layout.Sketch.LoopKey = Key;
+    Layout.Sketch.SectorKeys.RemoveAt(Index);
+    if (Overlay) Overlay->ResetSelection();
     Rebuild();
     return true;
 }
@@ -497,6 +528,7 @@ void ACarpetEditor::DeleteTimingLoop()
     if (Stand || Preview || !Layout.Sketch.bTimingLoop) return;
     BeginEdit();
     Layout.Sketch.ClearLoop();
+    if (Overlay) Overlay->ResetSelection();
     Rebuild();
 }
 

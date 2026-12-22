@@ -200,8 +200,13 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
         Build();
         G.InsertEdge(S, ECarpetPath::Left, End ? 1.5 : .5, {-S.Start.X, -121.92});
         G.InsertEdge(S, ECarpetPath::Right, End ? .5 : 1.5, {S.Start.X, 140});
+        S.bTimingLoop = true;
+        S.LoopKey = End ? .25 : 1.25;
+        S.SectorKeys = {.5,1.5};
         S.RemoveCenter(End);
         Build();
+        TestTrue(TEXT("Open endpoint removal keeps the surviving split"),
+            S.LoopKey == .25 && S.SectorKeys.Num() == 1 && S.SectorKeys[0] == .5);
         TestTrue(TEXT("End deletion removes only the discarded segment's controls"),
             S.Left.Num() == 2 && S.Right.Num() == 3 && S.Right[1].Key == .5 && G.CanDrive());
     }
@@ -389,6 +394,38 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     Tool->CancelPreview();
     TestTrue(TEXT("Committed rails and dots protected"), Tool->Layout.Barriers.Num() == Committed.Num() &&
         Tool->Layout.Barriers[0].Id == RailId && Tool->Layout.Barriers.Last().Id == Committed.Last().Id);
+    Tool->LoadDemo();
+    Tool->ViewWidth = 3200;
+    UI.bTiming = true;
+    Click({-175,225});
+    if (!TestTrue(TEXT("Place timing stripe"), Tool->HasTimingLoop())) return false;
+    UI.bSectors = true;
+    Click({-280,225});
+    Click({0,-225});
+    if (!TestEqual(TEXT("Place sector lines"), Tool->SectorLineCount(), 2)) return false;
+    TestTrue(TEXT("Reject duplicate line and loop on split"),
+        Tool->PlaceSectorLine({0,-450}) == INDEX_NONE && !Tool->PlaceTimingLoop({0,-450},false));
+    const auto Original = S.SectorKeys;
+    Drag({-280,225},{-325,225});
+    TestTrue(TEXT("Dragging changes just the chosen split"),
+        S.SectorKeys[0] != Original[0] && S.SectorKeys[1] == Original[1]);
+    Tool->Undo();
+    TestTrue(TEXT("One undo restores the drag"),S.SectorKeys == Original);
+    Tool->Redo();
+    UI.OnKeyDown(View,FKeyEvent(EKeys::R,FModifierKeysState(),0,false,0,0));
+    TestTrue(TEXT("R renumbers the splits"),Tool->TimingLoop && Tool->TimingLoop->Sectors.Num()==2 &&
+        Tool->TimingLoop->Sectors[0].EditorIndex == 1 && S.bReverseLoop);
+    Click({0,-225});
+    UI.OnKeyDown(View,FKeyEvent(EKeys::Delete,FModifierKeysState(),0,false,0,0));
+    TestTrue(TEXT("Delete only the selected split"),Tool->HasTimingLoop() && Tool->SectorLineCount()==1);
+    Tool->ToggleLoop();
+    TestTrue(TEXT("Open circuit keeps dormant split"),!Tool->HasTimingLoop() && Tool->SectorLineCount()==1);
+    Tool->ToggleLoop();
+    TestTrue(TEXT("Reclosing restores timing"),Tool->HasTimingLoop() && Tool->SectorLineCount()==1);
+    Tool->DeleteTimingLoop();
+    TestTrue(TEXT("Deleting the loop removes timing"),!Tool->HasTimingLoop() && Tool->SectorLineCount()==0);
+    Tool->Undo();
+    TestTrue(TEXT("Undo restores timing and sector"),Tool->HasTimingLoop() && Tool->SectorLineCount()==1);
     Tool->Overlay.Reset();
     World->DestroyWorld(false);
     return true;
