@@ -12,6 +12,19 @@
 class UEnhancedInputLocalPlayerSubsystem;
 class UInputMappingContext;
 
+// Signed transfer adds load to the left wheel. All forces are in newtons.
+USTRUCT(BlueprintType)
+struct FBarStep
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") float LeftBeforeN = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") float RightBeforeN = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") float RequestedN = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") float AppliedN = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") bool bLimited = false;
+};
+
 // Contact and rigid-body state at the start of one vehicle physics step.
 USTRUCT(BlueprintType)
 struct FJumpStep
@@ -27,6 +40,8 @@ struct FJumpStep
     UPROPERTY(BlueprintReadOnly, Category="Suspension") double Roll = 0;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> TravelMM;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> LoadN;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") FBarStep FrontBar;
+    UPROPERTY(BlueprintReadOnly, Category="Suspension") FBarStep RearBar;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> CamberDegrees;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") TArray<float> RollCenterMM;
     UPROPERTY(BlueprintReadOnly, Category="Suspension") double LateralG = 0;

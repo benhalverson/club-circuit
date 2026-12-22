@@ -177,7 +177,9 @@ Toe is positive inward on either side. Use **Suspension → Toe** to target a me
 
 The 0.5 mm insert pitch, 40 mm block span, unmeasured hole offsets and rear arm/hub displacements are provisional. The bar model assumes equal material and lever length, scaling the existing front and rear demand by the fourth power of diameter relative to 1.7 and 1.9 mm respectively. The simulation still limits transfer to supported wheel loads. Neither flex nor driveshaft losses are inferred from part numbers.
 
-Run the standalone C++17 test in `Tests/b74_geometry.cpp`. With `-CarpetTest -BoardFixture`, `Tests/b74_geometry.py` exercises both geometry slots, invalid values, saved readings, rear steering and the Island preset through alternating turns in PIE. Add `-GeometryMatrix` to `Tests/b74_corner.py` for the same 60 FPS Nor-Cal approach with stock geometry, rear toe, front bar removed and a heavier front bar. These tests reset test slots only.
+Run the standalone C++17 test in `Tests/b74_geometry.cpp`. With `-CarpetTest -BoardFixture`, `Tests/b74_geometry.py` exercises both geometry slots, invalid values, saved readings, rear steering and the Island preset through alternating turns in PIE. These tests reset test slots only.
+
+Run `Tests/b74_corner.py` with `-CarpetTest -BoardFixture -GeometryMatrix` to check front anti-roll bar transfer. At the same entry speed and steering input, the test compares the measured wheel-load change against the original Chaos demand for at least 20 matched, unsaturated physics steps. Look for `B74 BAR TRANSFER PASSED` with multipliers near 0, 1 and 1.56034 for a removed, 1.7 mm and 1.9 mm bar respectively. The four 60 FPS Nor-Cal runs then check the 90° turn and hairpin with stock geometry, rear toe, the front bar removed and a heavier front bar.
 
 ### Carpet tires
 

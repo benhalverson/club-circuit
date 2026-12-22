@@ -407,9 +407,21 @@ namespace
                 auto& Right=PVehicle->Wheels[B];
                 const float Requested=(StockLoad[A]-StockLoad[B])*Axle.Setup.RollbarScaling;
                 const double Demand=Requested*Geometry.hardware[A/2].BarScale(A>=2);
-                const float Transfer=B74::BarTransfer(Demand,Left.GetWheelLoadForce(),Right.GetWheelLoadForce());
-                Left.SetWheelLoadForce(Left.GetWheelLoadForce()+Transfer);
-                Right.SetWheelLoadForce(Right.GetWheelLoadForce()-Transfer);
+                const auto BeforeLeft=Left.GetWheelLoadForce();
+                const auto BeforeRight=Right.GetWheelLoadForce();
+                const float Transfer=B74::BarTransfer(Demand,BeforeLeft,BeforeRight);
+                Left.SetWheelLoadForce(BeforeLeft+Transfer);
+                Right.SetWheelLoadForce(BeforeRight-Transfer);
+                if (Recorder)
+                {
+                    // Measure the wheel write itself, independently of the requested transfer.
+                    auto& Bar=A<2?InProgress.FrontBar:InProgress.RearBar;
+                    Bar.LeftBeforeN=.01f*BeforeLeft;
+                    Bar.RightBeforeN=.01f*BeforeRight;
+                    Bar.RequestedN=.01f*Requested;
+                    Bar.AppliedN=.01f*(Left.GetWheelLoadForce()-BeforeLeft);
+                    Bar.bLimited=Transfer!=float(Demand);
+                }
                 if (Transfer==Requested) continue;
                 for (int I:{A,B})
                 {
