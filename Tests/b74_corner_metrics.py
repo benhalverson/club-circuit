@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 
 TIRE_RADIUS_MM = 32.5
+CONTACT_WINDOW_S = .025
 
 
 def tire_clearance_mm(front, center_z_mm, axis_z):
@@ -162,6 +163,8 @@ class Turn:
         self.recoveries = []
         self.gaps = [None]*4
         self.down = None
+        self.previous_roll = 0.
+        self.roll_until = None
         self.rolled = False
         self.left_exit = False
         self.visible_samples = 0
@@ -202,26 +205,32 @@ class Turn:
             self.left_exit = True
         if self.left_exit:
             return
+        # Rotation can carry the chassis through 90 degrees just after the
+        # last tire loses support. Apply the same rule on the threshold
+        # sample and on the approach, independent of physics step boundaries.
+        supported = sample.contacts != 0 and max(sample.load_n) > 0
+        outward = (sample.roll*self.previous_roll > 0 and
+                   abs(sample.roll) > abs(self.previous_roll))
+        self.previous_roll = sample.roll
+        if supported:
+            self.roll_until = sample.time + CONTACT_WINDOW_S if outward else None
+        elif not outward or self.roll_until is None or sample.time > self.roll_until:
+            self.lifted = False
         if abs(sample.roll) >= 90:
             self.rolled = self.lifted
             return
-        self.observe_lift(sample,mesh)
+        self.observe_lift(sample,mesh,supported)
 
-    def observe_lift(self, sample, mesh):
+    def observe_lift(self, sample, mesh, supported):
         if mesh is not None:
             self.visible_samples += 1
         self.peak_gap = max(self.peak_gap, *sample.wheel_bottom_mm)
-        supported = sample.contacts != 0 and max(sample.load_n) > 0
-        if not supported:
-            # An unsupported flight breaks the link to a preceding lift.
-            # A new supported lift must precede any later recovery or roll.
-            self.lifted = False
         for i in range(4):
             if not supported or sample.contacts & (1 << i):
                 self.gaps[i] = None
             elif self.gaps[i] is None:
                 self.gaps[i] = sample.time
-            elif (not self.lifted and sample.time-self.gaps[i] >= .025 and
+            elif (not self.lifted and sample.time-self.gaps[i] >= CONTACT_WINDOW_S and
                   sample.wheel_bottom_mm[i] > 3 and mesh and mesh[i] > 3):
                 self.lifts.append(Lift(i, self.gaps[i], sample.time, mesh[i]))
                 self.lifted = True
@@ -229,7 +238,7 @@ class Turn:
             self.down = None
         elif self.down is None:
             self.down = sample.time
-        elif (self.lifted and sample.time-self.down >= .025 and mesh and
+        elif (self.lifted and sample.time-self.down >= CONTACT_WINDOW_S and mesh and
               all(abs(mm) < 3 for mm in (*sample.wheel_bottom_mm, *mesh))):
             self.recoveries.append(sample.time)
             self.lifted = False

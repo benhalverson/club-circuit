@@ -219,6 +219,28 @@ class CornerTests(unittest.TestCase):
         self.assertFalse(self.quarter.rolled)
         self.assertFalse(recovered.faster_roll(self.quarter))
 
+    def test_loss_of_support_at_rollover_requires_continuous_rotation(self):
+        recovered = self.drive_turn(0,300,False)
+        for last_supported,airborne,expected in (
+                ((30,45,60,80),(95,),True),
+                ((30,45,60,80),(85,95),True),
+                ((-30,-45,-60,-80),(-85,-95),True),
+                ((0,0,0,0),(95,),False),
+                ((30,45,60,80),(75,95),False),
+                ((30,45,60,80),(-95,),False),
+                ((30,45,60,80),(81,82,83,95),False)):
+            with self.subTest(last_supported=last_supported,airborne=airborne):
+                self.previous = None
+                turn = nor_cal()[0]
+                self.enter(turn,310)
+                for angle in last_supported:
+                    self.sample(4,9,turn=turn,speed=310,contacts=14,gap=4,roll=angle)
+                self.assertTrue(turn.lifted)
+                for angle in airborne:
+                    self.sample(4,9,turn=turn,speed=310,contacts=0,gap=6,roll=angle)
+                self.assertEqual(turn.rolled,expected)
+                self.assertEqual(recovered.faster_roll(turn),expected)
+
     def test_roll_must_follow_lift_on_the_same_faster_approach(self):
         self.enter(self.quarter)
         for _ in range(5):
