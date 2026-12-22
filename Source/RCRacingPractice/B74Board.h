@@ -11,6 +11,7 @@ public:
     // UE omits values equal to the class default. Original saves have
     // no version tag, so keep their read default stable across upgrades.
     UPROPERTY() int32 Version=1;
+    static constexpr int32 CurrentVersion=8;
     UPROPERTY() TArray<int32> Holes;
     UPROPERTY() TArray<int32> Spacers;
     UPROPERTY() FGuid Revision;
@@ -30,6 +31,7 @@ class UB74TireSet : public USaveGame
     GENERATED_BODY()
 public:
     UPROPERTY() TMap<FString,FString> Assemblies;
+    UPROPERTY() int32 GeometryVersion=7; // First A/B geometry slots had no tag.
     static bool Store(int Index, B74::Setup& Setup);
     static bool Recall(int Index, B74::Setup& Setup);
 };
@@ -62,6 +64,8 @@ struct FB74Field
     bool OilK=false;
     int Corner=-1;
     int* Stud=nullptr; // Full board saves use the original Holes/Spacers arrays.
+    int AddedIn=0;
+    int Since() const { return AddedIn?AddedIn:int(Group()); }
     bool Available(const B74::Setup& S) const;
     EB74Group Group() const
     {

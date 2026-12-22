@@ -220,16 +220,7 @@ namespace
                 Settings,bRadioEndpoints ? B74::Source::Radio : B74::Source::Local,
                 [&](double Shaft,B74::Pose& Candidate)
                 {
-                    if (!B74::Fit(Candidate,Settings,Shaft,Model.cal,Trace,Travel)) return false;
-                    bool Refit=false;
-                    for (int I=0;I<4;++I)
-                    {
-                        Stops[I]=B74::Constrain(I,Settings.suspension.shocks[I/2],Trace[I],Travel[I],&Settings.suspension);
-                        Refit |= Travel[I]!=Stops[I].travel;
-                        Travel[I]=Stops[I].travel;
-                    }
-                    return !Refit || B74::Solve(Candidate,Model.cal,Settings.innerHole,Shaft,Travel[0],Travel[1],
-                        Settings.suspension,Travel[2],Travel[3]);
+                    return B74::Fit(Candidate,Settings,Shaft,Model.cal,Trace,Travel,B74::Z,Stops);
                 });
             const bool FitOK=StepSeconds>0 && !Model.failed;
             const auto& Fitted=Model.pose;
@@ -258,10 +249,8 @@ namespace
                     Correction=100.*(B74::Spring(I,Travel[I],Settings.suspension.corner[I].collar,Shock,&Settings.suspension)
                         - B74::WheelRate*(Trace[I]+B74::Droop)+Stop*4.)+Lateral[I]*Path.slope
                         +Damper*(Shock.Damping(I>=2)-1.);
-                    if (Stops[I].extended)
-                        Correction=-Spring.GetSuspensionForce();
                 }
-                const double Normal=B74::SupportedLoad(Spring.GetSuspensionForce(),Correction,FitOK);
+                const double Normal=B74::SupportedLoad(Spring.GetSuspensionForce(),Correction,FitOK,Stops[I].extended);
                 AddForceAtPosition(VehicleState.VehicleUpAxis*(Normal-Spring.GetSuspensionForce()),
                     WheelState.WheelWorldLocation[I]+Spring.Setup().SuspensionForceOffset);
                 Wheel.SetWheelLoadForce(Normal);

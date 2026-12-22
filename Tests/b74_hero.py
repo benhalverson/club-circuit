@@ -141,10 +141,12 @@ def check():
             assert name not in parts and part.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, name
             parts[name] = part
     expected = {"Chassis", "Electronics", "ShellCustom", "WingCustom", "ShellStock", "WingStock", "Tie_FL", "Tie_FR"}
-    expected.update({"Stud_FL", "Stud_FR", "Nut_FL", "Nut_FR", "Spacer", "Battery", "PackLeads"})
+    expected.update({"Outdrive_F", "Outdrive_B", "Spacer", "Battery", "PackLeads"})
     expected.update({"Horn", "HornBall", "ServoLink", "CrankL", "CrankR", "Rack", "Caster_FL", "Caster_FR"})
     for corner in centers:
-        for group in ("Wheel", "Arm", "Hub", "Link", "Shaft", "Spring", "Shock", "Rod", "Collar"):
+        mounts = ("RackStud", "Plate", "PlateStud") if corner.startswith("F") else ("LinkMount",)
+        for group in ("Wheel", "Arm", "Hub", "Link", "Shaft", "Spring", "Shock", "Rod", "Collar",
+                      "Axle", "Stud", "OuterStud", "Nut", *mounts):
             expected.add(group + "_" + corner)
     assert expected == set(parts), f"Unexpected or missing meshes {expected.symmetric_difference(parts)}"
     # Validate imported geometry itself as well as the animated transforms.

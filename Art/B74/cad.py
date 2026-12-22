@@ -3,6 +3,7 @@ import json
 import numpy as np
 from pathlib import Path
 from functools import lru_cache
+from geometry_groups import runtime_group
 
 source = dict(np.load(Path(__file__).with_name("B74_cad.npz")))
 parts = json.loads(str(source["assembly"]))
@@ -83,7 +84,7 @@ def fastener(n,lod):
     f.extend([list(range(count))[::-1],list(range(len(v)-count,len(v)))])
     return np.asarray(v),f if sign==1 else [a[::-1] for a in f]
 
-def create_cad(add,lod):
+def create_cad(add,lod,articulated=False):
     protek_horn(add,lod)
     # A single 31382 washer, local base at zero, one mm along local Z.
     add('Spacer','31382',source['v145']+np.array([0,172.565,-8.5]),source['f145'],'Steel',True)
@@ -94,7 +95,8 @@ def create_cad(add,lod):
             if lod>=2:continue
             v,f=fastener(n,lod)
         else:
-            if lod>=2 and not (n in (183,184) and k in (4,5)) and n in (10,11,12,13,21,27,28,29,30,32,84,89,90,98,99,100,115,116,144,145,153,154,155,156,157,160,161,165,166,167,183,184,185,186):continue
+            nut=n in (183,184) and (k in (4,5) or (articulated and k in (1,2)))
+            if lod>=2 and not nut and n in (10,11,12,13,21,27,28,29,30,32,84,89,90,98,99,100,115,116,144,145,153,154,155,156,157,160,161,165,166,167,183,184,185,186):continue
             if lod==3 and n in (1,2,3,4,7,8,18,22,23,31,51,78,79,101,102,103,104,105,163,164):continue
             v=source['v'+str(n)]
             f=source['f'+str(n)]
@@ -103,7 +105,11 @@ def create_cad(add,lod):
             v=v.copy()
             v[:,2]-=.52*np.maximum(v[:,2]-8,0)*np.clip((v[:,1]-12)/10,0,1)
         verts=v@m[:3,:3].T+m[:3,3]
-        g=group(n,k,(verts.max(0)+verts.min(0))/2)
+        center=(verts.max(0)+verts.min(0))/2
+        g=group(n,k,center)
+        if articulated:
+            g=runtime_group(n,k,corner(*center[:2]),g)
+            if g is None:continue
         add(g,title,verts,f,finish(n),True)
 
 def protek_horn(add,lod):

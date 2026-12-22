@@ -1,8 +1,12 @@
 """Build the two PBR materials and articulated B74 mesh kit in UE 5.9."""
 from pathlib import Path
+import json
+import sys
 import unreal as ue
 
 art=Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()))/'Art'/'B74'
+sys.path.insert(0,str(art))
+from geometry_groups import GEOMETRY_GROUPS
 hero='/Game/ClubCircuit/B74/Hero'
 tools=ue.AssetToolsHelpers.get_asset_tools()
 assets=ue.get_editor_subsystem(ue.EditorAssetSubsystem)
@@ -112,8 +116,9 @@ if not parts.get_editor_property('used_with_instanced_static_meshes'):
     assert assets.save_loaded_asset(parts,False)
 if '-TexturesOnly' not in cmd:
     files=sorted((art/'FBX'/'LOD0').glob('SM_B74_*.fbx'))
-    assert len(files)==59
+    assert {file.stem[7:] for file in files}==set(json.loads((art/'triangles.json').read_text()))
     for file in files:
+        if '-GeometryOnly' in cmd and file.stem[7:] not in GEOMETRY_GROUPS:continue
         if '-PowerOnly' in cmd and file.stem[7:] not in {'Chassis','Battery','Electronics','PackLeads'}:continue
         if '-StudsOnly' in cmd and file.stem[7:] not in {'Chassis','Stud_FL','Stud_FR','Nut_FL','Nut_FR','Spacer'}:continue
         if '-CollarsOnly' in cmd and not file.stem.startswith(('SM_B74_Collar_', 'SM_B74_Shock_')):continue

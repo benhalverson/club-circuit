@@ -34,13 +34,32 @@ inline double Ratio(const Geometry& g,const Rotation& arm)
 // Travel is bounded by the original wheel trace. Added limiters shorten
 // that envelope, expressed at the wheel via the fitted motion ratio.
 struct ShockRange { double low,high; };
+inline Geometry ShockAnchors(int i,const Shock& shock,const SuspensionSetup* setup)
+{
+    return shock.Anchors(i,setup?setup->Resolve(i):Suspension(i));
+}
+
+// Changing a shock mount does not change the shock's free length. Measure
+// the extra extension against the same arm at its original attachment height.
+inline double MountExtension(int i,const Geometry& g,const SuspensionSetup* setup)
+{
+    if (!setup) return 0;
+    const auto& hardware=setup->geometry.hardware[i/2];
+    if (hardware.armDrop==0 && hardware.towerLift==0) return 0;
+    Rotation droop;
+    Swing(g,-Droop,droop);
+    const auto span=g.top-droop.Move(g.foot);
+    const auto offset=Z*hardware.towerLift+droop.Vector(g.installation.Vector(Z*hardware.armDrop));
+    return span.Length()-(span-offset).Length();
+}
+
 inline ShockRange Limits(int i,const Shock& s,const SuspensionSetup* setup=nullptr)
 {
-    auto g=setup?s.Anchors(i,setup->Resolve(i)):s.Anchors(i);
+    auto g=ShockAnchors(i,s,setup);
     Rotation reference;
     Swing(g,-4,reference);
     double ratio=std::abs(Ratio(g,reference));
-    double extension=s.eyelet-(i<2?2:0);
+    double extension=s.eyelet-(i<2?2:0)-MountExtension(i,g,setup);
     double stroke=s.stroke-(i<2?23.5:28);
     return {std::max(-Droop,-Droop+(s.internal-stroke-extension)/ratio),
             std::min(Bump,Bump-((s.external-(i<2?6:4))+extension)/ratio)};
@@ -51,11 +70,14 @@ struct ShockStop
     double travel,overrun;
     bool extended,bottom;
 };
+inline ShockStop Constrain(ShockRange limits,double trace,double fitted)
+{
+    return {std::clamp(fitted,limits.low,limits.high),std::max(0.,fitted-limits.high),
+        fitted<limits.low-.0001,trace>=Bump-.05 || fitted>=limits.high-.05};
+}
 inline ShockStop Constrain(int i,const Shock& shock,double trace,double fitted,const SuspensionSetup* setup=nullptr)
 {
-    const auto limits=Limits(i,shock,setup);
-    return {std::clamp(fitted,limits.low,limits.high),std::max(0.,fitted-limits.high),
-        limits.low>-Droop && fitted<limits.low,trace>=Bump-.05 || fitted>=limits.high-.05};
+    return Constrain(Limits(i,shock,setup),trace,fitted);
 }
 
 inline double AutoRate(int i)
@@ -69,10 +91,11 @@ inline double AutoRate(int i)
 
 inline double Spring(int i,double travel,double collar,const Shock& s,const SuspensionSetup* setup=nullptr)
 {
-    auto g=setup?s.Anchors(i,setup->Resolve(i)):s.Anchors(i);
+    auto g=ShockAnchors(i,s,setup);
     Rotation current,freeSeat;
     if (!Swing(g,travel,current) || !Swing(g,-Droop,freeSeat)) return 0;
     double compression=(g.top-freeSeat.Move(g.foot)).Length()-(g.top-current.Move(g.foot)).Length();
+    compression-=MountExtension(i,g,setup);
     double rate=s.rate>0?s.rate:AutoRate(i);
     compression+=s.freeLength-(i<2?20:35)+s.cup+s.eyelet-(i<2?2:0);
     return std::max(0.,compression+collar)*rate*Ratio(g,current);
@@ -87,12 +110,22 @@ inline Point Contact(const Upright& u,Point normal=Z)
 }
 
 // A Chaos trace reports displacement at the reference tire. Invert the
-// knuckle motion so the inclined tire actually meets the same plane.
+// knuckle motion so the inclined tire actually meets the same plane. The
+// board needs free travel to reject unsupported setups. On track every trial
+// must stay inside the stops, even before the contact iteration converges.
 inline bool Fit(Pose& p,const Setup& s,double angle,const Calibration& cal,
-    const double trace[4],double travel[4],Point normal=Z)
+    const double trace[4],double travel[4],Point normal=Z,ShockStop* stops=nullptr)
 {
-    for (int i=0;i<4;++i) travel[i]=trace[i];
-    for (int n=0;n<5;++n)
+    ShockRange limits[4]{};
+    for (int i=0;i<4;++i)
+    {
+        travel[i]=trace[i];
+        if (!stops) continue;
+        limits[i]=Limits(i,s.suspension.shocks[i/2],&s.suspension);
+        if (limits[i].low>limits[i].high) return false;
+        travel[i]=std::clamp(travel[i],limits[i].low,limits[i].high);
+    }
+    for (int n=0;n<12;++n)
     {
         if (!Solve(p,cal,s.innerHole,angle,travel[0],travel[1],s.suspension,travel[2],travel[3])) return false;
         double worst=0;
@@ -100,12 +133,18 @@ inline bool Fit(Pose& p,const Setup& s,double angle,const Calibration& cal,
         {
             auto patch=Contact(p.Wheel(i),normal);
             double error=trace[i]-(patch-Suspension(i).center+Z*32.5).Dot(normal);
-            travel[i]+=error;
-            worst=std::max(worst,std::abs(error));
+            double next=travel[i]+error;
+            if (stops)
+            {
+                stops[i]=Constrain(limits[i],trace[i],next);
+                next=stops[i].travel;
+            }
+            worst=std::max(worst,std::abs(next-travel[i]));
+            if (std::abs(next-travel[i])>=.0001) travel[i]=next;
         }
-        if (worst<.0001) break;
+        if (worst<.0001) return true;
     }
-    return true;
+    return false;
 }
 
 struct Reading
@@ -113,6 +152,7 @@ struct Reading
     Pose pose;
     double height[4]{},camber[4]{},load[4]{},travel[4]{};
     double heave=4,pitch=0,roll=0;
+    double Toe(int i) const { return (i%2?-1.:1.)*pose.Wheel(i).yaw; }
 };
 
 inline bool Settle(const Setup& s,Reading& r)
@@ -127,6 +167,7 @@ inline bool Settle(const Setup& s,Reading& r)
     for (int i=0;i<4;++i)
     {
         auto a=s.suspension.corner[i];
+        if (!(std::abs(s.suspension.geometry.wheel[i].toe)<=Alignment::TrimLimit(i))) return false;
         if (!(std::abs(a.length-stock.corner[i].length)<=3 && a.collar>=-2 && a.collar<=3)) return false;
     }
     // Balance heave, pitch about the mass centre and roll simultaneously.
@@ -180,7 +221,7 @@ inline LoadPath Reaction(int i,const SuspensionSetup& setup,const Upright& wheel
     auto line=[](Point a,Point b) {
         return Point{a.y,a.z,1}.Cross({b.y,b.z,1});
     };
-    Point ic=line(g.hinge,wheel.arm.Move(g.lower)).Cross(line(setup.Mount(i),wheel.Carrier(g.upper)));
+    Point ic=line(g.hinge,wheel.Carrier(Suspension(i).lower)).Cross(line(setup.Mount(i),wheel.Carrier(g.upper)));
     Point patch=Contact(wheel);
     double span=ic.x-patch.y*ic.z;
     if (std::abs(span)<1.e-6) return {};
@@ -190,8 +231,11 @@ inline LoadPath Reaction(int i,const SuspensionSetup& setup,const Upright& wheel
 
 // Keep the stock spring and damper if the linkage cannot close. In either
 // case a traced tire cannot apply tension to the carpet. Forces are in cN.
-inline double SupportedLoad(double springForce, double fittedCorrection, bool fitted)
+inline double SupportedLoad(double springForce, double fittedCorrection, bool fitted, bool extended=false)
 {
+    // A blocking reference trace can still be below the tire at full
+    // extension. Neither preload nor damping can support the car there.
+    if (fitted && extended) return 0;
     return std::max(0., springForce + (fitted ? fittedCorrection : 0.));
 }
 
@@ -203,7 +247,7 @@ inline double BarTransfer(double requested,double loadA,double loadB)
     return std::clamp(requested,-loadA,loadB);
 }
 
-enum class Field { Collar, Length, Height, Camber, Hole, Washers };
+enum class Field { Collar, Length, Height, Camber, Hole, Washers, Toe };
 
 inline bool Adjust(Setup& s,Reading& out,int axle,int side,Field field,double value,bool relative=false)
 {
@@ -229,6 +273,7 @@ inline bool Adjust(Setup& s,Reading& out,int axle,int side,Field field,double va
     const int first=axle*2+(side==2), count=side?1:2;
     bool height=field==Field::Height;
     auto adjuster=[&](Setup& model,int j)->double& {
+        if (field==Field::Toe) return model.suspension.geometry.wheel[first+j].toe;
         auto& a=model.suspension.corner[first+j];
         return height || field==Field::Collar?a.collar:a.length;
     };
@@ -242,6 +287,7 @@ inline bool Adjust(Setup& s,Reading& out,int axle,int side,Field field,double va
         return true;
     }
     auto measured=[&](const Reading& state,int j){
+        if (field==Field::Toe) return state.Toe(first+j);
         return height?state.height[first+j]:state.camber[first+j];
     };
     double goal[2]{};
@@ -283,6 +329,26 @@ inline bool Adjust(Setup& s,Reading& out,int axle,int side,Field field,double va
             if (Settle(next,r)) { draft=next; moved=true; break; }
         }
         if (!moved) return false;
+    }
+    return false;
+}
+
+// Adjust the actual collars, links and ties. Each adjustment can disturb
+// the others, so only publish a draft after checking all targets together.
+inline bool MatchIslandAlignment(Setup& car)
+{
+    Setup draft=car;
+    Reading r;
+    for (int pass=0;pass<12;++pass)
+    {
+        for (int axle:{0,1})
+            if (!Adjust(draft,r,axle,0,Field::Height,11) ||
+                !Adjust(draft,r,axle,0,Field::Camber,-2)) return false;
+        if (!Adjust(draft,r,0,0,Field::Toe,0)) return false;
+        bool matched=true;
+        for (int i=0;i<4;++i)
+            matched &= std::abs(r.height[i]-11)<.005 && std::abs(r.camber[i]+2)<.005;
+        if (matched) { car=draft; return true; }
     }
     return false;
 }

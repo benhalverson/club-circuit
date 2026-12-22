@@ -39,16 +39,18 @@ The Nor-Cal equipment includes a Team Powers 17.5T motor at 30°, 25T pinion, 72
 
 ## Runtime
 
-[The presentation component](../../Source/RCRacingPractice/B74Presentation.cpp) hides the original body only after all 59 mesh groups load. The battery includes its terminal hardware and stops. Its leads stretch about the fixed ESC terminals. Use `--power` with the Blender build and `-MeshOnly -PowerOnly` with the importer to rebuild the four affected groups. The front linkage, hubs and wheel centers follow the mechanical solver. Wheel spin follows the Chaos bones. Both axles use the setup board’s adjustable upper links and spring geometry. All added meshes have collision disabled. The Blender pose controls provide a simplified authoring preview. Use **K** in Unreal to check the moving linkage.
+[The presentation component](../../Source/RCRacingPractice/B74Presentation.cpp) hides the original body after all 81 mesh groups load. The battery includes its terminal hardware and stops. Its leads stretch about the fixed ESC terminals. Use `--power` with the Blender build and `-MeshOnly -PowerOnly` with the importer to rebuild the four affected groups.
+
+The linkage, adjustable studs, arms, hubs, outdrives and wheel centers follow the mechanical solver. Wheel spin follows the Chaos bones. Both axles use the setup board’s adjustable upper links and spring geometry. All added meshes have collision disabled. The Blender pose controls provide a simplified authoring preview. To regenerate the [42 affected runtime groups](../../Art/B74/geometry_groups.py) from the CAD snapshot, append `-- --geometry` to the Blender build command and add `-MeshOnly -GeometryOnly` to the importer. Use **K** in Unreal to check steering and **F3 → Geometry** to inspect the installed parts.
 
 UE coordinates are centimeters, +X forward, +Y right and +Z up. The nominal front wheel centers are at (14.15, ±11.715, 3.25) cm and the rears at (−14.15, ±10.43, 3.25) cm. The wheelbase is 283 mm. Blender uses +Y left. The FBX exporter and UE importer handle the axis conversion.
 
 | Active configuration | LOD0 | LOD1 | LOD2 | LOD3 |
 | --- | ---: | ---: | ---: | ---: |
-| Switchback | 303,683 | 141,029 | 46,119 | 12,177 |
-| Stock | 287,974 | 137,924 | 44,422 | 11,432 |
+| Switchback | 302,579 | 140,311 | 46,245 | 12,339 |
+| Stock | 286,870 | 137,206 | 44,548 | 11,594 |
 
-These are [source triangle totals](../../Art/B74/triangles.json) with one body package enabled and zero washers. Each front washer adds 92, 56, 30 and 18 triangles respectively. Inspection forces LOD0. Driving chooses detail per part by screen coverage. The electronics use two levels and cull at 210 cm. The 4K clear-coated shell and 2K parts materials each use base color, packed occlusion/roughness/metallic and a normal map. The importer flips the normal map green channel for UE.
+These [source triangle totals](../../Art/B74/triangles.json) include one body package and exclude instanced spacers. Each nonzero stack adds one scaled spacer with 92, 56, 30 and 18 triangles respectively. Inspection forces LOD0. Driving chooses detail per part by screen coverage. The electronics use two levels and cull at 210 cm. The 4K clear-coated shell and 2K parts materials each use base color, packed occlusion/roughness/metallic and a normal map. The importer flips the normal map green channel for UE.
 
 ## Standalone performance
 

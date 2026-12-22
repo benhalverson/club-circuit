@@ -231,7 +231,11 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
         auto& H=Geometry.hardware[A];
         const FString Prefix=A?TEXT("Rear "):TEXT("Front ");
         Label(*(Prefix+TEXT("arm ID")),H.arm);
+        Number(*(Prefix+TEXT("arm drop mm")),H.armDrop,-4,4,.5);
+        Fields.Last().AddedIn=8;
         Label(*(Prefix+TEXT("tower ID")),H.tower);
+        Number(*(Prefix+TEXT("tower lift mm")),H.towerLift,-4,4,.5);
+        Fields.Last().AddedIn=8;
         Label(*(Prefix+TEXT("axle type")),H.shaft);
         Label(A?TEXT("C block"):TEXT("A block"),H.forwardBlock);
         Label(A?TEXT("D block"):TEXT("B block"),H.aftBlock);
@@ -254,11 +258,16 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
                 F.DisplayName=Name;
                 F.Options={{TEXT("Stock")},{TEXT("Reverse")}};
             };
-            Add(TEXT("Toe trim °"),W.toe,-4,4,.1);
+            Add(TEXT("Toe trim °"),W.toe,-B74::Alignment::TrimLimit(I),B74::Alignment::TrimLimit(I),.1);
             Add(TEXT("Shim forward mm"),W.shim,-2,2,.5);
             Add(TEXT("Hex mm"),W.hex,4,9,.5);
             Add(TEXT("Axle height"),W.axle,0,3);
-            if (A) Add(TEXT("Hub forward mm"),W.hub,-2,2,.5);
+            if (A)
+            {
+                Add(TEXT("Hub forward mm"),W.hub,-2,2,.5);
+                Add(TEXT("Link mount mm"),W.linkSpace,0,4,.5);
+                Fields.Last().AddedIn=8;
+            }
             else Add(TEXT("Caster block °"),W.caster,8,10);
             Add(A?TEXT("C out"):TEXT("A out"),W.forward.out,-2,2);
             Add(A?TEXT("C up"):TEXT("A up"),W.forward.up,-2,2);
@@ -287,7 +296,7 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
             if (!A)
             {
                 Add(TEXT("Rack hole"),W.rackHole,1,2);
-                Add(TEXT("Rack stack mm"),W.rackSpace,0,4,.5);
+                Add(TEXT("Rack stack mm"),W.rackSpace,0,B74::Alignment::RackStack+4,.5);
                 Face(TEXT("Rack face"),W.reverseRack);
                 Face(TEXT("Plate face"),W.reversePlate);
                 Add(TEXT("Plate stack mm"),W.plateSpace,0,4,.5);
