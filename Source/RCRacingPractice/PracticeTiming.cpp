@@ -305,13 +305,16 @@ void FPracticeClock::Start(const FTimingLoop& Loop, const FCarpetGeometry& Lane)
     if (Gate.Sectors.IsEmpty()) return;
     FVector2D Forward;
     Lane.Frame(Gate.Key,Forward);
-    const double Direction = (Forward | Gate.Forward) < 0 ? -1. : 1.;
-    const double StartStation = StationAtKey(Lane.Paths[0],Gate.Key);
+    RaceDirection = (Forward | Gate.Forward) < 0 ? -1. : 1.;
+    LoopStation = StationAtKey(Lane.Paths[0],Gate.Key);
     for (const auto& Sector : Gate.Sectors)
-    {
-        const double Distance = Direction*(StationAtKey(Lane.Paths[0],Sector.Key)-StartStation);
-        SectorEnds.Add(Distance < 0. ? Distance + Arc.Last() : Distance);
-    }
+        SectorEnds.Add(DistanceFromLoop(StationAtKey(Lane.Paths[0],Sector.Key)));
+}
+
+double FPracticeClock::DistanceFromLoop(double AtStation) const
+{
+    const double Distance = RaceDirection*(AtStation-LoopStation);
+    return Distance < 0. ? Distance + Arc.Last() : Distance;
 }
 
 double FPracticeClock::Station(const FPracticeCourse& Course, FVector2D P) const
@@ -365,10 +368,12 @@ FString FPracticeClock::MissedSector() const
 
 FString FPracticeClock::InterruptionReason() const
 {
-    // At End Run there may be no following stripe to reveal a bypass on
-    // the bank. Only use progress to detect a miss, never to award a split.
+    // No later stripe may reveal a bypass on the bank. Require both
+    // progress and position to be past the stripe. A projection jump
+    // beside a divider can put one ahead of the other.
     const int32 Next = SectorTimes.Num();
-    if (bSkippedSector || (LapStart >= 0. && SectorEnds.IsValidIndex(Next) && Travel > SectorEnds[Next]))
+    if (bSkippedSector || (LapStart >= 0. && SectorEnds.IsValidIndex(Next) &&
+        Travel > SectorEnds[Next] && DistanceFromLoop(PreviousArc) > SectorEnds[Next]))
         return MissedSector();
     return InvalidStart >= 0. ? FString(TEXT("Course interrupted")) : FString();
 }
@@ -429,8 +434,10 @@ void FPracticeClock::CrossLines(const FPracticeSample& From, const FPracticeSamp
             CrossLoop(Time, Progress, Run);
             Travel = Remainder;
         }
-        // A forward recross behind the start belongs to the previous lap.
-        else if (LapStart >= 0. && Progress >= 0. && !bSkippedSector)
+        // Use the stripe's position to disambiguate laps. Close to a
+        // divider, projected progress alone can fall either side of zero.
+        else if (LapStart >= 0. && !bSkippedSector &&
+            FMath::Abs(Progress-SectorEnds[Hit.Index]) < Arc.Last()*.5)
         {
             if (Hit.Index < SectorTimes.Num()) continue; // Already crossed before backtracking.
             if (Hit.Index > SectorTimes.Num()) bSkippedSector = true;
@@ -465,7 +472,7 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
     }
     // A crash can bounce back into the lane while the driver reaches
     // for Marshal. Preserve its original exit until a fresh lap begins.
-    const double Current = Station(Course, S.Position);
+    double Current = Station(Course, S.Position);
     const double Side = (S.Position - Gate.Center) | Gate.Forward;
     if (Previous)
     {
@@ -493,18 +500,15 @@ void FPracticeClock::Step(FPracticeSample S, const FPracticeCourse& Course, UPra
         if (Continuous && ProjectionJump)
         {
             const double BuggyRadius = CarpetRail::Buggy(Course.Layout.Sketch).Half.Size();
-            if (Course.NearBoundary(A.Position,BuggyRadius) && Course.NearBoundary(S.Position,BuggyRadius))
+            Continuous = Course.NearBoundary(A.Position,BuggyRadius) && Course.NearBoundary(S.Position,BuggyRadius);
+            if (Continuous)
             {
-                // Keep checking physical motion along the wall. A projection
-                // onto a distant lane must return before leaving the wall.
-                CrossLines(A, S, 0., Run);
-                if (Side < -3.) bArmed = true;
-                Previous = S;
-                if (FMath::Abs(Advance) < FMath::Min(Length*.15,Course.Layout.Lane*2.))
-                    PreviousArc = Current;
-                return;
+                // Keep the last projection if this one belongs to a
+                // distant lane. The car must return to it before leaving the wall.
+                if (FMath::Abs(Advance) >= FMath::Min(Length*.15,Course.Layout.Lane*2.))
+                    Current = PreviousArc;
+                Advance = 0.;
             }
-            Continuous = false;
         }
         if (!Continuous) Invalidate();
         else CrossLines(A, S, Advance, Run);

@@ -137,6 +137,8 @@ private:
     double PreviousArc = 0;
     double Travel = 0;
     bool bArmed = false;
+    double LoopStation = 0;
+    double RaceDirection = 1;
     TArray<double> SectorEnds;
     TArray<double> SectorTimes;
     double SectorStart = 0;
@@ -147,5 +149,6 @@ private:
     void CrossLoop(double Time, double Progress, UPracticeRun& Run);
     double Station(const FPracticeCourse& Course, FVector2D P) const;
     double StationAtKey(const FCarpetPathSamples& Path, double Key) const;
+    double DistanceFromLoop(double AtStation) const;
     void Invalidate();
 };

@@ -150,6 +150,67 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("Score the lap with the divider-side split"),Run->Laps.Num()==1 &&
         Run->Laps[0].bValid && Run->Laps[0].HasValidTimes(2));
+
+    // Sliding the other way swaps the two nearest projections. End the
+    // run at key 67, before the stripe, without manufacturing a missed split.
+    S.SectorKeys = {67.25};
+    const auto Ahead = FTimingLoop::Resolve(S,Lane);
+    if (!TestTrue(TEXT("Pending stripe resolves"),Ahead.IsSet())) return false;
+    Clock.Start(*Ahead,Lane);
+    Run = NewObject<UPracticeRun>();
+    Run->Begin(NorCal,TEXT("Stop before the hairpin split"));
+    Clock.Step({0.,Path.Points.Last(1),1000.},Track,*Run);
+    Time = .02;
+    for (int32 I=0; I<Path.Points.Num() && Path.Keys[I]<=66.; ++I)
+    {
+        Clock.Step({Time,Path.Points[I],1000.},Track,*Run);
+        Time += .02;
+    }
+    Clock.Step({Time+.25,B,500.},Track,*Run);
+    Clock.Step({Time+.255,A,300.},Track,*Run);
+    Clock.Step({Time+.505,S.Center[67],1000.},Track,*Run);
+    TestTrue(TEXT("Still on the first timed lap"),Clock.Status(Time+.505,*Run).Contains(TEXT("Lap 1")));
+    Clock.Finish(*Run,Time+.505);
+    TestTrue(TEXT("Stopping short of an unvisited stripe isn't a cut"),Run->Laps.IsEmpty());
+
+    // Straddle the start and a nearby stripe on the same turn. The
+    // nearest point can briefly move behind the start after a true
+    // crossing, or stay ahead of it while backing over the start.
+    const int32 Tip = Path.Keys.IndexOfByKey(66.);
+    if (!TestTrue(TEXT("Nor-Cal divider samples"), Tip>=0 && Path.Keys[Tip+9]==66.75)) return false;
+    for (bool Early : {true,false})
+    {
+        S.LoopKey = Early ? 66.23 : 66.75;
+        S.SectorKeys = {Early ? 66.75 : 66.23};
+        const auto Pair = FTimingLoop::Resolve(S,Lane);
+        if (!TestTrue(TEXT("Separate stripes at the divider"),Pair && !Pair->OverlapCount)) return false;
+        Clock.Start(*Pair,Lane);
+        Run = NewObject<UPracticeRun>();
+        Run->Begin(NorCal,TEXT("Split next to the start"));
+        const int32 Start = Tip + (Early ? 2 : 8);
+        Clock.Step({0.,Path.Points[Start],1000.},Track,*Run);
+        Clock.Step({.02,Path.Points[Start+1],1000.},Track,*Run);
+        Clock.Step({.27,Early ? A : B,500.},Track,*Run);
+        Clock.Step({.275,Early ? B : A,300.},Track,*Run);
+        if (!Early)
+        {
+            Clock.Step({.28,A+FVector2D(.4,0),300.},Track,*Run);
+            Clock.Step({.285,A,300.},Track,*Run);
+            Clock.Step({.29,B,300.},Track,*Run);
+        }
+        TestTrue(TEXT("Only credit the stripe on this lap"),
+            Clock.Status(.29,*Run).Contains(TEXT("Lap 1")) && Clock.Status(.29,*Run).Contains(TEXT("S1 "))==Early);
+        Time = .55;
+        const int32 Count = Path.Points.Num()-1;
+        for (int32 I=Tip+12; I<=Count+Tip+10; ++I)
+        {
+            Clock.Step({Time,Path.Points[I%Count],1000.},Track,*Run);
+            Time += .02;
+        }
+        TestTrue(TEXT("Record the split on the correct side of the lap boundary"),
+            Run->Laps.Num()==1 && Run->Laps[0].bValid && Run->Laps[0].HasValidTimes(2) &&
+            (Run->Laps[0].SectorTimes[0] < 1.)==Early);
+    }
     return true;
 }
 
