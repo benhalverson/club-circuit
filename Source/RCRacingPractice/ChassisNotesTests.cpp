@@ -205,6 +205,11 @@ bool FChassisNotesConflictTest::RunTest(const FString& Parameters)
         TestFalse(TEXT("Incompatible car metadata"), Import(TEXT("{}")).CanApply());
         Car.VehicleType.Reset();
     }
+    Car.Model.Reset();
+    Car.Name = TEXT("B74.2 2WD");
+    TestFalse(TEXT("The fallback car name must also be compatible"), Import(TEXT("{}")).CanApply());
+    Car.Name = TEXT("RC10B74.2 4WD");
+    TestTrue(TEXT("A compatible name can identify the buggy without model metadata"), Import(TEXT("{}")).CanApply());
     const auto Slipper = Import(TEXT(R"({"drivetrain":{"layout":"four-wheel drive","centerDrive":"Decoupled center slipper",
         "centerDifferentialOil":"10k","slipperTurns":0}})"));
     TestTrue(TEXT("Recognize ChassisNotes descriptions and preserve zero turns"), Slipper.CanApply() &&

@@ -150,6 +150,7 @@ bool ParseCatalog(const FString& Body, const FString& CarId, FCatalog& Catalog)
 
 static bool IsB74(const FString& Description)
 {
+    if (DriveType(Description) == EDrive::TwoWheel) return false;
     FString Words = Description.ToUpper();
     for (TCHAR& C : Words)
         if (!FChar::IsAlnum(C) && C != '.') C = ' ';
@@ -178,13 +179,12 @@ static bool Compatible(const FCar& Car, const FJsonObject& Sections)
         {
             const FString Model = TextField(**Vehicle, Key);
             if (Model.IsEmpty()) continue;
-            if (!IsB74(Model) || DriveType(Model) == EDrive::TwoWheel) return false;
+            if (!IsB74(Model)) return false;
             Identified = true;
         }
     if (Car.Model.IsEmpty() ? !Identified && !IsB74(Car.Name) : !IsB74(Car.Model)) return false;
     if (Car.PowerType.Contains(TEXT("nitro")) || Car.PowerType.Contains(TEXT("gas")) ||
-        DriveType(Car.VehicleType) == EDrive::TwoWheel || DriveType(Car.Model) == EDrive::TwoWheel ||
-        Car.VehicleType.Contains(TEXT("truck"))) return false;
+        DriveType(Car.VehicleType) == EDrive::TwoWheel || Car.VehicleType.Contains(TEXT("truck"))) return false;
     FString Scale = Car.Scale.Replace(TEXT(" "), TEXT(""));
     Scale.RemoveFromEnd(TEXT("scale"));
     if (!Scale.IsEmpty() && Scale != TEXT("1:10") && Scale != TEXT("1/10") &&
