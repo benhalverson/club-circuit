@@ -28,6 +28,11 @@ bool ValidId(const FString& Id)
     return Id.Len() <= 128 && SafeCharacters(Id, TEXT("-_"));
 }
 
+FString VerificationRequest(const FString& Token)
+{
+    return FString(VerifyPath) + TEXT("?token=") + FGenericPlatformHttp::UrlEncode(Token);
+}
+
 bool VerificationPath(const FString& Link, const FString& Base, FString& Path)
 {
     Path.Reset();
@@ -59,7 +64,7 @@ bool VerificationPath(const FString& Link, const FString& Base, FString& Path)
         else return false;
     }
     if (Token.IsEmpty()) return false;
-    Path = FString(VerifyPath) + TEXT("?token=") + Token;
+    Path = VerificationRequest(Token);
     return true;
 }
 

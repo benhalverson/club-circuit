@@ -2,13 +2,13 @@
 
 #include "ChassisNotesSignIn.h"
 #include "HAL/PlatformApplicationMisc.h"
+#include "Input/DragAndDrop.h"
 #include "IWebBrowserSingleton.h"
 #include "IWebBrowserWindow.h"
 #include "SWebBrowser.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WebBrowserModule.h"
 #include "Widgets/Input/SButton.h"
-#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SExpandableArea.h"
@@ -89,6 +89,7 @@ public:
                 .SupportsThumbMouseButtonNavigation(false)
                 .OnBeforeNavigation_Lambda([Page](const FString& Url, const FWebNavigationRequest&) { return Url != Page; })
                 .OnBeforePopup_Lambda([](FString, FString) { return true; })
+                .OnTitleChanged(this, &SChassisSignIn::TitleChanged)
                 .OnLoadError(this, &SChassisSignIn::SetFailed, true)
                 .OnLoadCompleted(this, &SChassisSignIn::Loaded)]
             + SVerticalBox::Slot().AutoHeight()
@@ -113,6 +114,11 @@ public:
 private:
     void SetFailed(bool Value) { Failed = Value; }
 
+    void TitleChanged(const FText& Title)
+    {
+        if (Local.IsValid() && Title.ToString() == TEXT("ClubCircuitSignInUnavailable")) Failed = true;
+    }
+
     void Loaded()
     {
         Failed = false;
@@ -124,15 +130,27 @@ private:
             (() => {
                 if (location.href !== 'http://localhost:8787/sign-in' || window.clubCircuitListening) return;
                 window.clubCircuitListening = true;
-                let submitted;
+                let submitted, previous;
                 document.addEventListener('submit', event => {
                     const field = event.target.querySelector('#owner-email');
-                    submitted = field && !event.target.querySelector('#invite-code') ? field.value.trim() : '';
+                    submitted = field?.validity.valid && !event.target.querySelector('#invite-code') ? field.value.trim() : '';
+                    previous = document.querySelector('[role=status].alloy-live-state');
                 }, true);
-                const observer = new MutationObserver(() => {
-                    if (!submitted || !document.querySelector('[role=status].alloy-live-state')) return;
-                    observer.disconnect();
-                    window.ue.chassisnotes.magiclinksent(submitted);
+                const observer = new MutationObserver(async () => {
+                    if (!submitted) return;
+                    const sent = document.querySelector('[role=status].alloy-live-state');
+                    if (!sent || sent === previous) return;
+                    const email = submitted;
+                    submitted = '';
+                    sent.textContent = 'Signing in…';
+                    if (sent.nextElementSibling) sent.nextElementSibling.hidden = true;
+                    try {
+                        await window.ue.chassisnotes.magiclinksent(email);
+                        observer.disconnect();
+                    } catch {
+                        sent.textContent = 'Could not finish sign-in. Please retry.';
+                        document.title = 'ClubCircuitSignInUnavailable';
+                    }
                 });
                 observer.observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']});
             })();
@@ -145,6 +163,39 @@ private:
     TStrongObjectPtr<UChassisNotesSignIn> Local;
     bool Failed = false;
 };
+
+// Handle the original email link directly in Slate. Do not navigate CEF to
+// the one-time URL, look at the system clipboard or open dropped files.
+const FString* EmailLink(const FDragDropEvent& Event)
+{
+    const auto Drag = Event.GetOperationAs<FExternalDragOperation>();
+    FString Path;
+    if (Drag && Drag->HasText() && !Drag->HasFiles() &&
+        ChassisNotes::VerificationPath(Drag->GetText(), ChassisNotes::Production, Path))
+        return &Drag->GetText();
+    return nullptr;
+}
+}
+
+void SChassisNotesEmailLink::Construct(const FArguments& Args)
+{
+    OnLink = Args._OnLink;
+    ChildSlot[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+        .BorderBackgroundColor(FLinearColor(.03f, .13f, .12f)).Padding(18).HAlign(HAlign_Center)
+        [Caption(TEXT("Drop your unopened ChassisNotes email link here"), 16, ChassisMint)]];
+}
+
+FReply SChassisNotesEmailLink::OnDragOver(const FGeometry&, const FDragDropEvent& Event)
+{
+    return EmailLink(Event) ? FReply::Handled() : FReply::Unhandled();
+}
+
+FReply SChassisNotesEmailLink::OnDrop(const FGeometry&, const FDragDropEvent& Event)
+{
+    const FString* Link = EmailLink(Event);
+    if (!Link) return FReply::Unhandled();
+    OnLink.ExecuteIfBound(*Link);
+    return FReply::Handled();
 }
 
 void SChassisNotesPicker::Construct(const FArguments&, TSharedRef<ChassisNotes::FClient> Connection,
@@ -196,31 +247,15 @@ void SChassisNotesPicker::SignIn(FString Message)
 {
     Notice = MoveTemp(Message);
     auto Form = SNew(SVerticalBox);
-    if (ChassisNotes::Origin() == ChassisNotes::Local)
-    {
-        AddRow(Form, Caption(TEXT("Choose Send magic link to open your cars here. Local sign-in sends no email."),
-            16, ChassisMint));
-        Form->AddSlot().FillHeight(1)[SNew(SChassisSignIn)
-            .IsEnabled_Lambda([Auth = Client] { return !Auth->Busy(); })
-            .OnLocalRequest(this, &SChassisNotesPicker::FinishLocalSignIn)];
-        Content->SetContent(Form);
-        return;
-    }
-    auto Field = SNew(SEditableTextBox).IsPassword(true).HintText(FText::FromString(TEXT("Paste verification URL")))
-        .Font(FCoreStyle::GetDefaultFontStyle("Regular", 15));
-    Field->SetTag(TEXT("ChassisNotesLink"));
-    auto Submit = Action(TEXT("Verify link"), [this, Field] {
-        const FString Link = Field->GetText().ToString();
-        Field->SetText(FText::GetEmpty());
-        Verify(Link);
-    }, true);
-    Submit->SetTag(TEXT("ChassisNotesVerify"));
-    AddRow(Form, Caption(TEXT("Use Send magic link. Copy the email link without opening it and paste it below. Passkeys sign in to the website only."),
+    const bool Local = ChassisNotes::Origin() == ChassisNotes::Local;
+    AddRow(Form, Caption(Local
+        ? TEXT("Choose Send magic link to open your cars here. Local sign-in sends no email.")
+        : TEXT("Choose Send magic link, then drag the link from your email to the box below before opening it."),
         16, ChassisMint));
-    Form->AddSlot().FillHeight(1)[SNew(SChassisSignIn)];
-    AddRow(Form, SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().FillWidth(1).Padding(0, 0, 8, 0)[Field]
-        + SHorizontalBox::Slot().AutoWidth()[Submit]);
+    Form->AddSlot().FillHeight(1)[SNew(SChassisSignIn)
+        .IsEnabled_Lambda([Auth = Client] { return !Auth->Busy(); })
+        .OnLocalRequest(this, &SChassisNotesPicker::FinishLocalSignIn)];
+    if (!Local) AddRow(Form, SNew(SChassisNotesEmailLink).OnLink(this, &SChassisNotesPicker::Verify));
     Content->SetContent(Form);
 }
 
@@ -234,7 +269,8 @@ void SChassisNotesPicker::FinishLocalSignIn(const FString& Email)
 
 void SChassisNotesPicker::Verify(const FString& Link)
 {
-    Waiting(TEXT("Verifying link…"));
+    if (Client->Busy() || Client->SignedIn()) return;
+    Waiting(TEXT("Signing in…"));
     Client->Verify(Link, Receive([](auto& Picker, const FString&) { Picker.LoadCars(); }));
 }
 

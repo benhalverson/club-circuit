@@ -112,7 +112,7 @@ public:
     }
 
 private:
-    enum class EStep { Start, Browser, InvalidEmail, Verify, Setups, Current, SignOut, Expired, Replay, Preview, Apply, Drive };
+    enum class EStep { Start, Browser, InvalidEmail, UnknownEmail, Verify, Setups, Current, SignOut, Expired, Replay, Preview, Apply, Drive };
     EStep Step = EStep::Start;
     FAutomationTestBase& Test;
     const double Started = FPlatformTime::Seconds();
@@ -161,11 +161,11 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
 {
     if (ChassisNotes::Origin() != ChassisNotes::Local) return Fail(TEXT("Local sign-in requires localhost"));
     if (Picker.Client->Busy()) return false;
-    if (Step == EStep::Browser || Step == EStep::InvalidEmail)
+    if (Step == EStep::Browser || Step == EStep::InvalidEmail || Step == EStep::UnknownEmail)
     {
         if (Picker.Client->SignedIn()) return Fail(TEXT("An existing sign-in must be left untouched"));
-        if (Find(Picker, TEXT("SEditableTextBox"), TEXT("ChassisNotesLink")) ||
-            Find(Picker, TEXT("SButton"), TEXT("ChassisNotesVerify")))
+        if (Find(Picker, TEXT("SChassisNotesEmailLink")) ||
+            Find(Picker, TEXT("SEditableTextBox"), TEXT("ChassisNotesLink")))
             return Fail(TEXT("Local sign-in must not ask for a verification URL"));
         auto Browser = StaticCastSharedPtr<SWebBrowser>(Find(Picker, TEXT("SWebBrowser")));
         if (!Browser) return Fail(TEXT("Unreal Web Browser unavailable"));
@@ -193,26 +193,41 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
             Step = EStep::InvalidEmail;
             return false;
         }
-        if (Browser->GetTitleText().ToString() != TEXT("ClubCircuitInvalidEmail")) return false;
-        if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Invalid form triggered verification"));
-        const auto Email = FPlatformMisc::GetEnvironmentVariable(TEXT("OWNER_EMAIL"));
+        const bool Retry = Step == EStep::UnknownEmail;
+        if (!Retry)
+        {
+            if (Browser->GetTitleText().ToString() != TEXT("ClubCircuitInvalidEmail")) return false;
+            if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Invalid form triggered verification"));
+        }
+        else
+        {
+            if (Picker.Notice.IsEmpty()) return false;
+            if (!Picker.Notice.Contains(TEXT("No active sign-in request")) && !Picker.Notice.Contains(TEXT("Could not sign in locally")))
+                return Fail(TEXT("Unexpected response to unrecognized email"));
+            if (!ChassisNotes::Credentials::Read().IsEmpty()) return Fail(TEXT("Unrecognized email saved a session"));
+        }
+        const FString Email = Retry ? FPlatformMisc::GetEnvironmentVariable(TEXT("OWNER_EMAIL")) :
+            FString(TEXT("club-circuit-unregistered@example.invalid"));
         if (Email.IsEmpty()) return Fail(TEXT("Local owner email unavailable"));
         Browser->ExecuteJavascript(FString::Printf(TEXT(R"JS(
             (() => {
-                if (location.href !== 'http://localhost:8787/sign-in') return;
-                const field = document.getElementById('owner-email');
-                field.value = "%s";
-                field.dispatchEvent(new Event('input', {bubbles: true}));
-                field.form.querySelector('[type=submit]').click();
+                const timer = setInterval(() => {
+                    const field = document.getElementById('owner-email');
+                    if (!field || location.href !== 'http://localhost:8787/sign-in') return;
+                    clearInterval(timer);
+                    field.value = "%s";
+                    field.dispatchEvent(new Event('input', {bubbles: true}));
+                    field.form.querySelector('[type=submit]').click();
+                }, 100);
             })();
         )JS"), *Email.ReplaceCharWithEscapedChar()));
-        Step = EStep::Verify;
+        Step = Retry ? EStep::Verify : EStep::UnknownEmail;
         return false;
     }
     if (Step == EStep::Verify)
     {
-        if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Local verification or cars failed"));
         if (!Picker.Client->SignedIn()) return false;
+        if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Local verification or cars failed"));
         if (Find(Picker, TEXT("SWebBrowser"))) return Fail(TEXT("Sign-in page still visible after success"));
 #if PLATFORM_WINDOWS
         Restored = MakeShared<ChassisNotes::FClient>();
@@ -261,7 +276,7 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
     }
     if (Step == EStep::Replay)
     {
-        if (Picker.Client->SignedIn() || !Picker.Notice.Contains(TEXT("Could not sign in locally")))
+        if (Picker.Client->SignedIn() || !Picker.Notice.Contains(TEXT("No active sign-in request")))
             return Fail(TEXT("One-time link was accepted twice"));
         Test.AddInfo(TEXT("CHASSISNOTES LOCAL SIGN-IN PASSED · email only, sign-out, session expiry and single-use link"));
         Step = EStep::Preview;

@@ -6,6 +6,21 @@
 class SBox;
 class SVerticalBox;
 
+class SChassisNotesEmailLink final : public SCompoundWidget
+{
+public:
+    DECLARE_DELEGATE_OneParam(FOnLink, const FString&);
+    SLATE_BEGIN_ARGS(SChassisNotesEmailLink) {}
+        SLATE_EVENT(FOnLink, OnLink)
+    SLATE_END_ARGS()
+    void Construct(const FArguments& Args);
+    virtual FReply OnDragOver(const FGeometry&, const FDragDropEvent& Event) override;
+    virtual FReply OnDrop(const FGeometry&, const FDragDropEvent& Event) override;
+
+private:
+    FOnLink OnLink;
+};
+
 class SChassisNotesPicker final : public SCompoundWidget
 {
 public:

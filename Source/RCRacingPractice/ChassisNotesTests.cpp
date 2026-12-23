@@ -1,9 +1,36 @@
 #include "ChassisNotes.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "ChassisNotesPicker.h"
+#include "Input/DragAndDrop.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesDropTest, "ClubCircuit.Carpet.ChassisNotes.EmailLink",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FChassisNotesDropTest::RunTest(const FString& Parameters)
+{
+    // Exercise the native handoff with a synthetic link and no network requests.
+    const FString Link = FString(ChassisNotes::Production) + ChassisNotes::VerifyPath + TEXT("?token=example&callbackURL=%2Fgarage");
+    int32 Received = 0;
+    const auto Target = SNew(SChassisNotesEmailLink).OnLink_Lambda([&](const FString& Url) {
+        if (Url == Link) ++Received;
+    });
+    const FDragDropEvent Event(FPointerEvent{}, FExternalDragOperation::NewText(Link));
+    TestTrue(TEXT("Offer a ChassisNotes link"), Target->OnDragOver(FGeometry(), Event).IsEventHandled());
+    TestEqual(TEXT("Hover does not redeem a link"), Received, 0);
+    TestTrue(TEXT("Accept a deliberate drop"), Target->OnDrop(FGeometry(), Event).IsEventHandled());
+    for (const FString Bad : {FString(TEXT("ordinary text")), Link + TEXT("&token=other"),
+        Link.Replace(ChassisNotes::Production, ChassisNotes::Local), Link.Replace(TEXT("chassisnotes.com"), TEXT("chassisnotes.com.example"))})
+    {
+        const FDragDropEvent Invalid(FPointerEvent{}, FExternalDragOperation::NewText(Bad));
+        TestFalse(TEXT("Reject non-ChassisNotes data"), Target->OnDrop(FGeometry(), Invalid).IsEventHandled());
+    }
+    TestEqual(TEXT("Only one deliberate valid link was sent"), Received, 1);
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesLinkTest, "ClubCircuit.Carpet.ChassisNotes.Links",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -13,6 +40,8 @@ bool FChassisNotesLinkTest::RunTest(const FString& Parameters)
     using namespace ChassisNotes;
     FString Path;
     const FString Link = FString(Local) + VerifyPath + TEXT("?token=sample-123_abc");
+    TestEqual(TEXT("Local override remains one encoded token"), VerificationRequest(TEXT("test+/=&other")),
+        FString(TEXT("/api/auth/magic-link/verify?token=test%2B%2F%3D%26other")));
     TestTrue(TEXT("Local deterministic link"), VerificationPath(Link + TEXT("&callbackURL=%2F"), Local, Path));
     TestTrue(TEXT("rc-mech browser test callback"), VerificationPath(Link + TEXT("&callbackURL=%2Fgarage"), Local, Path));
     TestEqual(TEXT("No browser callback"), Path, FString(TEXT("/api/auth/magic-link/verify?token=sample-123_abc")));

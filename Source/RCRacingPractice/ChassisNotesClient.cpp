@@ -25,6 +25,13 @@ struct FReplyData
     TArray<uint8> Bytes;
     FString Cookie;
 
+    FString Body() const
+    {
+        if (Bytes.IsEmpty()) return {};
+        FUTF8ToTCHAR Data(reinterpret_cast<const ANSICHAR*>(Bytes.GetData()), Bytes.Num());
+        return FString(Data.Length(), Data.Get());
+    }
+
     static size_t Receive(char* Data, size_t Size, size_t Count, void* Context)
     {
         auto& Reply = *static_cast<FReplyData*>(Context);
@@ -105,6 +112,21 @@ FReplyData Exchange(const FString& Url, const FString& Cookie, bool SignOut, std
     if (curl_easy_perform(Handle) == CURLE_OK) curl_easy_getinfo(Handle, CURLINFO_RESPONSE_CODE, &Reply.Status);
     return Reply;
 }
+
+// The worker may issue a fresh session just as the driver closes the picker.
+// Revoke only this response's cookie, without changing any saved session.
+void DiscardSignIn(FString Cookie)
+{
+    if (Cookie.IsEmpty() || IsEngineExitRequested()) return;
+    const FString Url = Origin() + TEXT("/api/auth/sign-out");
+    auto& Http = FHttpModule::Get();
+    if (!Http.IsHttpEnabled() || !Http.GetHttpManager().IsDomainAllowed(Url)) return;
+    auto* Certificates = &FSslModule::Get().GetCertificateManager();
+    Async(EAsyncExecution::ThreadPool, [Cookie = MoveTemp(Cookie), Url, Certificates] {
+        std::atomic_bool Cancelled{false};
+        Exchange(Url, Cookie, true, Cancelled, *Certificates);
+    });
+}
 }
 
 FClient::FClient() : Session(Credentials::Read()) {}
@@ -150,22 +172,17 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete, FS
         auto Reply = Exchange(Url, Cookie, Request == ERequest::SignOut, *Cancelled, *Certificates);
         // Local rc-mech uses the same token for every address, even across
         // requests. A neutral POST response alone cannot identify the driver.
-        bool WrongAccount = false;
-        if (Request == ERequest::Verify && !ExpectedEmail.IsEmpty() && Reply.Status == 200)
-        {
-            WrongAccount = Reply.Bytes.IsEmpty();
-            if (!WrongAccount)
-            {
-                FUTF8ToTCHAR Data(reinterpret_cast<const ANSICHAR*>(Reply.Bytes.GetData()), Reply.Bytes.Num());
-                WrongAccount = !VerifiedEmailMatches(FString(Data.Length(), Data.Get()), ExpectedEmail);
-            }
-        }
+        const bool WrongAccount = Request == ERequest::Verify && !ExpectedEmail.IsEmpty() &&
+            Reply.Status == 200 && !VerifiedEmailMatches(Reply.Body(), ExpectedEmail);
         if (Request == ERequest::Verify) Reply.Bytes.Empty();
         AsyncTask(ENamedThreads::GameThread, [Weak, Request, Cancelled, WrongAccount, Reply = MoveTemp(Reply),
             Complete = MoveTemp(Complete)]() mutable
         {
             const auto Self = Weak.Pin();
-            if (!Self || Cancelled->load()) return;
+            const bool Abandoned = !Self || Cancelled->load();
+            if (Request == ERequest::Verify && (Abandoned || WrongAccount || Reply.Status != 200))
+                DiscardSignIn(MoveTemp(Reply.Cookie));
+            if (Abandoned) return;
             Self->Pending.Reset();
             const long Status = Reply.Status;
             FString Error, Body;
@@ -179,7 +196,9 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete, FS
             else if (Status >= 500) Error = TEXT("ChassisNotes is temporarily unavailable. Try again later.");
             else if (Request == ERequest::Verify)
             {
-                if (Origin() == Local && (WrongAccount || Status != 200 || Reply.Cookie.IsEmpty()))
+                if (Origin() == Local && Status == 302)
+                    Error = TEXT("No active sign-in request. Check your email address and try again.");
+                else if (Origin() == Local && (WrongAccount || Status != 200 || Reply.Cookie.IsEmpty()))
                     Error = TEXT("Could not sign in locally. Check your ChassisNotes email and try again.");
                 else if (Status != 200 || Reply.Cookie.IsEmpty())
                     Error = TEXT("This link has expired or was already used. Request another link.");
@@ -196,11 +215,7 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete, FS
             {
                 if (!Reply.Cookie.IsEmpty() && !Reply.Cookie.Equals(Self->Session, ESearchCase::CaseSensitive))
                     Self->Remember(MoveTemp(Reply.Cookie));
-                if (Reply.Bytes.Num())
-                {
-                    FUTF8ToTCHAR Data(reinterpret_cast<const ANSICHAR*>(Reply.Bytes.GetData()), Reply.Bytes.Num());
-                    Body = FString(Data.Length(), Data.Get());
-                }
+                Body = Reply.Body();
             }
             Complete(MoveTemp(Error), MoveTemp(Body));
         });
@@ -215,22 +230,22 @@ void FClient::SignInLocal(const FString& SubmittedEmail, FComplete Complete)
         // Match rc-mech's local generator. Only native code handles the token.
         FString Token = FPlatformMisc::GetEnvironmentVariable(TEXT("MAGIC_LINK_TEST_TOKEN"));
         if (Token.IsEmpty()) Token = TEXT("local-test-token");
-        Verify(FString(Local) + VerifyPath + TEXT("?token=") + Token, MoveTemp(Complete), SubmittedEmail);
+        Send(ERequest::Verify, VerificationRequest(Token), MoveTemp(Complete), SubmittedEmail);
         return;
     }
 #endif
     Complete(TEXT("Local sign-in is unavailable."), {});
 }
 
-void FClient::Verify(const FString& Link, FComplete Complete, FString ExpectedEmail)
+void FClient::Verify(const FString& Link, FComplete Complete)
 {
     FString Path;
-    if ((Origin() == Local && ExpectedEmail.IsEmpty()) || !VerificationPath(Link, Origin(), Path))
+    if (Origin() != Production || !VerificationPath(Link, Production, Path))
     {
         Complete(TEXT("Invalid ChassisNotes sign-in link."), {});
         return;
     }
-    Send(ERequest::Verify, Path, MoveTemp(Complete), MoveTemp(ExpectedEmail));
+    Send(ERequest::Verify, Path, MoveTemp(Complete));
 }
 
 void FClient::Cars(FComplete Complete)

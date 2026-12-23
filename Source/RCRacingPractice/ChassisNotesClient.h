@@ -18,7 +18,7 @@ public:
     const FString& StorageNotice() const { return Notice; }
 
     void SignInLocal(const FString& SubmittedEmail, FComplete Complete);
-    void Verify(const FString& Link, FComplete Complete, FString ExpectedEmail = {});
+    void Verify(const FString& Link, FComplete Complete);
     void Cars(FComplete Complete);
     void Setups(const FCar& Car, FComplete Complete);
     void Setup(const FCar& Car, const FSelection& Choice, FComplete Complete);

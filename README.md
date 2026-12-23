@@ -160,7 +160,7 @@ The Fusion pivots, shock motion ratios, tire inclination and a force balance at 
 
 ### Load from ChassisNotes
 
-1. Open **Setup board → Load from ChassisNotes**. Enter your ChassisNotes email in Unreal and choose **Send magic link**. In local development your cars appear automatically. Windows Credential Manager keeps the session. **Sign out** clears it.
+1. Open **Setup board → Load from ChassisNotes**. Enter your ChassisNotes email in Unreal and choose **Send magic link**. In local development your cars appear automatically. In production, drag the unopened link from your email onto the marked area under the form. Opening the email link in a separate browser signs in that browser and uses up the link. Windows Credential Manager keeps the sim session. **Sign out** clears it.
 2. Choose an owned car, then **Current** or another saved setup. A car with no current setup still lists its saved setups. Check the car, setup, version, track, surface and source link before applying.
 3. Each import starts from stock B74.2 settings. Review the imported values, stock defaults and anything left out. A spacer needs a mounting point. Shock oil in cSt needs a manufacturer's wt conversion. The board checks mechanical fit and settles the buggy before allowing **Apply working copy**.
 4. Adjust the working copy and choose **Save & Drive**. **View source** shows the original response, including notes, raw values and unmapped fields, even offline. Board save version 9 reads older saves and keeps this snapshot separate from local adjustments. The sim only reads garage records.
