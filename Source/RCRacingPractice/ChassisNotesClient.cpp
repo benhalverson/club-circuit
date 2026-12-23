@@ -22,6 +22,7 @@ struct FReplyData
 {
     long Status = 0;
     bool TooLarge = false;
+    bool InvalidToken = false;
     TArray<uint8> Bytes;
     FString Cookie;
 
@@ -50,7 +51,14 @@ struct FReplyData
         const size_t Length = Size * Count;
         FUTF8ToTCHAR Converted(Data, int32(Length));
         FString Line(Converted.Length(), Converted.Get());
-        if (Line.RemoveFromStart(TEXT("Set-Cookie:"), ESearchCase::IgnoreCase))
+        if (Line.RemoveFromStart(TEXT("Location:"), ESearchCase::IgnoreCase))
+        {
+            // Verification omits callbackURL. Only Better Auth's specific
+            // rejection at the site root identifies a spent or unknown link.
+            Line.TrimStartAndEndInline();
+            static_cast<FReplyData*>(Context)->InvalidToken = Line == Origin() + TEXT("/?error=INVALID_TOKEN");
+        }
+        else if (Line.RemoveFromStart(TEXT("Set-Cookie:"), ESearchCase::IgnoreCase))
         {
             FString Cookie, Attributes;
             if (!Line.Split(TEXT(";"), &Cookie, &Attributes)) Cookie = Line;
@@ -196,7 +204,7 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete, FS
             else if (Status >= 500) Error = TEXT("ChassisNotes is temporarily unavailable. Try again later.");
             else if (Request == ERequest::Verify)
             {
-                if (Origin() == Local && Status == 302)
+                if (Origin() == Local && Status == 302 && Reply.InvalidToken)
                     Error = TEXT("No active sign-in request. Check your email address and try again.");
                 else if (Origin() == Local && (WrongAccount || Status != 200 || Reply.Cookie.IsEmpty()))
                     Error = TEXT("Could not sign in locally. Check your ChassisNotes email and try again.");

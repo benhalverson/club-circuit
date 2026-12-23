@@ -205,6 +205,7 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
             if (!Picker.Notice.Contains(TEXT("No active sign-in request")) && !Picker.Notice.Contains(TEXT("Could not sign in locally")))
                 return Fail(TEXT("Unexpected response to unrecognized email"));
             if (!ChassisNotes::Credentials::Read().IsEmpty()) return Fail(TEXT("Unrecognized email saved a session"));
+            Picker.Notice.Reset();
         }
         const FString Email = Retry ? FPlatformMisc::GetEnvironmentVariable(TEXT("OWNER_EMAIL")) :
             FString(TEXT("club-circuit-unregistered@example.invalid"));
@@ -226,8 +227,8 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
     }
     if (Step == EStep::Verify)
     {
-        if (!Picker.Client->SignedIn()) return false;
         if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Local verification or cars failed"));
+        if (!Picker.Client->SignedIn()) return false;
         if (Find(Picker, TEXT("SWebBrowser"))) return Fail(TEXT("Sign-in page still visible after success"));
 #if PLATFORM_WINDOWS
         Restored = MakeShared<ChassisNotes::FClient>();
