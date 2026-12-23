@@ -1,15 +1,20 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/Task.h"
 
 namespace ChassisNotes::Credentials
 {
-struct FVerification
+inline constexpr TCHAR SignOutPath[] = TEXT("/api/auth/sign-out");
+
+struct FResponse
 {
-    FString Cookie, Error;
+    int32 Status = 0;
+    FString Cookie, Body;
+    bool InvalidToken = false;
 };
 
-FVerification Verify(const FString& Path, const FString& ExpectedEmail);
+FResponse Exchange(const FString& Path, const FString& Cookie, const UE::Tasks::FCancellationToken* Cancel = nullptr);
 FString Read();
 bool Write(const FString& Session);
 bool Clear();

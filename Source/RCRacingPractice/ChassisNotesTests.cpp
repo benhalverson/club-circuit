@@ -26,6 +26,7 @@ bool FChassisNotesDropTest::RunTest(const FString& Parameters)
         Link.Replace(ChassisNotes::Production, ChassisNotes::Local), Link.Replace(TEXT("chassisnotes.com"), TEXT("chassisnotes.com.example"))})
     {
         const FDragDropEvent Invalid(FPointerEvent{}, FExternalDragOperation::NewText(Bad));
+        TestFalse(TEXT("Do not offer to accept an invalid link"), Target->OnDragOver(FGeometry(), Invalid).IsEventHandled());
         TestFalse(TEXT("Reject non-ChassisNotes data"), Target->OnDrop(FGeometry(), Invalid).IsEventHandled());
     }
     TestEqual(TEXT("Only one deliberate valid link was sent"), Received, 1);

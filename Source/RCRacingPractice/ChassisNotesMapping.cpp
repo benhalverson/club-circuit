@@ -1,5 +1,6 @@
 #include "ChassisNotes.h"
 
+#include "Algo/Find.h"
 #include "B74Board.h"
 #include "Dom/JsonObject.h"
 #include "Misc/AsciiSet.h"
@@ -227,8 +228,7 @@ struct FMapper
             }
             Value = FString::Printf(TEXT("%.17g"), Amount);
         }
-        const FString Left = Axle >= 0 ? Axles[Axle].Left + Key : Key;
-        const auto* Field = Board.FindByPredicate([&](const auto& F) { return F.Key == Left; });
+        const auto* Field = Algo::FindBy(Board, Axle >= 0 ? Axles[Axle].Left + Key : Key, &FB74Field::Key);
         if (!Field || !Field->Available(Review.Working))
         {
             Warn(Entry, TEXT("Hardware not fitted"));
@@ -244,8 +244,7 @@ struct FMapper
         Mapped.Add(Field->Key);
         if (Axle >= 0)
         {
-            const FString Right = Axles[Axle].Right + Key;
-            const auto* Mate = Board.FindByPredicate([&](const auto& F) { return F.Key == Right; });
+            const auto* Mate = Algo::FindBy(Board, Axles[Axle].Right + Key, &FB74Field::Key);
             if (!Mate || !Mate->Assign(Value))
             {
                 Review.Problem = TEXT("Cannot fit both sides of ") + Key;

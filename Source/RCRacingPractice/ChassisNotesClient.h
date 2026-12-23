@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ChassisNotes.h"
-#include "HttpFwd.h"
+#include "Tasks/Task.h"
 
 namespace ChassisNotes
 {
@@ -14,7 +14,7 @@ public:
     FClient();
     ~FClient();
     bool SignedIn() const { return !Session.IsEmpty(); }
-    bool Busy() const { return Verifying || Request; }
+    bool Busy() const { return Pending.IsValid(); }
     const FString& StorageNotice() const { return Notice; }
 
     void SignInLocal(const FString& SubmittedEmail, FComplete Complete);
@@ -26,12 +26,11 @@ public:
     void Cancel();
 
 private:
-    void Verify(const FString& Token, FString ExpectedEmail, FComplete Complete);
-    void Send(const FString& Path, FComplete Complete);
+    enum class ERequest { Read, Verify, SignOut };
+    void Send(ERequest Kind, FString Path, FComplete Complete, FString ExpectedEmail = {});
     void Remember(FString Cookie);
     void Forget();
     FString Session, Notice;
-    TSharedPtr<FComplete> Verifying;
-    FHttpRequestPtr Request;
+    TSharedPtr<UE::Tasks::FCancellationToken> Pending;
 };
 }

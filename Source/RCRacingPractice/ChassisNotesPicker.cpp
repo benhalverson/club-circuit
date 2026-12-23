@@ -70,7 +70,12 @@ public:
                 16, ChassisAmber)];
             return;
         }
-        if (auto* Input = FSlateApplication::Get().GetTextInputMethodSystem()) Browser->BindInputMethodSystem(Input);
+        auto& Slate = FSlateApplication::Get();
+        if (auto* Input = Slate.GetTextInputMethodSystem())
+        {
+            Browser->BindInputMethodSystem(Input);
+            Slate.OnPreShutdown().AddSP(Browser, &SWebBrowserView::UnbindInputMethodSystem);
+        }
 #if !UE_BUILD_SHIPPING
         if (ChassisNotes::Origin() == ChassisNotes::Local)
         {
@@ -95,7 +100,11 @@ public:
             Local->OnSent.Unbind();
             Window->UnbindUObject(TEXT("chassisnotes"), Local.Get(), true);
         }
-        if (Window) Window->CloseBrowser(true);
+        if (Window)
+        {
+            if (FSlateApplication::IsInitialized()) Window->UnbindInputMethodSystem();
+            Window->CloseBrowser(true);
+        }
         if (IWebBrowserModule::IsAvailable())
             if (auto* Browser = IWebBrowserModule::Get().GetSingleton(); Browser && !Browser->IsShuttingDown())
                 Browser->UnregisterContext(Context);
@@ -156,10 +165,10 @@ private:
 
 // Handle the original email link directly in Slate. Do not navigate CEF to
 // the one-time URL, look at the system clipboard or open dropped files.
-const FString* DroppedText(const FDragDropEvent& Event)
+FString DroppedToken(const FDragDropEvent& Event)
 {
     const auto Drag = Event.GetOperationAs<FExternalDragOperation>();
-    return Drag && Drag->HasText() && !Drag->HasFiles() ? &Drag->GetText() : nullptr;
+    return Drag && Drag->HasText() && !Drag->HasFiles() ? ChassisNotes::VerificationToken(Drag->GetText()) : FString{};
 }
 }
 
@@ -173,15 +182,12 @@ void SChassisNotesEmailLink::Construct(const FArguments& Args)
 
 FReply SChassisNotesEmailLink::OnDragOver(const FGeometry&, const FDragDropEvent& Event)
 {
-    const FString* Link = DroppedText(Event);
-    return Link && FStringView(*Link).TrimStart().StartsWith(ChassisNotes::Production, ESearchCase::CaseSensitive)
-        ? FReply::Handled() : FReply::Unhandled();
+    return DroppedToken(Event).IsEmpty() ? FReply::Unhandled() : FReply::Handled();
 }
 
 FReply SChassisNotesEmailLink::OnDrop(const FGeometry&, const FDragDropEvent& Event)
 {
-    const FString* Link = DroppedText(Event);
-    const FString Token = Link ? ChassisNotes::VerificationToken(*Link) : FString{};
+    const FString Token = DroppedToken(Event);
     if (Token.IsEmpty()) return FReply::Unhandled();
     OnLink.ExecuteIfBound(Token);
     return FReply::Handled();

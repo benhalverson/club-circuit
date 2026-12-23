@@ -2,43 +2,16 @@
 
 #include "Async/Async.h"
 #include "ChassisNotesCredentials.h"
-#include "Http.h"
 #include "HttpManager.h"
+#include "HttpModule.h"
 
 namespace ChassisNotes
 {
-namespace
+static bool Available(const FString& Path)
 {
-constexpr TCHAR SignOutPath[] = TEXT("/api/auth/sign-out");
-
-FHttpRequestPtr AuthenticatedRequest(const FString& Path, const FString& Cookie)
-{
-    if (Cookie.IsEmpty() || IsEngineExitRequested()) return {};
-    const FString Url = Origin() + Path;
-    // UE 5.9 redacts Set-Cookie but prints the outgoing Cookie in verbose
-    // and per-URL HTTP diagnostics. Never submit a credential in those modes.
-    if (UE_LOG_ACTIVE(LogHttp, Verbose)) return {};
-    if (const auto* Inspect = IConsoleManager::Get().FindConsoleVariable(TEXT("http.UrlPatternsToInspect")))
-    {
-        TArray<FString> Patterns;
-        Inspect->GetString().ParseIntoArrayWS(Patterns);
-        if (Patterns.ContainsByPredicate([&](const FString& Pattern) { return Url.Contains(Pattern); })) return {};
-    }
-    auto Http = FHttpModule::Get().CreateRequest();
-    Http->SetURL(Url);
-    Http->SetTimeout(15);
-    Http->SetHeader(TEXT("Accept"), TEXT("application/json"));
-    Http->SetHeader(TEXT("Cookie"), Cookie);
-    if (Path == SignOutPath)
-    {
-        Http->SetVerb(TEXT("POST"));
-        Http->SetHeader(TEXT("Origin"), Origin());
-        Http->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
-        Http->SetContentAsString(TEXT("{}"));
-    }
-    else Http->SetVerb(TEXT("GET"));
-    return Http;
-}
+    if (IsEngineExitRequested()) return false;
+    auto& Http = FHttpModule::Get();
+    return Http.IsHttpEnabled() && !Http.IsNullHttpEnabled() && Http.GetHttpManager().IsDomainAllowed(Origin() + Path);
 }
 
 FClient::FClient() : Session(Credentials::Read()) {}
@@ -46,10 +19,8 @@ FClient::~FClient() { Cancel(); }
 
 void FClient::Cancel()
 {
-    Verifying.Reset();
-    // Let a sign-out already sent to the server finish.
-    if (auto Previous = MoveTemp(Request); Previous && Previous->GetVerb() == TEXT("GET"))
-        Previous->CancelRequest();
+    if (Pending) Pending->Cancel();
+    Pending.Reset();
 }
 
 void FClient::Forget()
@@ -65,101 +36,69 @@ void FClient::Remember(FString Cookie)
         TEXT("Secure storage unavailable. Signed in for this board only.");
 }
 
-void FClient::Verify(const FString& Token, FString ExpectedEmail, FComplete Complete)
+void FClient::Send(ERequest Kind, FString Path, FComplete Complete, FString ExpectedEmail)
 {
     Cancel();
-    const FString Path = VerificationRequest(Token);
-    auto& Http = FHttpModule::Get();
-    if (!Http.IsHttpEnabled() || !Http.GetHttpManager().IsDomainAllowed(Origin() + VerifyPath))
+    const FString Cookie = Kind == ERequest::Verify ? FString{} : Session;
+    if (Kind == ERequest::SignOut) Forget();
+    if (!Available(Kind == ERequest::Verify ? FString(VerifyPath) : Path) || (Kind != ERequest::Verify && Cookie.IsEmpty()))
     {
-        Complete(TEXT("ChassisNotes is unavailable. Your local setup is still available."), {});
+        Complete(Kind == ERequest::SignOut ? TEXT("Signed out locally. Could not confirm server sign-out.") :
+            TEXT("ChassisNotes is unavailable. Your local setup is still available."), {});
         return;
     }
-    Verifying = MakeShared<FComplete>(MoveTemp(Complete));
-    Async(EAsyncExecution::ThreadPool, [Weak = AsWeak(), Callback = Verifying, Path, Email = MoveTemp(ExpectedEmail)] {
-        auto Result = Credentials::Verify(Path, Email);
-        AsyncTask(ENamedThreads::GameThread, [Weak, Callback, Result = MoveTemp(Result)]() mutable {
+
+    Pending = MakeShared<UE::Tasks::FCancellationToken>();
+    Async(EAsyncExecution::ThreadPool, [Weak = AsWeak(), Kind, Path = MoveTemp(Path), Cookie, Task = Pending,
+        ExpectedEmail = MoveTemp(ExpectedEmail), Complete = MoveTemp(Complete)]() mutable {
+        // Leaving the board cancels reads and pending verification, but sign-out must still finish.
+        auto Reply = Credentials::Exchange(Path, Cookie, Kind == ERequest::SignOut ? nullptr : Task.Get());
+        // rc-mech reuses the same local token for every address.
+        const bool WrongAccount = Kind == ERequest::Verify && !ExpectedEmail.IsEmpty() &&
+            Reply.Status == 200 && !VerifiedEmailMatches(Reply.Body, ExpectedEmail);
+        if (Kind == ERequest::Verify) Reply.Body.Empty();
+        AsyncTask(ENamedThreads::GameThread, [Weak, Kind, Task, WrongAccount, Reply = MoveTemp(Reply),
+            Complete = MoveTemp(Complete)]() mutable {
             const auto Self = Weak.Pin();
-            const bool Abandoned = !Self || Self->Verifying != Callback;
-            if (Abandoned || !Result.Error.IsEmpty())
-            {
-                // Discard any session issued while the picker was closing or for a different local address.
-                if (auto Revoke = AuthenticatedRequest(SignOutPath, Result.Cookie)) Revoke->ProcessRequest();
-            }
+            const bool Abandoned = !Self || Task->IsCanceled();
+            const int32 Status = Reply.Status;
+            if (Kind == ERequest::Verify && (Abandoned || WrongAccount || Status != 200) &&
+                !Reply.Cookie.IsEmpty() && Available(Credentials::SignOutPath))
+                Async(EAsyncExecution::ThreadPool, [Issued = MoveTemp(Reply.Cookie)] {
+                    Credentials::Exchange(Credentials::SignOutPath, Issued);
+                });
             if (Abandoned) return;
-            Self->Verifying.Reset();
-            if (Result.Error.IsEmpty()) Self->Remember(MoveTemp(Result.Cookie));
-            (*Callback)(MoveTemp(Result.Error), {});
+            Self->Pending.Reset();
+            FString Error;
+            if (Kind == ERequest::SignOut)
+            {
+                if (Status != 200 && Status != 401) Error = TEXT("Signed out locally. Could not confirm server sign-out.");
+            }
+            else if (!Status) Error = TEXT("Cannot connect to ChassisNotes. Check your connection or use the local board.");
+            else if (Status == 413) Error = TEXT("This response is too large to import.");
+            else if (Status == 429) Error = TEXT("Too many requests. Wait a moment and try again.");
+            else if (Status >= 500) Error = TEXT("ChassisNotes is temporarily unavailable. Try again later.");
+            else if (Kind == ERequest::Verify)
+            {
+                if (Origin() == Local && Reply.InvalidToken)
+                    Error = TEXT("No active sign-in request. Check your email address and try again.");
+                else if (WrongAccount || Status != 200 || Reply.Cookie.IsEmpty())
+                    Error = Origin() == Local ? TEXT("Could not sign in locally. Check your ChassisNotes email and try again.") :
+                        TEXT("This link has expired or was already used. Request another link.");
+                else Self->Remember(MoveTemp(Reply.Cookie));
+            }
+            else if (Status == 401 || Status == 403)
+            {
+                Self->Forget();
+                Error = TEXT("Your session expired. Sign in again.");
+            }
+            else if (Status == 404) Error = TEXT("That car or setup is unavailable. Refresh your garage.");
+            else if (Status != 200) Error = TEXT("Could not load ChassisNotes data. Try again.");
+            else if (!Reply.Cookie.IsEmpty() && !Reply.Cookie.Equals(Self->Session, ESearchCase::CaseSensitive))
+                Self->Remember(MoveTemp(Reply.Cookie));
+            Complete(MoveTemp(Error), MoveTemp(Reply.Body));
         });
     });
-}
-
-void FClient::Send(const FString& Path, FComplete Complete)
-{
-    Cancel();
-    const bool SigningOut = Path == SignOutPath;
-    auto Http = AuthenticatedRequest(Path, Session);
-    if (SigningOut) Forget();
-    if (!Http)
-    {
-        Complete(SigningOut ? TEXT("Signed out locally. Could not confirm server sign-out.") :
-            TEXT("Cannot send a session during detailed HTTP logging. Turn off HTTP tracing and retry."), {});
-        return;
-    }
-
-    struct FResponseData
-    {
-        FUtf8String Body;
-        FString Cookie;
-        bool TooLarge = false;
-    };
-    const auto Reply = MakeShared<FResponseData>();
-    Http->SetResponseBodyReceiveStreamDelegateV2(FHttpRequestStreamDelegateV2::CreateLambda(
-        [Reply](void* Data, int64& Size) {
-            if (Size > 8 * 1024 * 1024 - Reply->Body.Len())
-            {
-                Reply->TooLarge = true;
-                Size = 0;
-            }
-            else Reply->Body.AppendChars(static_cast<const UTF8CHAR*>(Data), int32(Size));
-        }));
-    Http->OnHeaderReceived().BindLambda([Reply](FHttpRequestPtr, const FString& Name, const FString& Header) {
-        if (Name == TEXT("Set-Cookie"))
-            if (FString Cookie = SessionCookie(Header); !Cookie.IsEmpty()) Reply->Cookie = MoveTemp(Cookie);
-    });
-    Http->OnProcessRequestComplete().BindLambda([Weak = AsWeak(), SigningOut, Reply, Complete = MoveTemp(Complete)]
-        (FHttpRequestPtr Sent, FHttpResponsePtr Response, bool Success) {
-        auto Self = Weak.Pin();
-        if (!Self || Self->Request != Sent) return;
-        Self->Request.Reset();
-        const int32 Status = Success && Response && Sent->GetEffectiveURL().Equals(Sent->GetURL(), ESearchCase::CaseSensitive)
-            ? Response->GetResponseCode() : 0;
-        FString Error, Body;
-        if (SigningOut)
-        {
-            if (Status != 200 && Status != 401) Error = TEXT("Signed out locally. Could not confirm server sign-out.");
-        }
-        else if (Reply->TooLarge) Error = TEXT("This response is too large to import.");
-        else if (!Status) Error = TEXT("Cannot connect to ChassisNotes. Check your connection or use the local board.");
-        else if (Status == 429) Error = TEXT("Too many requests. Wait a moment and try again.");
-        else if (Status >= 500) Error = TEXT("ChassisNotes is temporarily unavailable. Try again later.");
-        else if (Status == 401 || Status == 403)
-        {
-            Self->Forget();
-            Error = TEXT("Your session expired. Sign in again.");
-        }
-        else if (Status == 404) Error = TEXT("That car or setup is unavailable. Refresh your garage.");
-        else if (Status != 200) Error = TEXT("Could not load ChassisNotes data. Try again.");
-        else
-        {
-            if (!Reply->Cookie.IsEmpty() && !Reply->Cookie.Equals(Self->Session, ESearchCase::CaseSensitive))
-                Self->Remember(MoveTemp(Reply->Cookie));
-            Body = FString(Reply->Body);
-        }
-        Complete(MoveTemp(Error), MoveTemp(Body));
-    });
-    Request = Http;
-    Http->ProcessRequest();
 }
 
 void FClient::SignInLocal(const FString& SubmittedEmail, FComplete Complete)
@@ -170,7 +109,7 @@ void FClient::SignInLocal(const FString& SubmittedEmail, FComplete Complete)
         // Match rc-mech's local generator. Only native code handles the token.
         FString Token = FPlatformMisc::GetEnvironmentVariable(TEXT("MAGIC_LINK_TEST_TOKEN"));
         if (Token.IsEmpty()) Token = TEXT("local-test-token");
-        Verify(Token, SubmittedEmail, MoveTemp(Complete));
+        Send(ERequest::Verify, VerificationRequest(Token), MoveTemp(Complete), SubmittedEmail);
         return;
     }
 #endif
@@ -184,18 +123,18 @@ void FClient::VerifyToken(const FString& Token, FComplete Complete)
         Complete(TEXT("Invalid ChassisNotes sign-in link."), {});
         return;
     }
-    Verify(Token, {}, MoveTemp(Complete));
+    Send(ERequest::Verify, VerificationRequest(Token), MoveTemp(Complete));
 }
 
 void FClient::Cars(FComplete Complete)
 {
-    Send(TEXT("/api/v1/cars"), MoveTemp(Complete));
+    Send(ERequest::Read, TEXT("/api/v1/cars"), MoveTemp(Complete));
 }
 
 void FClient::Setups(const FCar& Car, FComplete Complete)
 {
     if (!ValidId(Car.Id)) { Complete(TEXT("Invalid car ID."), {}); return; }
-    Send(TEXT("/api/v1/cars/") + Car.Id + TEXT("/setups"), MoveTemp(Complete));
+    Send(ERequest::Read, TEXT("/api/v1/cars/") + Car.Id + TEXT("/setups"), MoveTemp(Complete));
 }
 
 void FClient::Setup(const FCar& Car, const FSelection& Choice, FComplete Complete)
@@ -205,12 +144,12 @@ void FClient::Setup(const FCar& Car, const FSelection& Choice, FComplete Complet
         Complete(TEXT("Invalid setup selection."), {});
         return;
     }
-    Send(TEXT("/api/v1/cars/") + Car.Id + TEXT("/setups/") +
+    Send(ERequest::Read, TEXT("/api/v1/cars/") + Car.Id + TEXT("/setups/") +
         (Choice.IsCurrent() ? FString(TEXT("current")) : Choice.SetupId), MoveTemp(Complete));
 }
 
 void FClient::SignOut(FComplete Complete)
 {
-    Send(SignOutPath, MoveTemp(Complete));
+    Send(ERequest::SignOut, Credentials::SignOutPath, MoveTemp(Complete));
 }
 }
