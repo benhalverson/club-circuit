@@ -241,6 +241,11 @@ FReply SChassisNotesPicker::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
 void SChassisNotesPicker::SignIn(FString Message)
 {
     Notice = MoveTemp(Message);
+    if constexpr (!PLATFORM_WINDOWS)
+    {
+        Content->SetContent(Caption(TEXT("ChassisNotes sign-in requires Windows. Your local setup is still available.")));
+        return;
+    }
     auto Form = SNew(SVerticalBox);
     const bool Local = ChassisNotes::Origin() == ChassisNotes::Local;
     AddRow(Form, Caption(Local
