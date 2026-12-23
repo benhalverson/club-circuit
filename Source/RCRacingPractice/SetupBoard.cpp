@@ -3,6 +3,8 @@
 #include "B74Presentation.h"
 #include "CarpetEditor.h"
 #include "CarpetOverlay.h"
+#include "ChassisNotesPicker.h"
+#include "Framework/Application/SlateApplication.h"
 #include "StandOverlay.h"
 #include "Algo/Find.h"
 #include "Materials/MaterialInterface.h"
@@ -73,6 +75,10 @@ public:
     TWeakObjectPtr<UB74PresentationComponent> Hero;
     bool WasMovable=false, Shell=true;
     B74::Setup Draft;
+    FChassisNotesSource Source;
+    TSharedPtr<ChassisNotes::FClient> Chassis;
+    TSharedPtr<SChassisNotesPicker> Picker;
+    TSharedPtr<SWidget> BoardControls;
     B74::Reading Current,Previous;
     B74::SuspensionSetup Prior;
     FString Notice;
@@ -87,6 +93,34 @@ public:
     double Azimuth=-55,Elevation=31,Zoom=1;
     FVector Pan=FVector::ZeroVector;
     FVector2f ViewSize=FVector2f::ZeroVector;
+
+    void BrowseChassisNotes(bool Original)
+    {
+        if (Picker || (Original && !Source.IsSet())) return;
+        if (!Chassis) Chassis=MakeShared<ChassisNotes::FClient>();
+        TWeakPtr<SB74Board> Weak=SharedThis(this);
+        SAssignNew(Picker,SChassisNotesPicker,Chassis.ToSharedRef(),
+            [Weak](const ChassisNotes::FReview* Import) {
+                if (auto Board=Weak.Pin()) Board->ReturnToBoard(Import);
+            },Original?&Source:nullptr);
+        ChildSlot[Picker.ToSharedRef()];
+        FSlateApplication::Get().SetKeyboardFocus(Picker);
+    }
+
+    void ReturnToBoard(const ChassisNotes::FReview* Import)
+    {
+        if (Import)
+        {
+            if (!Import->CanApply() || !ApplyPower(Import->Working)) return;
+            Source=Import->Source;
+            SelectPage(0);
+            Notice=TEXT("Working copy applied · Save to keep it");
+        }
+        Chassis->Cancel();
+        ChildSlot[BoardControls.ToSharedRef()];
+        Picker.Reset();
+        FSlateApplication::Get().SetKeyboardFocus(SharedThis(this));
+    }
 
     void Refresh()
     {
@@ -246,7 +280,7 @@ public:
     {
         Editor=Owner;
         PC=Controller;
-        Draft=LoadB74Setup();
+        Draft=LoadB74Setup(nullptr,&Source);
         if (Owner->Comparison->Current.Valid()) Mode=Owner->Comparison->Current.Mode;
         Prior=Draft.suspension;
         B74::Settle(Draft,Current);
@@ -261,13 +295,24 @@ public:
         };
         auto Row=[&]() { auto Box=SNew(SHorizontalBox); Add(Box); return Box; };
         auto Button=[](TSharedRef<SHorizontalBox> Box,FString Name,TFunction<void()> Act,TFunction<bool()> Selected={},float SlotWeight=1.f) {
-            Box->AddSlot().FillWidth(SlotWeight).Padding(1,0)[SNew(SButton)
+            auto Control=SNew(SButton)
                 .HAlign(HAlign_Center).ContentPadding(FMargin(3,5))
                 .ButtonColorAndOpacity_Lambda([Selected]{return FSlateColor(Selected && Selected()?BoardMint:FLinearColor::White);})
                 .OnClicked_Lambda([Act]{Act();return FReply::Handled();})
-                [SNew(STextBlock).Text(BoardLabel(Name)).Font(FCoreStyle::GetDefaultFontStyle("Bold",15))]];
+                [SNew(STextBlock).Text(BoardLabel(Name)).Font(FCoreStyle::GetDefaultFontStyle("Bold",15))];
+            Box->AddSlot().FillWidth(SlotWeight).Padding(1,0)[Control];
+            return Control;
         };
         Text([] {return TEXT("B74.2    /    SETUP BOARD");},BoardMint,22);
+        Button(Row(),TEXT("Load from ChassisNotes"),[this]{BrowseChassisNotes(false);})->SetTag(TEXT("ChassisNotesOpen"));
+        auto Original=Row();
+        Original->SetVisibility(TAttribute<EVisibility>::CreateLambda([this]{
+            return Source.IsSet()?EVisibility::Visible:EVisibility::Collapsed;
+        }));
+        Original->AddSlot().FillWidth(1.8f).VAlign(VAlign_Center)[SNew(STextBlock)
+            .Text_Lambda([this]{return BoardLabel(Source.Label());}).ColorAndOpacity(BoardMint)
+            .Font(FCoreStyle::GetDefaultFontStyle("Regular",14)).AutoWrapText(true)];
+        Button(Original,TEXT("View source"),[this]{BrowseChassisNotes(true);})->SetTag(TEXT("ChassisNotesOriginal"));
         auto Tabs=Row();
         Button(Tabs,TEXT("Suspension"),[this]{SelectPage(0);},[this]{return Page==0;},1.6f);
         Button(Tabs,TEXT("Power"),[this]{SelectPage(1);},[this]{return Page==1;});
@@ -709,7 +754,7 @@ public:
             },[Ready]{return !Ready;});
         if (Ready || Owner->Stand)
             Button(Exit,TEXT("Save & Drive"),[this]{if (Editor.IsValid()) Editor->CloseBoard(true);},[]{return true;},1.15f);
-        ChildSlot.HAlign(HAlign_Left)[SNew(SBox).WidthOverride(BoardWidth)
+        BoardControls=SNew(SBox).HAlign(HAlign_Left)[SNew(SBox).WidthOverride(BoardWidth)
             [SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(BoardInk).Padding(15)
                 [
                     SNew(SVerticalBox)
@@ -721,6 +766,7 @@ public:
                     }).Font(FCoreStyle::GetDefaultFontStyle("Bold",16)).ColorAndOpacity(Amber).AutoWrapText(true)]
                     + SVerticalBox::Slot().AutoHeight()[Exit]
                 ]]];
+        ChildSlot[BoardControls.ToSharedRef()];
     }
 
     virtual bool SupportsKeyboardFocus() const override { return true; }
@@ -734,6 +780,7 @@ public:
     TArray<FMarker> Markers(const FGeometry& G) const
     {
         TArray<FMarker> Result;
+        if (Picker) return Result;
         if (!PC.IsValid() || !Stage.IsValid()) return Result;
         int W,H;
         PC->GetViewportSize(W,H);
@@ -1003,6 +1050,7 @@ bool ACarpetEditor::CloseBoard(bool bDrive)
 bool ACarpetEditor::FinishBoard(EBoardExit Action)
 {
     if (!Board) return false;
+    if (Board->Picker && Action!=EBoardExit::Cancel) return false;
     if (Action==EBoardExit::Save && Stand) return false;
     if (Action==EBoardExit::SaveAndDrive && !StartReady())
     {
@@ -1011,7 +1059,7 @@ bool ACarpetEditor::FinishBoard(EBoardExit Action)
     }
     if (Action!=EBoardExit::Cancel)
     {
-        if (!SaveB74Setup(Board->Draft))
+        if (!SaveB74Setup(Board->Draft,Board->Source))
         {
             Board->Notice=TEXT("Save failed. Draft retained.");
             return false;

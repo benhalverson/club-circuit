@@ -7,6 +7,8 @@ public class RCRacingPractice : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         if (Target.Platform == UnrealTargetPlatform.Win64)
             PublicSystemLibraries.AddRange(new[] { "dinput8.lib", "dxguid.lib", "ole32.lib" });
+        PrivateDependencyModuleNames.AddRange(new[] { "Json", "ApplicationCore", "WebBrowser" });
+        if (Target.bBuildEditor) PrivateDependencyModuleNames.Add("UnrealEd");
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
         PrivateDependencyModuleNames.AddRange(new[] { "InputCore", "EnhancedInput", "Slate", "SlateCore", "PhysicsCore", "Chaos", "ChaosVehicles", "ChaosVehiclesCore", "ProceduralMeshComponent" });
     }

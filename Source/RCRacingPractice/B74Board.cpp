@@ -190,9 +190,10 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
     return false;
 }
 
-B74::Setup LoadB74Setup(FString* Identity)
+B74::Setup LoadB74Setup(FString* Identity,FChassisNotesSource* Source)
 {
     B74::Setup Setup;
+    if (Source) *Source={};
     if (Identity) *Identity=TEXT("B74.2 / Fusion");
     if (UseSlot() && UGameplayStatics::DoesSaveGameExist(Slot(),0))
     {
@@ -200,6 +201,11 @@ B74::Setup LoadB74Setup(FString* Identity)
         if (Data && Data->Restore(Setup))
         {
             if (Identity) *Identity=TEXT("B74.2 / ")+Data->Revision.ToString();
+            if (Data->Version>=9 && Data->Source.IsSet())
+            {
+                if (Source) *Source=Data->Source;
+                if (Identity) *Identity+=TEXT(" / ChassisNotes ")+Data->Source.Label()+TEXT(" / ")+Data->Source.SetupId;
+            }
             return Setup;
         }
         UE_LOG(LogTemp,Warning,TEXT("Invalid B74 board save. Restoring Fusion geometry."));
@@ -251,12 +257,13 @@ void UB74BoardSave::CapturePower(const B74::Setup& Setup)
             Power.Add(Field.Key,Field.SerializedValue());
 }
 
-bool SaveB74Setup(const B74::Setup& Setup)
+bool SaveB74Setup(const B74::Setup& Setup,const FChassisNotesSource& Source)
 {
     B74::Reading Reading;
     if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
     auto* Data=NewObject<UB74BoardSave>();
     Data->Version=UB74BoardSave::CurrentVersion;
+    Data->Source=Source;
     Data->CapturePower(Setup);
     Data->Revision=FGuid::NewGuid();
     Data->Left=Setup.leftEPA;

@@ -55,7 +55,10 @@ B74::Setup UBuggyDrive::AppliedSetup() const
 
 TMap<FString,FString> UBuggyDrive::AppliedSetupSnapshot() const
 {
-    return Bridge ? B74Snapshot(AppliedSetup()) : TMap<FString,FString>{};
+    if (!Bridge) return {};
+    auto Values=B74Snapshot(AppliedSetup());
+    SetupSource.Record(Values);
+    return Values;
 }
 
 void UBuggyDrive::StartPass(B74::TestMode Mode)
@@ -104,6 +107,7 @@ void UBuggyDrive::AdoptControls(UBuggyDrive& Old)
             Settings = Old.Bridge->Settings;
         }
         SetupRevision=Old.SetupRevision;
+        SetupSource=Old.SetupSource;
         {
             FScopeLock Guard(&Bridge->Lock);
             Bridge->Settings=Settings;
@@ -765,7 +769,7 @@ TArray<double> UBuggyDrive::SteeringTelemetry() const
 
 void UBuggyDrive::LoadSteeringSetup()
 {
-    Bridge->Settings=LoadB74Setup(&SetupRevision);
+    Bridge->Settings=LoadB74Setup(&SetupRevision,&SetupSource);
     auto S=Bridge->Settings;
     ApplySettings(S.leftEPA,S.rightEPA,S.innerHole,false);
 }
@@ -790,7 +794,7 @@ void UBuggyDrive::ApplySettings(double L,double R,bool bInner,bool bSave)
     SteeringAwakeTime=.45f;
     SetSteeringAwake(true);
     if (!bSave || FParse::Param(FCommandLine::Get(),TEXT("CarpetTest"))) return;
-    if (!SaveB74Setup(Bridge->Settings))
+    if (!SaveB74Setup(Bridge->Settings,SetupSource))
         UE_LOG(LogTemp,Warning,TEXT("Unable to save B74 steering settings."));
 }
 

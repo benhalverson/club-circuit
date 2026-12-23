@@ -1,0 +1,115 @@
+{
+  "setup": {
+    "id": "b7420000-0000-4000-8000-000000000013",
+    "carId": "b7420000-0000-4000-8000-000000000001",
+    "name": "Friday carpet",
+    "status": "active",
+    "current": true,
+    "context": {
+      "recordedAt": null,
+      "track": "Nor-Cal Hobbies",
+      "event": null,
+      "surface": "Carpet",
+      "traction": null,
+      "moisture": null,
+      "condition": null,
+      "temperature": null
+    },
+    "sections": {
+      "vehicle": {
+        "rideHeight": "1.2 cm",
+        "weight": "1,510 g",
+        "wheelbase": "285 mm"
+      },
+      "drivetrain": {
+        "driveType": "4WD",
+        "frontDiffOil": "30000 cSt",
+        "rearDiffOil": "10k",
+        "centerSlipper": "Decoupled",
+        "slipperTurns": 0,
+        "motor": "17.5T",
+        "pinion": "26T",
+        "spur": "72T"
+      },
+      "electronics": {
+        "esc": "Carpet ESC",
+        "escSettings": "Blinky",
+        "servo": "ProTek 160T",
+        "battery": "2S LCG",
+        "batteryCapacity": "5.2 Ah",
+        "motorTiming": 0,
+        "dragBrake": "0%",
+        "batteryWeight": "0.2 kg"
+      },
+      "tires": {
+        "front": "Fuzz Bite",
+        "rear": "Mini Dart",
+        "frontInsert": "Closed cell",
+        "rearWheel": "3348W"
+      },
+      "shocks": {
+        "frontSpring": "Blue",
+        "frontOil": "35 wt",
+        "rearSpring": "Green",
+        "rearOil": "450 cSt",
+        "frontTowerHole": 2,
+        "rearArmHole": "B",
+        "frontPistonHoles": 2,
+        "frontPistonBore": {
+          "value": 1.7,
+          "unit": "mm"
+        }
+      },
+      "frontSuspension": {
+        "camber": "-1°",
+        "toe": 0,
+        "caster": "9°",
+        "swayBar": "1.7 mm",
+        "innerCamberLinkPosition": "5 - Inside middle",
+        "outerCamberLinkSpacer": "2.0 mm",
+        "steeringLinkSpacers": "1/0 mm",
+        "spacers": "3 mm"
+      },
+      "rearSuspension": {
+        "camber": "-2°",
+        "swayBar": 0,
+        "linkMountSpacer": 0,
+        "outerCamberLinkSpacer": "2 mm",
+        "cBlockPill": "up/in"
+      },
+      "notes": {
+        "setupNotes": "Check rear grip after two laps."
+      }
+    },
+    "tires": {
+      "front": "Fuzz Bite",
+      "rear": "Mini Dart",
+      "frontInsert": "Closed cell",
+      "rearWheel": "3348W"
+    },
+    "notes": "Check rear grip after two laps.",
+    "source": {
+      "url": "https://example.com/setup/13",
+      "pdfUrl": null,
+      "pdfTitle": null,
+      "pdfPage": 2,
+      "metadata": {
+        "pdfPage": 2,
+        "venue": "Nor-Cal"
+      }
+    },
+    "copiedFromSetupId": null,
+    "rawValues": {
+      "rearShockOil": "450 cSt",
+      "outerStud": "2.0 mm"
+    },
+    "unmappedValues": {
+      "uncertain": {
+        "frontInnerSpacer": "unspecified"
+      }
+    },
+    "createdAt": "2026-12-01T12:00:00.000Z",
+    "updatedAt": "2026-12-01T12:00:00.000Z",
+    "version": 7
+  }
+}

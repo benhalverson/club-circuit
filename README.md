@@ -158,6 +158,17 @@ From the layout editor, **Save Setup** stores the complete setup in `B74Board.sa
 
 The Fusion pivots, shock motion ratios, tire inclination and a force balance at the current mass and center of mass determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The default suspension retains the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
 
+### Load from ChassisNotes
+
+1. Open **Setup board → Load from ChassisNotes** and choose **Sign in with a passkey**. Approve the prompt for the site shown on the board. The embedded ChassisNotes page handles authentication. An active browser session opens your garage automatically. Choose **Sign out** to end it.
+2. Choose an owned car, then **Current** or another saved setup. If a compatible B74.2 has no saved setups, the board previews the stock 4WD defaults. If it has saved setups but none is current, you can choose the defaults or any saved setup. Check the car, setup, version, track, surface and source link before applying.
+3. Each import starts from stock B74.2 settings. Review the imported values, stock defaults and anything left out. A spacer needs a mounting point. Shock oil in cSt needs a manufacturer's wt conversion. The board checks mechanical fit and settles the buggy before allowing **Apply working copy**.
+4. Adjust the working copy and choose **Save & Drive**. **View source** shows the original response, including notes, raw values and unmapped fields, even offline. Board save version 9 reads older saves and keeps this snapshot separate from local adjustments. The sim only reads garage records.
+
+The editor and game default to `https://chassisnotes.com`. For local development, launch with `-ChassisNotesLocal` to use the existing `rc-mech` worker (`pnpm worker:dev`) at `http://localhost:8787`. Board fixtures default to localhost. Shipping always uses production. Use a passkey registered for the selected site in **ChassisNotes → Settings → Passkeys**. Local and production use separate browser profiles.
+
+Run `ClubCircuit.Carpet.ChassisNotes` for browser navigation and response mapping. Run `ClubCircuit.PIE.ChassisNotes` with `-CarpetTest -BoardFixture -RenderOffscreen` for the fixture import and Nor-Cal Hobbies CCW drive. Repeat in a fresh process with `-ChassisNotesReopen` to check the saved copy and original. Add `-ChassisNotesBrowser` to check the local page and passkey support. For interactive testing run with `-ChassisNotesLocal` in a visible editor, approve a local test passkey and verify the garage opens. This test uses a separate test profile and signs out after checking the available cars and setups.
+
 ### Geometry and alignment
 
 Open **F3 → Geometry** to inspect the car with the shell off. Choose **Front** or **Rear**. **Both** displays the left value and writes the entered value to both sides. Choose **Left** or **Right** for an asymmetric setup. A marker selects one side and scrolls to the corresponding control. **I/O** mark the inner and outer camber mounts, **R/P** mark the rack and steering plate, and **A–D** mark the arm blocks.
