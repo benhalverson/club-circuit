@@ -465,7 +465,7 @@ bool ACarpetEditor::Drive()
         Summary.Reset();
         ActiveRun = NewObject<UPracticeRun>(this);
         ActiveRun->Begin(Layout, DriveComponent->StartTiming());
-        ActiveRun->SetupFields = B74Snapshot(DriveComponent->AppliedSetup());
+        ActiveRun->SetupFields = DriveComponent->AppliedSetupSnapshot();
         ActiveRun->MarshalDelay = Delay;
     }
     return true;

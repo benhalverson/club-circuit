@@ -5,6 +5,7 @@
 #include "B74Steering.h"
 #include "B74Pass.h"
 #include "B74Landing.h"
+#include "ChassisNotesSource.h"
 #include "PracticeTiming.h"
 #include "FlyskyInput.h"
 #include "BuggyDrive.generated.h"
@@ -124,6 +125,7 @@ private:
     FVehicleInputRateConfig DefaultSteering;
     void LoadSteeringSetup();
     FString SetupRevision;
+    FChassisNotesSource SetupSource;
     void ApplySettings(double L,double R,bool bInner,bool bSave);
     void SetSteeringAwake(bool bAwake);
     float DigitalRelease = 0.f;

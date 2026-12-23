@@ -1,6 +1,7 @@
 #pragma once
 #include "GameFramework/SaveGame.h"
 #include "B74Settlement.h"
+#include "ChassisNotesSource.h"
 #include "B74Board.generated.h"
 
 UCLASS()
@@ -11,7 +12,8 @@ public:
     // UE omits values equal to the class default. Original saves have
     // no version tag, so keep their read default stable across upgrades.
     UPROPERTY() int32 Version=1;
-    static constexpr int32 CurrentVersion=8;
+    static constexpr int32 CurrentVersion=9;
+    UPROPERTY() FChassisNotesSource Source;
     UPROPERTY() TArray<int32> Holes;
     UPROPERTY() TArray<int32> Spacers;
     UPROPERTY() FGuid Revision;
@@ -88,6 +90,6 @@ void RestoreFactoryTires(TMap<FString,FString>& Snapshot);
 TMap<FString,FString> B74Snapshot(const B74::Setup& Setup);
 FString DescribeB74Setup(const B74::Setup& Setup,const FString& Identity);
 
-B74::Setup LoadB74Setup(FString* Identity=nullptr);
-bool SaveB74Setup(const B74::Setup& Setup);
+B74::Setup LoadB74Setup(FString* Identity=nullptr,FChassisNotesSource* Source=nullptr);
+bool SaveB74Setup(const B74::Setup& Setup,const FChassisNotesSource& Source);
 FString B74SetupIdentity();

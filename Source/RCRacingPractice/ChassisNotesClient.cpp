@@ -1,0 +1,228 @@
+#include "ChassisNotesClient.h"
+
+#include "Async/Async.h"
+#include "ChassisNotesCredentials.h"
+#include "HttpManager.h"
+#include "HttpModule.h"
+#include "Ssl.h"
+#include "Misc/ScopeExit.h"
+
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#endif
+THIRD_PARTY_INCLUDES_START
+#include <curl/curl.h>
+THIRD_PARTY_INCLUDES_END
+
+namespace ChassisNotes
+{
+namespace
+{
+struct FReplyData
+{
+    long Status = 0;
+    bool TooLarge = false;
+    TArray<uint8> Bytes;
+    FString Cookie;
+
+    static size_t Receive(char* Data, size_t Size, size_t Count, void* Context)
+    {
+        auto& Reply = *static_cast<FReplyData*>(Context);
+        const size_t Length = Size * Count;
+        if (Length > size_t(8 * 1024 * 1024 - Reply.Bytes.Num()))
+        {
+            Reply.TooLarge = true;
+            return 0;
+        }
+        Reply.Bytes.Append(reinterpret_cast<uint8*>(Data), int32(Length));
+        return Length;
+    }
+
+    static size_t Header(char* Data, size_t Size, size_t Count, void* Context)
+    {
+        const size_t Length = Size * Count;
+        FUTF8ToTCHAR Converted(Data, int32(Length));
+        FString Line(Converted.Length(), Converted.Get());
+        if (Line.RemoveFromStart(TEXT("Set-Cookie:"), ESearchCase::IgnoreCase))
+        {
+            FString Cookie, Attributes;
+            if (!Line.Split(TEXT(";"), &Cookie, &Attributes)) Cookie = Line;
+            Cookie.TrimStartAndEndInline();
+            if (ValidSession(Cookie, Origin())) static_cast<FReplyData*>(Context)->Cookie = MoveTemp(Cookie);
+        }
+        return Length;
+    }
+};
+
+CURLcode UseEngineCertificates(CURL*, void* Context, void* Manager)
+{
+    static_cast<ISslCertificateManager*>(Manager)->AddCertificatesToSslContext(static_cast<SSL_CTX*>(Context));
+    return CURLE_OK;
+}
+
+int CheckCancelled(void* Context, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+    return static_cast<std::atomic_bool*>(Context)->load() ? 1 : 0;
+}
+
+// UE 5.9's standard request follows redirects and logs URLs on timeout.
+// Use the engine's libcurl with a private handle so the one-time link and
+// Cookie header stay out of HTTP traces and never follow a redirect.
+FReplyData Exchange(const FString& Url, const FString& Cookie, bool SignOut, std::atomic_bool& Cancelled,
+    ISslCertificateManager& Certificates)
+{
+    FReplyData Reply;
+    CURL* Handle = curl_easy_init();
+    if (!Handle) return Reply;
+    curl_slist* Headers = curl_slist_append(nullptr, "Accept: application/json");
+    ON_SCOPE_EXIT { curl_easy_cleanup(Handle); curl_slist_free_all(Headers); };
+    curl_easy_setopt(Handle, CURLOPT_URL, TCHAR_TO_UTF8(*Url));
+    curl_easy_setopt(Handle, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(Handle, CURLOPT_NOPROXY, "localhost");
+    curl_easy_setopt(Handle, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(Handle, CURLOPT_CONNECTTIMEOUT, 5L);
+    curl_easy_setopt(Handle, CURLOPT_TIMEOUT, 15L);
+    curl_easy_setopt(Handle, CURLOPT_SSL_CTX_FUNCTION, UseEngineCertificates);
+    curl_easy_setopt(Handle, CURLOPT_SSL_CTX_DATA, &Certificates);
+    curl_easy_setopt(Handle, CURLOPT_WRITEFUNCTION, FReplyData::Receive);
+    curl_easy_setopt(Handle, CURLOPT_WRITEDATA, &Reply);
+    curl_easy_setopt(Handle, CURLOPT_HEADERFUNCTION, FReplyData::Header);
+    curl_easy_setopt(Handle, CURLOPT_HEADERDATA, &Reply);
+    if (!Cookie.IsEmpty()) curl_easy_setopt(Handle, CURLOPT_COOKIE, TCHAR_TO_UTF8(*Cookie));
+    if (SignOut)
+    {
+        Headers = curl_slist_append(Headers, "Content-Type: application/json");
+        Headers = curl_slist_append(Headers, TCHAR_TO_UTF8(*(TEXT("Origin: ") + Origin())));
+        curl_easy_setopt(Handle, CURLOPT_POSTFIELDS, "{}");
+    }
+    else
+    {
+        curl_easy_setopt(Handle, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(Handle, CURLOPT_XFERINFOFUNCTION, CheckCancelled);
+        curl_easy_setopt(Handle, CURLOPT_XFERINFODATA, &Cancelled);
+    }
+    curl_easy_setopt(Handle, CURLOPT_HTTPHEADER, Headers);
+    if (curl_easy_perform(Handle) == CURLE_OK) curl_easy_getinfo(Handle, CURLINFO_RESPONSE_CODE, &Reply.Status);
+    return Reply;
+}
+}
+
+FClient::FClient() : Session(Credentials::Read()) {}
+FClient::~FClient() { Cancel(); }
+
+void FClient::Cancel()
+{
+    if (Pending) Pending->store(true);
+    Pending.Reset();
+}
+
+void FClient::Forget()
+{
+    Session.Reset();
+    Notice = Credentials::Clear() ? FString{} : TEXT("Could not remove the Windows credential. Check Credential Manager.");
+}
+
+void FClient::Send(ERequest Request, const FString& Path, FComplete Complete)
+{
+    Cancel();
+    const FString Url = Origin() + Path;
+    const FString Cookie = Request == ERequest::Verify ? FString{} : Session;
+    if (Request == ERequest::SignOut) Forget();
+    auto& Http = FHttpModule::Get();
+    if (!Http.IsHttpEnabled() || !Http.GetHttpManager().IsDomainAllowed(Url))
+    {
+        Complete(TEXT("ChassisNotes is unavailable. Your local setup is still available."), {});
+        return;
+    }
+    auto* Certificates = &FSslModule::Get().GetCertificateManager();
+    Pending = MakeShared<std::atomic_bool, ESPMode::ThreadSafe>(false);
+    Async(EAsyncExecution::ThreadPool, [Weak = AsWeak(), Request, Url, Cookie, Certificates, Cancelled = Pending,
+        Complete = MoveTemp(Complete)]() mutable
+    {
+        auto Reply = Exchange(Url, Cookie, Request == ERequest::SignOut, *Cancelled, *Certificates);
+        AsyncTask(ENamedThreads::GameThread, [Weak, Request, Cancelled, Reply = MoveTemp(Reply),
+            Complete = MoveTemp(Complete)]() mutable
+        {
+            const auto Self = Weak.Pin();
+            if (!Self || Cancelled->load()) return;
+            Self->Pending.Reset();
+            const long Status = Reply.Status;
+            FString Error, Body;
+            if (Reply.TooLarge) Error = TEXT("This response is too large to import.");
+            else if (Request == ERequest::SignOut)
+            {
+                if (Status != 200 && Status != 401) Error = TEXT("Signed out locally. Could not confirm server sign-out.");
+            }
+            else if (!Status) Error = TEXT("Cannot connect to ChassisNotes. Check your connection or use the local board.");
+            else if (Status == 429) Error = TEXT("Too many requests. Wait a moment and try again.");
+            else if (Status >= 500) Error = TEXT("ChassisNotes is temporarily unavailable. Try again later.");
+            else if (Request == ERequest::Verify)
+            {
+                if (Status != 200 || Reply.Cookie.IsEmpty())
+                    Error = TEXT("This link has expired or was already used. Request another link.");
+                else
+                {
+                    Self->Session = MoveTemp(Reply.Cookie);
+                    Self->Notice = Credentials::Write(Self->Session) ? FString{} :
+                        TEXT("Secure storage unavailable. Signed in for this board only.");
+                }
+            }
+            else if (Status == 401 || Status == 403)
+            {
+                Self->Forget();
+                Error = TEXT("Your session expired. Sign in again.");
+            }
+            else if (Status == 404) Error = TEXT("That car or setup is unavailable. Refresh your garage.");
+            else if (Status != 200) Error = TEXT("Could not load ChassisNotes data. Try again.");
+            else
+            {
+                if (!Reply.Cookie.IsEmpty() && Reply.Cookie != Self->Session)
+                {
+                    Self->Session = MoveTemp(Reply.Cookie);
+                    if (!Credentials::Write(Self->Session)) Self->Notice = TEXT("Could not save the refreshed session.");
+                }
+                if (Reply.Bytes.Num())
+                {
+                    FUTF8ToTCHAR Data(reinterpret_cast<const ANSICHAR*>(Reply.Bytes.GetData()), Reply.Bytes.Num());
+                    Body = FString(Data.Length(), Data.Get());
+                }
+            }
+            Complete(MoveTemp(Error), MoveTemp(Body));
+        });
+    });
+}
+
+void FClient::Verify(const FString& Link, FComplete Complete)
+{
+    FString Path;
+    if (!VerificationPath(Link, Origin(), Path))
+    {
+        Complete(TEXT("Paste the complete sign-in link for ") + Origin(), {});
+        return;
+    }
+    Send(ERequest::Verify, Path, MoveTemp(Complete));
+}
+
+void FClient::Cars(FComplete Complete)
+{
+    Send(ERequest::Read, TEXT("/api/v1/cars"), MoveTemp(Complete));
+}
+
+void FClient::Setups(const FCar& Car, FComplete Complete)
+{
+    if (!ValidId(Car.Id)) { Complete(TEXT("Invalid car ID."), {}); return; }
+    Send(ERequest::Read, TEXT("/api/v1/cars/") + Car.Id + TEXT("/setups"), MoveTemp(Complete));
+}
+
+void FClient::Setup(const FCar& Car, const FString& Id, FComplete Complete)
+{
+    if (!ValidId(Car.Id) || (!Id.IsEmpty() && !ValidId(Id))) { Complete(TEXT("Invalid setup selection."), {}); return; }
+    Send(ERequest::Read, TEXT("/api/v1/cars/") + Car.Id + TEXT("/setups/") +
+        (Id.IsEmpty() ? FString(TEXT("current")) : Id), MoveTemp(Complete));
+}
+
+void FClient::SignOut(FComplete Complete)
+{
+    Send(ERequest::SignOut, TEXT("/api/auth/sign-out"), MoveTemp(Complete));
+}
+}
