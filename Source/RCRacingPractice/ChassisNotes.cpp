@@ -1,11 +1,8 @@
 #include "ChassisNotes.h"
 
 #include "Dom/JsonObject.h"
-#include "GenericPlatform/GenericPlatformHttp.h"
 #include "Misc/AsciiSet.h"
 #include "Serialization/JsonSerializer.h"
-#include "String/ParseTokens.h"
-#include "String/Split.h"
 
 namespace ChassisNotes
 {
@@ -18,62 +15,10 @@ FString Origin()
 }
 
 static constexpr FAsciiSet IdChars("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
-static constexpr FAsciiSet TokenChars = IdChars | FAsciiSet(".~");
-static constexpr FAsciiSet CookieChars = TokenChars | FAsciiSet("%+=/");
 
 bool ValidId(const FString& Id)
 {
     return !Id.IsEmpty() && Id.Len() <= 128 && FAsciiSet::HasOnly(FStringView(Id), IdChars);
-}
-
-FString VerificationRequest(const FString& Token)
-{
-    return FString(VerifyPath) + TEXT("?token=") + FGenericPlatformHttp::UrlEncode(Token);
-}
-
-FString VerificationToken(const FString& Link)
-{
-    static const FString Prefix = FString(Production) + VerifyPath + TEXT("?");
-    const FStringView Url = FStringView(Link).TrimStartAndEnd();
-    if (Url.Len() > 2048 || !Url.StartsWith(Prefix, ESearchCase::CaseSensitive)) return {};
-
-    // Only the token goes to Better Auth. Omitting callbackURL requests a JSON response.
-    FStringView Token;
-    bool HasCallback = false;
-    TArray<FStringView, TInlineAllocator<2>> Parts;
-    UE::String::ParseTokens(Url.RightChop(Prefix.Len()), '&', Parts);
-    for (FStringView Part : Parts)
-    {
-        FStringView Key, Value;
-        if (!UE::String::SplitFirstChar(Part, '=', Key, Value)) return {};
-        if (Key == TEXT("token") && Token.IsEmpty() && !Value.IsEmpty() &&
-            Value.Len() <= 512 && FAsciiSet::HasOnly(Value, TokenChars)) Token = Value;
-        else if (Key == TEXT("callbackURL") && !HasCallback)
-        {
-            const FString Callback = FGenericPlatformHttp::UrlDecode(Value);
-            if (Callback != TEXT("/") && Callback != TEXT("/garage") &&
-                Callback != FString(Production) + TEXT("/garage") && Callback != FString(Production) + TEXT("/")) return {};
-            HasCallback = true;
-        }
-        else return {};
-    }
-    return FString(Token);
-}
-
-FString SessionCookie(const FString& Header)
-{
-    int32 End;
-    FString Pair = Header.FindChar(';', End) ? Header.Left(End) : Header;
-    Pair.TrimStartAndEndInline();
-    return ValidSession(Pair, Origin()) ? MoveTemp(Pair) : FString{};
-}
-
-bool ValidSession(const FString& Cookie, const FString& Base)
-{
-    const FStringView Prefix = Base == Local ? TEXT("better-auth.session_token=") : TEXT("__Secure-better-auth.session_token=");
-    const FStringView Pair(Cookie);
-    return (Base == Local || Base == Production) && Pair.Len() > Prefix.Len() && Pair.Len() <= 1024 &&
-        Pair.StartsWith(Prefix, ESearchCase::CaseSensitive) && FAsciiSet::HasOnly(Pair.RightChop(Prefix.Len()), CookieChars);
 }
 
 static TSharedPtr<FJsonObject> ParseObject(const FString& Body)
@@ -88,18 +33,6 @@ static FString TextField(const FJsonObject& Object, const TCHAR* Key)
     FString Value;
     if (Object.HasTypedField<EJson::String>(Key)) Object.TryGetStringField(Key, Value);
     return Value.TrimStartAndEnd();
-}
-
-bool VerifiedEmailMatches(const FString& Body, const FString& SubmittedEmail)
-{
-    const auto Root = ParseObject(Body);
-    const TSharedPtr<FJsonObject>* User;
-    bool Verified = false;
-    const FString Email = SubmittedEmail.TrimStartAndEnd();
-    return !Email.IsEmpty() && Root && Root->TryGetObjectField(TEXT("user"), User) &&
-        (*User)->HasTypedField<EJson::Boolean>(TEXT("emailVerified")) &&
-        (*User)->TryGetBoolField(TEXT("emailVerified"), Verified) && Verified &&
-        TextField(**User, TEXT("email")).Equals(Email, ESearchCase::IgnoreCase);
 }
 
 static bool ReadVersion(const FJsonObject& Object, const TCHAR* Key, int32 Minimum, int32& Out)

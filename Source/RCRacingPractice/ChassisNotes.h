@@ -9,7 +9,6 @@ namespace ChassisNotes
 {
 inline constexpr TCHAR Local[] = TEXT("http://localhost:8787");
 inline constexpr TCHAR Production[] = TEXT("https://chassisnotes.com");
-inline constexpr TCHAR VerifyPath[] = TEXT("/api/auth/magic-link/verify");
 FString Origin();
 
 struct FCar
@@ -60,9 +59,4 @@ enum class EDrive { Unknown, TwoWheel, FourWheel };
 EDrive DriveType(const FString& Description);
 
 bool ValidId(const FString& Id);
-FString VerificationRequest(const FString& Token);
-FString VerificationToken(const FString& Link);
-FString SessionCookie(const FString& Header);
-bool ValidSession(const FString& Cookie, const FString& Base);
-bool VerifiedEmailMatches(const FString& Body, const FString& SubmittedEmail);
 }

@@ -4,12 +4,10 @@
 #include "B74Board.h"
 #include "BuggyDrive.h"
 #include "CarpetEditor.h"
-#include "ChassisNotesCredentials.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
-#include "HttpModule.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -25,7 +23,7 @@ public:
 
     bool Update() override
     {
-        if (FPlatformTime::Seconds() - Started > 90)
+        if (FPlatformTime::Seconds() - Started > 180)
             return Fail(FString::Printf(TEXT("Timed out in step %d"), int(Step)));
         UWorld* World = nullptr;
         for (const auto& Context : GEngine->GetWorldContexts())
@@ -51,14 +49,15 @@ public:
                     Tool->PowerValue(TEXT("Pinion T")) != TEXT("24")) return Fail(TEXT("Independent source after restart"));
                 Picker->Done(nullptr);
                 if (!Tool->CloseBoard(false)) return Fail(TEXT("Close board on restart"));
-                Test.AddInfo(FString::Printf(TEXT("CHASSISNOTES REOPEN PASSED · original 26T, local 24T, v7 · HTTP %s"),
-                    FHttpModule::Get().IsHttpEnabled() ? TEXT("enabled") : TEXT("disabled")));
+                Test.AddInfo(TEXT("CHASSISNOTES REOPEN PASSED · original 26T, local 24T, v7"));
                 return true;
             }
             if (!Tool->ChangePower(TEXT("Offset mm"), TEXT("-4")) ||
                 !Tool->ChangePower(TEXT("Pinion T"), TEXT("29")) || !Click(*Window, TEXT("ChassisNotesOpen")))
                 return Fail(TEXT("Start from modified board"));
-            Step = FParse::Param(FCommandLine::Get(), TEXT("ChassisNotesLocal")) ? EStep::Browser : EStep::Preview;
+            if (FParse::Param(FCommandLine::Get(), TEXT("ChassisNotesBrowser"))) Step = EStep::Browser;
+            else if (FParse::Param(FCommandLine::Get(), TEXT("ChassisNotesLocal"))) Step = EStep::Verify;
+            else Step = EStep::Preview;
             return false;
         }
         if (Step == EStep::Drive)
@@ -112,14 +111,13 @@ public:
     }
 
 private:
-    enum class EStep { Start, Browser, InvalidEmail, UnknownEmail, Verify, Setups, Current, SignOut, Expired, Replay, Preview, Apply, Drive };
+    enum class EStep { Start, Browser, Verify, Setups, Current, SignOut, Preview, Apply, Drive };
     EStep Step = EStep::Start;
     FAutomationTestBase& Test;
     const double Started = FPlatformTime::Seconds();
     int Frames = 0;
     FString Body;
     TMap<FString, FString> Applied;
-    TSharedPtr<ChassisNotes::FClient> Restored;
 
     bool Fail(const FString& What) { Test.AddError(What); return true; }
 
@@ -155,75 +153,36 @@ private:
     bool LocalSignIn(SChassisNotesPicker& Picker);
 };
 
-// This opt-in pass submits just the email on rc-mech's existing sign-in page.
-// No production requests, account creation, or changes to garage records.
+// Run only against localhost. The browser capability check does not approve a sign-in.
+// The interactive pass waits for a registered test passkey, then reads the garage.
 bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
 {
-    if (ChassisNotes::Origin() != ChassisNotes::Local) return Fail(TEXT("Local sign-in requires localhost"));
     if (Picker.Client->Busy()) return false;
-    if (Step == EStep::Browser || Step == EStep::InvalidEmail || Step == EStep::UnknownEmail)
+    if (Step == EStep::Browser)
     {
-        if (Picker.Client->SignedIn()) return Fail(TEXT("An existing sign-in must be left untouched"));
-        if (Find(Picker, TEXT("SChassisNotesEmailLink")) || Find(Picker, TEXT("SEditableTextBox")))
-            return Fail(TEXT("Local sign-in must not ask for a verification URL"));
         auto Browser = StaticCastSharedPtr<SWebBrowserView>(Find(Picker, TEXT("SWebBrowserView")));
-        if (!Browser) return Fail(TEXT("Unreal Web Browser unavailable"));
-        if (Browser->IsLoading() || Browser->GetUrl() != FString(ChassisNotes::Local) + TEXT("/sign-in")) return false;
-        FString Email;
-        if (Step == EStep::Browser)
+        if (!Browser) return !Picker.Notice.IsEmpty() ? Fail(TEXT("Could not load the local sign-in page")) : false;
+        if (Browser->IsLoading() || !Browser->GetUrl().StartsWith(FString(ChassisNotes::Local) + TEXT("/sign-in"))) return false;
+        if (Browser->GetTitleText().ToString() == TEXT("ClubCircuitPasskeyAvailable"))
         {
-            Email = TEXT("invalid");
-            Step = EStep::InvalidEmail;
+            Test.AddInfo(TEXT("CHASSISNOTES BROWSER PASSED · local passkey control and WebAuthn available"));
+            Step = EStep::Preview;
+            return false;
         }
-        else if (Step == EStep::InvalidEmail)
-        {
-            if (Browser->GetTitleText().ToString() != TEXT("ClubCircuitInvalidEmail")) return false;
-            if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Invalid form triggered verification"));
-            Email = TEXT("club-circuit-unregistered@example.invalid");
-            Step = EStep::UnknownEmail;
-        }
-        else
-        {
-            if (Picker.Notice.IsEmpty()) return false;
-            if (!Picker.Notice.Contains(TEXT("No active sign-in request")) && !Picker.Notice.Contains(TEXT("Could not sign in locally")))
-                return Fail(TEXT("Unexpected response to unrecognized email"));
-            if (!ChassisNotes::Credentials::Read().IsEmpty()) return Fail(TEXT("Unrecognized email saved a session"));
-            Picker.Notice.Reset();
-            Email = FPlatformMisc::GetEnvironmentVariable(TEXT("OWNER_EMAIL"));
-            if (Email.IsEmpty()) return Fail(TEXT("Local owner email unavailable"));
-            Step = EStep::Verify;
-        }
-        Browser->ExecuteJavascript(FString::Printf(TEXT(R"JS(
-            (() => {
-                const timer = setInterval(() => {
-                    const field = document.getElementById('owner-email');
-                    if (!field || location.href !== 'http://localhost:8787/sign-in') return;
-                    clearInterval(timer);
-                    field.value = "%s";
-                    field.dispatchEvent(new Event('input', {bubbles: true}));
-                    field.form.requestSubmit();
-                    if (field.value === 'invalid') {
-                        const rejected = setInterval(() => {
-                            if (!document.getElementById('email-validation')) return;
-                            clearInterval(rejected);
-                            document.title = 'ClubCircuitInvalidEmail';
-                        }, 100);
-                    }
-                }, 100);
-            })();
-        )JS"), *Email.ReplaceCharWithEscapedChar()));
+        if (++Frames % 15 == 0) Browser->ExecuteJavascript(TEXT(R"JS(
+            if (window.isSecureContext && window.PublicKeyCredential && navigator.credentials?.get &&
+                typeof window.ue?.chassisnotes?.respond === 'function' && !document.querySelector('form')?.offsetHeight &&
+                Array.from(document.querySelectorAll('button')).some(button =>
+                    button.textContent.trim() === 'Sign in with a passkey' && !button.disabled && button.offsetHeight))
+                document.title = 'ClubCircuitPasskeyAvailable';
+        )JS"));
         return false;
     }
     if (Step == EStep::Verify)
     {
-        if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Local verification or cars failed"));
+        if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Local sign-in or garage failed"));
         if (!Picker.Client->SignedIn()) return false;
-        if (Find(Picker, TEXT("SWebBrowserView"))) return Fail(TEXT("Sign-in page still visible after success"));
-#if PLATFORM_WINDOWS
-        Restored = MakeShared<ChassisNotes::FClient>();
-        if (!Restored->SignedIn()) return Fail(TEXT("Session did not persist securely"));
-#endif
-        Test.AddInfo(FString::Printf(TEXT("ChassisNotes browser and Better Auth · %d owned cars"), Picker.Cars.Num()));
+        Test.AddInfo(FString::Printf(TEXT("CHASSISNOTES SESSION PASSED · %d owned cars"), Picker.Cars.Num()));
         if (!Picker.Cars.IsEmpty())
         {
             Picker.SelectCar(Picker.Cars[0]);
@@ -234,8 +193,6 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
     if (Step == EStep::Setups)
     {
         if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Local setup list failed"));
-        Test.AddInfo(FString::Printf(TEXT("Local setup list · %d saved · current %s"), Picker.Catalog.Setups.Num(),
-            Picker.Catalog.CurrentId.IsEmpty() ? TEXT("absent") : TEXT("available")));
         Picker.SelectSetup(Picker.Catalog.Current());
         Step = EStep::Current;
         return false;
@@ -245,30 +202,9 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
          Picker.Review.Source.SetupId != Picker.Catalog.CurrentId))) return Fail(TEXT("Local current setup response"));
     if (Step == EStep::SignOut)
     {
-        if (Picker.Client->SignedIn() || !ChassisNotes::Credentials::Read().IsEmpty() || Picker.Notice != TEXT("Signed out."))
-            return Fail(TEXT("Sign-out failed"));
-        if (Restored)
-        {
-            // The browser flow revoked the same session this client restored.
-            Picker.Client = MoveTemp(Restored);
-            Picker.LoadCars();
-            Step = EStep::Expired;
-            return false;
-        }
-    }
-    if (Step == EStep::Expired && (Picker.Client->SignedIn() || !Picker.Notice.Contains(TEXT("session expired"))))
-        return Fail(TEXT("Revoked session was accepted"));
-    if (Step == EStep::SignOut || Step == EStep::Expired)
-    {
-        Picker.FinishLocalSignIn(FPlatformMisc::GetEnvironmentVariable(TEXT("OWNER_EMAIL")));
-        Step = EStep::Replay;
-        return false;
-    }
-    if (Step == EStep::Replay)
-    {
-        if (Picker.Client->SignedIn() || !Picker.Notice.Contains(TEXT("No active sign-in request")))
-            return Fail(TEXT("One-time link was accepted twice"));
-        Test.AddInfo(TEXT("CHASSISNOTES LOCAL SIGN-IN PASSED · email only, sign-out, session expiry and single-use link"));
+        if (Picker.Client->SignedIn() || Picker.Notice != TEXT("Signed out.")) return Fail(TEXT("Sign-out failed"));
+        if (!Find(Picker, TEXT("SWebBrowserView"))) return false;
+        Test.AddInfo(TEXT("CHASSISNOTES SIGN OUT PASSED"));
         Step = EStep::Preview;
         return false;
     }

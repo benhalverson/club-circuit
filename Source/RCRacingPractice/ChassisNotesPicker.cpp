@@ -1,14 +1,7 @@
 #include "ChassisNotesPicker.h"
 
-#include "ChassisNotesSignIn.h"
-#include "Framework/Application/SlateApplication.h"
 #include "HAL/PlatformApplicationMisc.h"
-#include "Input/DragAndDrop.h"
-#include "IWebBrowserSingleton.h"
-#include "IWebBrowserWindow.h"
 #include "SWebBrowserView.h"
-#include "UObject/StrongObjectPtr.h"
-#include "WebBrowserModule.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -41,156 +34,6 @@ void AddRow(TSharedRef<SVerticalBox> Column, TSharedRef<SWidget> Widget)
 {
     Column->AddSlot().AutoHeight().Padding(1, 5)[Widget];
 }
-
-// ChassisNotes owns the form, validation and POST. Each visit has an isolated
-// in-memory browser context with no popups or external navigation.
-class SChassisSignIn final : public SCompoundWidget
-{
-public:
-    SLATE_BEGIN_ARGS(SChassisSignIn) {}
-        SLATE_EVENT(UChassisNotesSignIn::FOnSent, OnLocalRequest)
-    SLATE_END_ARGS()
-
-    void Construct(const FArguments& Args)
-    {
-        const FString Page = ChassisNotes::Origin() + TEXT("/sign-in");
-        IWebBrowserModule::Get();
-        auto Browser = SNew(SWebBrowserView)
-            .InitialURL(Page).ContextSettings(FBrowserContextSettings(Context))
-            .ShowErrorMessage(false).SupportsThumbMouseButtonNavigation(false).JSBindingsInMainFrameOnly(true)
-            .OnBeforeNavigation_Lambda([Page](const FString& Url, const FWebNavigationRequest&) { return Url != Page; })
-            .OnBeforePopup_Lambda([](FString, FString) { return true; })
-            .OnTitleChanged(this, &SChassisSignIn::TitleChanged)
-            .OnLoadError(this, &SChassisSignIn::SetFailed, true)
-            .OnLoadCompleted(this, &SChassisSignIn::Loaded);
-        Window = Browser->GetBrowserWindow();
-        if (!Window)
-        {
-            ChildSlot[Caption(TEXT("The Unreal Web Browser is unavailable. You can still use the local setup board."),
-                16, ChassisAmber)];
-            return;
-        }
-        auto& Slate = FSlateApplication::Get();
-        if (auto* Input = Slate.GetTextInputMethodSystem())
-        {
-            Browser->BindInputMethodSystem(Input);
-            Slate.OnPreShutdown().AddSP(Browser, &SWebBrowserView::UnbindInputMethodSystem);
-        }
-#if !UE_BUILD_SHIPPING
-        if (ChassisNotes::Origin() == ChassisNotes::Local)
-        {
-            Local.Reset(NewObject<UChassisNotesSignIn>());
-            Local->OnSent = Args._OnLocalRequest;
-            Window->BindUObject(TEXT("chassisnotes"), Local.Get(), true);
-        }
-#endif
-        ChildSlot[
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().FillHeight(1)[Browser]
-            + SVerticalBox::Slot().AutoHeight()
-            [SNew(SBox).Visibility_Lambda([this] { return Failed ? EVisibility::Visible : EVisibility::Collapsed; })
-                [Action(TEXT("Cannot load ChassisNotes · Retry"), [this, Page] { Window->LoadURL(Page); })]]
-        ];
-    }
-
-    ~SChassisSignIn()
-    {
-        if (Local.IsValid())
-        {
-            Local->OnSent.Unbind();
-            Window->UnbindUObject(TEXT("chassisnotes"), Local.Get(), true);
-        }
-        if (Window)
-        {
-            if (FSlateApplication::IsInitialized()) Window->UnbindInputMethodSystem();
-            Window->CloseBrowser(true);
-        }
-        if (IWebBrowserModule::IsAvailable())
-            if (auto* Browser = IWebBrowserModule::Get().GetSingleton(); Browser && !Browser->IsShuttingDown())
-                Browser->UnregisterContext(Context);
-    }
-
-private:
-    void SetFailed(bool Value) { Failed = Value; }
-
-    void TitleChanged(const FText& Title)
-    {
-        if (Local.IsValid() && Title.ToString() == TEXT("ClubCircuitSignInUnavailable")) Failed = true;
-    }
-
-    void Loaded()
-    {
-        Failed = false;
-#if !UE_BUILD_SHIPPING
-        if (!Local.IsValid() || Window->GetUrl() != FString(ChassisNotes::Local) + TEXT("/sign-in")) return;
-        // Wait for the Angular form's success state, including a slow POST.
-        // The submit event by itself also fires for invalid addresses and 429s.
-        Window->ExecuteJavascript(TEXT(R"JS(
-            (() => {
-                if (location.href !== 'http://localhost:8787/sign-in' || window.clubCircuitListening) return;
-                window.clubCircuitListening = true;
-                let submitted, previous;
-                document.addEventListener('submit', event => {
-                    const field = event.target.querySelector('#owner-email');
-                    submitted = field?.validity.valid && !event.target.querySelector('#invite-code') ? field.value.trim() : '';
-                    previous = document.querySelector('[role=status].alloy-live-state');
-                }, true);
-                const observer = new MutationObserver(async () => {
-                    if (!submitted) return;
-                    const sent = document.querySelector('[role=status].alloy-live-state');
-                    if (!sent || sent === previous) return;
-                    const email = submitted;
-                    submitted = '';
-                    sent.textContent = 'Signing in…';
-                    if (sent.nextElementSibling) sent.nextElementSibling.hidden = true;
-                    try {
-                        await window.ue.chassisnotes.magiclinksent(email);
-                        observer.disconnect();
-                    } catch {
-                        sent.textContent = 'Could not finish sign-in. Please retry.';
-                        document.title = 'ClubCircuitSignInUnavailable';
-                    }
-                });
-                observer.observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']});
-            })();
-        )JS"));
-#endif
-    }
-
-    FString Context = FGuid::NewGuid().ToString();
-    TSharedPtr<IWebBrowserWindow> Window;
-    TStrongObjectPtr<UChassisNotesSignIn> Local;
-    bool Failed = false;
-};
-
-// Handle the original email link directly in Slate. Do not navigate CEF to
-// the one-time URL, look at the system clipboard or open dropped files.
-FString DroppedToken(const FDragDropEvent& Event)
-{
-    const auto Drag = Event.GetOperationAs<FExternalDragOperation>();
-    return Drag && Drag->HasText() && !Drag->HasFiles() ? ChassisNotes::VerificationToken(Drag->GetText()) : FString{};
-}
-}
-
-void SChassisNotesEmailLink::Construct(const FArguments& Args)
-{
-    OnLink = Args._OnLink;
-    ChildSlot[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-        .BorderBackgroundColor(FLinearColor(.03f, .13f, .12f)).Padding(18).HAlign(HAlign_Center)
-        [Caption(TEXT("Drop your unopened ChassisNotes email link here"), 16, ChassisMint)]];
-}
-
-FReply SChassisNotesEmailLink::OnDragOver(const FGeometry&, const FDragDropEvent& Event)
-{
-    return DroppedToken(Event).IsEmpty() ? FReply::Unhandled() : FReply::Handled();
-}
-
-FReply SChassisNotesEmailLink::OnDrop(const FGeometry&, const FDragDropEvent& Event)
-{
-    const FString Token = DroppedToken(Event);
-    if (Token.IsEmpty()) return FReply::Unhandled();
-    OnLink.ExecuteIfBound(Token);
-    return FReply::Handled();
 }
 
 void SChassisNotesPicker::Construct(const FArguments&, TSharedRef<ChassisNotes::FClient> Connection,
@@ -213,7 +56,7 @@ void SChassisNotesPicker::Construct(const FArguments&, TSharedRef<ChassisNotes::
     AddRow(Panel, Caption(Original ? Original->Origin : ChassisNotes::Origin(), 13));
     AddRow(Panel, SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(ChassisAmber)
         .Font(FCoreStyle::GetDefaultFontStyle("Regular", 14))
-        .Text_Lambda([this] { return FText::FromString(Notice + TEXT(" ") + Client->StorageNotice()); }));
+        .Text_Lambda([this] { return FText::FromString(Notice); }));
     Panel->AddSlot().FillHeight(1)[SAssignNew(Content, SBox)];
     ChildSlot[
         SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
@@ -228,7 +71,6 @@ void SChassisNotesPicker::Construct(const FArguments&, TSharedRef<ChassisNotes::
         Review = ChassisNotes::Original(*Original);
         ShowReview(true);
     }
-    else if (Client->SignedIn()) LoadCars();
     else SignIn();
 }
 
@@ -240,38 +82,24 @@ FReply SChassisNotesPicker::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
 
 void SChassisNotesPicker::SignIn(FString Message)
 {
+    Waiting(TEXT("Connecting to ChassisNotes…"));
     Notice = MoveTemp(Message);
-    if constexpr (!PLATFORM_WINDOWS)
-    {
-        Content->SetContent(Caption(TEXT("ChassisNotes sign-in requires Windows. Your local setup is still available.")));
-        return;
-    }
-    auto Form = SNew(SVerticalBox);
-    const bool Local = ChassisNotes::Origin() == ChassisNotes::Local;
-    AddRow(Form, Caption(Local
-        ? TEXT("Choose Send magic link to open your cars here. Local sign-in sends no email.")
-        : TEXT("Choose Send magic link, then drag the link from your email to the box below before opening it."),
-        16, ChassisMint));
-    Form->AddSlot().FillHeight(1)[SNew(SChassisSignIn)
-        .IsEnabled_Lambda([Auth = Client] { return !Auth->Busy(); })
-        .OnLocalRequest(this, &SChassisNotesPicker::FinishLocalSignIn)];
-    if (!Local) AddRow(Form, SNew(SChassisNotesEmailLink).OnLink(this, &SChassisNotesPicker::Verify));
-    Content->SetContent(Form);
-}
-
-void SChassisNotesPicker::FinishLocalSignIn(const FString& Email)
-{
-    if (Client->Busy() || Client->SignedIn()) return;
-    // Keep the page alive until its browser callback has returned.
-    Notice = TEXT("Signing in…");
-    Client->SignInLocal(Email, Receive([](auto& Picker, const FString&) { Picker.LoadCars(); }));
-}
-
-void SChassisNotesPicker::Verify(const FString& Token)
-{
-    if (Client->Busy() || Client->SignedIn()) return;
-    Waiting(TEXT("Signing in…"));
-    Client->VerifyToken(Token, Receive([](auto& Picker, const FString&) { Picker.LoadCars(); }));
+    TWeakPtr<SChassisNotesPicker> Weak = SharedThis(this);
+    Login = Client->Open([Weak](FString Error, FString) {
+        if (auto Picker = Weak.Pin())
+        {
+            if (!Error.IsEmpty())
+            {
+                auto Column = Picker->List(TEXT("Sign-in unavailable"));
+                Picker->Notice = MoveTemp(Error);
+                AddRow(Column, Action(TEXT("Retry"), [Weak] { if (auto P = Weak.Pin()) P->SignIn(); }));
+            }
+            else if (Picker->Client->SignedIn()) Picker->LoadCars();
+            else Picker->Content->SetContent(Picker->Login.ToSharedRef());
+        }
+    });
+    if (!Login->GetBrowserWindow())
+        Content->SetContent(Caption(TEXT("Unreal Web Browser is unavailable. You can still use the local board.")));
 }
 
 void SChassisNotesPicker::Waiting(const FString& Text)
@@ -307,10 +135,10 @@ TSharedRef<SVerticalBox> SChassisNotesPicker::List(const FString& Title, TShared
 
 void SChassisNotesPicker::Failed(const FString& Error)
 {
-    if (!Client->SignedIn()) { SignIn(Error); return; }
     auto Column = List(TEXT("Could not load your garage"));
     Notice = Error;
-    AddRow(Column, Action(TEXT("Retry"), [this] { LoadCars(); }));
+    if (!Client->SignedIn()) AddRow(Column, Action(TEXT("Sign in again"), [this] { SignIn(); }));
+    else AddRow(Column, Action(TEXT("Retry"), [this] { LoadCars(); }));
 }
 
 void SChassisNotesPicker::SignOut()

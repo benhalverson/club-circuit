@@ -1,42 +1,30 @@
 #include "ChassisNotes.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "ChassisNotesPicker.h"
-#include "Input/DragAndDrop.h"
+#include "ChassisNotesClient.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesDropTest, "ClubCircuit.Carpet.ChassisNotes.EmailLink",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesPageTest, "ClubCircuit.Carpet.ChassisNotes.Browser",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FChassisNotesDropTest::RunTest(const FString& Parameters)
+bool FChassisNotesPageTest::RunTest(const FString& Parameters)
 {
-    // Exercise the native handoff with a synthetic link and no network requests.
-    const FString Link = FString(ChassisNotes::Production) + ChassisNotes::VerifyPath + TEXT("?token=example&callbackURL=%2Fgarage");
-    int32 Received = 0;
-    const auto Target = SNew(SChassisNotesEmailLink).OnLink_Lambda([&](const FString& Token) {
-        if (Token == TEXT("example")) ++Received;
-    });
-    const FDragDropEvent Event(FPointerEvent{}, FExternalDragOperation::NewText(Link));
-    TestTrue(TEXT("Offer a ChassisNotes link"), Target->OnDragOver(FGeometry(), Event).IsEventHandled());
-    TestEqual(TEXT("Hover does not redeem a link"), Received, 0);
-    TestTrue(TEXT("Accept a deliberate drop"), Target->OnDrop(FGeometry(), Event).IsEventHandled());
-    for (const FString Bad : {FString(TEXT("ordinary text")), Link + TEXT("&token=other"),
-        Link.Replace(ChassisNotes::Production, ChassisNotes::Local), Link.Replace(TEXT("chassisnotes.com"), TEXT("chassisnotes.com.example"))})
-    {
-        const FDragDropEvent Invalid(FPointerEvent{}, FExternalDragOperation::NewText(Bad));
-        TestFalse(TEXT("Do not offer to accept an invalid link"), Target->OnDragOver(FGeometry(), Invalid).IsEventHandled());
-        TestFalse(TEXT("Reject non-ChassisNotes data"), Target->OnDrop(FGeometry(), Invalid).IsEventHandled());
-    }
-    TestEqual(TEXT("Only one deliberate valid link was sent"), Received, 1);
+    using namespace ChassisNotes;
+    TestTrue(TEXT("Sign-in page"), TrustedPage(Origin() + TEXT("/sign-in?returnTo=%2Fsign-in")));
+    TestTrue(TEXT("After passkey login"), TrustedPage(Origin() + TEXT("/sign-in")));
+    for (const FString& Url : {Origin() + TEXT(".example.com/sign-in"), Origin() + TEXT("@other.example/garage"),
+        Origin() + TEXT("/sign-in/other"), Origin() + TEXT("/sign-in?returnTo=%2Fgarage"), Origin() + TEXT("/garage"),
+        FString(Origin() == Local ? Production : Local) + TEXT("/sign-in"), FString(TEXT("about:blank"))})
+        TestFalse(TEXT("Reject unexpected destinations"), TrustedPage(Url));
     return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesLinkTest, "ClubCircuit.Carpet.ChassisNotes.Links",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesIdTest, "ClubCircuit.Carpet.ChassisNotes.Identifiers",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FChassisNotesLinkTest::RunTest(const FString& Parameters)
+bool FChassisNotesIdTest::RunTest(const FString& Parameters)
 {
     using namespace ChassisNotes;
     TestTrue(TEXT("Car and setup IDs"), ValidId(TEXT("B74_2-stock")));
@@ -46,40 +34,6 @@ bool FChassisNotesLinkTest::RunTest(const FString& Parameters)
     FString EmbeddedNull(TEXT("car"));
     EmbeddedNull[1] = 0;
     TestFalse(TEXT("Check the entire ID"), ValidId(EmbeddedNull));
-    const FString Link = FString(Production) + VerifyPath + TEXT("?token=sample-123_abc");
-    TestEqual(TEXT("Local override remains one encoded token"), VerificationRequest(TEXT("test+/=&other")),
-        FString(TEXT("/api/auth/magic-link/verify?token=test%2B%2F%3D%26other")));
-    for (const FString Callback : {TEXT(""), TEXT("&callbackURL=%2F"), TEXT("&callbackURL=%2Fgarage"),
-        TEXT("&callbackURL=https%3A%2F%2Fchassisnotes.com%2Fgarage")})
-        TestEqual(TEXT("Only the token is forwarded"), VerificationToken(Link + Callback), FString(TEXT("sample-123_abc")));
-    for (const FString Bad : {
-        Link + TEXT("&token=x"), Link + TEXT("#fragment"), Link + TEXT("&callbackURL=https%3A%2F%2Fexample.com"),
-        Link + TEXT("%0D%0A"), Link + TEXT("&next=/"), Link.Replace(Production, Local),
-        Link.Replace(Production, TEXT("https://chassisnotes.com.example.com")),
-        Link.Replace(Production, TEXT("https://chassisnotes.com@example.com")), Link.Replace(TEXT("verify"), TEXT("verify/extra")),
-        Link.Replace(TEXT("sample-123_abc"), TEXT(""))})
-        TestTrue(TEXT("Reject untrusted verification URL"), VerificationToken(Bad).IsEmpty());
-    const FString Pair = (Origin() == Local ? FString(TEXT("better-auth.session_token=")) :
-        FString(TEXT("__Secure-better-auth.session_token="))) + TEXT("ABC.X%2By%3D");
-    TestEqual(TEXT("Store just the session cookie"), SessionCookie(Pair + TEXT("; HttpOnly; Path=/")), Pair);
-    TestTrue(TEXT("Ignore other Set-Cookie headers"), SessionCookie(TEXT("other=abc; HttpOnly")).IsEmpty());
-    TestTrue(TEXT("Signed cookie stays encoded"), ValidSession(TEXT("better-auth.session_token=ABC.X%2By%3D"), Local));
-    TestTrue(TEXT("Secure cookie"), ValidSession(TEXT("__Secure-better-auth.session_token=ABC.X%2By%3D"), Production));
-    TestFalse(TEXT("Local cookie in production"), ValidSession(TEXT("better-auth.session_token=abc"), Production));
-    TestFalse(TEXT("Unrelated cookie"), ValidSession(TEXT("other=abc"), Local));
-    TestFalse(TEXT("Empty session"), ValidSession(TEXT("better-auth.session_token="), Local));
-    TestFalse(TEXT("Cookie injection"), ValidSession(TEXT("better-auth.session_token=abc\r\nx:1"), Local));
-    TestFalse(TEXT("Attributes are not cookies"), ValidSession(TEXT("better-auth.session_token=abc; Path=/"), Local));
-    const FString Verified = TEXT(R"({"user":{"email":"driver@example.test","emailVerified":true}})");
-    TestTrue(TEXT("Match the submitted address as normalized by rc-mech"),
-        VerifiedEmailMatches(Verified, TEXT(" Driver@Example.test ")));
-    TestFalse(TEXT("An older local link cannot open another account"),
-        VerifiedEmailMatches(Verified, TEXT("another@example.test")));
-    TestFalse(TEXT("No identity returned"), VerifiedEmailMatches(TEXT("{}"), TEXT("driver@example.test")));
-    TestFalse(TEXT("Empty addresses never match"), VerifiedEmailMatches(TEXT(R"({"user":{"email":"","emailVerified":true}})"), TEXT(" ")));
-    TestFalse(TEXT("Unverified identity"), VerifiedEmailMatches(
-        TEXT(R"({"user":{"email":"driver@example.test","emailVerified":false}})"), TEXT("driver@example.test")));
-    TestFalse(TEXT("Invalid identity response"), VerifiedEmailMatches(TEXT("{"), TEXT("driver@example.test")));
     return true;
 }
 

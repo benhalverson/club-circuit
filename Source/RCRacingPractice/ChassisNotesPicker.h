@@ -4,22 +4,8 @@
 #include "Widgets/SCompoundWidget.h"
 
 class SBox;
+class SWebBrowserView;
 class SVerticalBox;
-
-class SChassisNotesEmailLink final : public SCompoundWidget
-{
-public:
-    DECLARE_DELEGATE_OneParam(FOnLink, const FString&);
-    SLATE_BEGIN_ARGS(SChassisNotesEmailLink) {}
-        SLATE_EVENT(FOnLink, OnLink)
-    SLATE_END_ARGS()
-    void Construct(const FArguments& Args);
-    virtual FReply OnDragOver(const FGeometry&, const FDragDropEvent& Event) override;
-    virtual FReply OnDrop(const FGeometry&, const FDragDropEvent& Event) override;
-
-private:
-    FOnLink OnLink;
-};
 
 class SChassisNotesPicker final : public SCompoundWidget
 {
@@ -38,8 +24,6 @@ public:
 private:
     friend class FChassisNotesPlay;
     void SignIn(FString Message = {});
-    void FinishLocalSignIn(const FString& Email);
-    void Verify(const FString& Token);
     void LoadCars();
     void ShowCars();
     void SelectCar(const ChassisNotes::FCar& Selected);
@@ -54,6 +38,7 @@ private:
 
     TSharedPtr<ChassisNotes::FClient> Client;
     TSharedPtr<SBox> Content;
+    TSharedPtr<SWebBrowserView> Login;
     FExit Done;
     FString Notice;
     TArray<ChassisNotes::FCar> Cars;
