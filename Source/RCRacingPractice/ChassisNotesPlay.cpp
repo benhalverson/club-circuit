@@ -90,6 +90,18 @@ public:
         if (Step == EStep::Preview)
         {
             Picker->Client->Cancel();
+            Picker->Car = {TEXT("b7420000-0000-4000-8000-000000000001"), TEXT("Carpet buggy"), TEXT("B74.2ce")};
+            Picker->Catalog = {};
+            Picker->ShowSetups();
+            if (!Picker->Review.IsStockOnly() || !Find(*Picker, TEXT("SButton"), TEXT("ChassisNotesApply")) ||
+                Picker->Review.Working.power.gear.pinion != 25 || Tool->PowerValue(TEXT("Pinion T")) != TEXT("29"))
+                return Fail(TEXT("Empty setup list must preview stock without changing the draft"));
+            if (!Click(*Picker, TEXT("ChassisNotesApply")) || Tool->PowerValue(TEXT("Pinion T")) != TEXT("25") ||
+                !Tool->ChangePower(TEXT("Pinion T"), TEXT("29")) || !Click(*Window, TEXT("ChassisNotesOpen")))
+                return Fail(TEXT("Apply stock B74.2 defaults and reopen"));
+            Picker = FindPicker(*Window);
+            if (!Picker) return Fail(TEXT("Reopen after stock preview"));
+            Picker->Client->Cancel();
             Picker->Car = {TEXT("b7420000-0000-4000-8000-000000000001"), TEXT("Race buggy"), TEXT("B74.2")};
             Picker->Catalog.CurrentId = TEXT("b7420000-0000-4000-8000-000000000013");
             Picker->Catalog.CurrentSetupVersion = 42;
@@ -198,7 +210,7 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
         return false;
     }
     if (Step == EStep::Current && (!Picker.Notice.IsEmpty() ||
-        (Picker.Catalog.CurrentId.IsEmpty() ? !Picker.Review.Problem.Contains(TEXT("no current setup")) :
+        (Picker.Catalog.CurrentId.IsEmpty() ? Picker.Review.IsStockOnly() != ChassisNotes::Compatible(Picker.Car) :
          Picker.Review.Source.SetupId != Picker.Catalog.CurrentId))) return Fail(TEXT("Local current setup response"));
     if (Step == EStep::SignOut)
     {
@@ -218,16 +230,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesPlayTest, "ClubCircuit.PIE.Chassis
 
 bool FChassisNotesPlayTest::RunTest(const FString& Parameters)
 {
-    if (ChassisNotes::Origin() != ChassisNotes::Local)
-    {
-        AddError(TEXT("The ChassisNotes PIE test runs only against localhost."));
-        return false;
-    }
     if (!FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")) ||
         !FParse::Param(FCommandLine::Get(), TEXT("BoardFixture")))
     {
         AddInfo(TEXT("Requires isolated -CarpetTest -BoardFixture slots"));
         return true;
+    }
+    if (ChassisNotes::Origin() != ChassisNotes::Local)
+    {
+        AddError(TEXT("The ChassisNotes PIE test runs only against localhost."));
+        return false;
     }
     ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
     ADD_LATENT_AUTOMATION_COMMAND(FChassisNotesPlay(*this));

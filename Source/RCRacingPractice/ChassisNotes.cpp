@@ -9,7 +9,9 @@ namespace ChassisNotes
 FString Origin()
 {
 #if !UE_BUILD_SHIPPING
-    if (!FParse::Param(FCommandLine::Get(), TEXT("ChassisNotesProduction"))) return Local;
+    const TCHAR* Args = FCommandLine::Get();
+    if (FParse::Param(Args, TEXT("ChassisNotesProduction"))) return Production;
+    if (FParse::Param(Args, TEXT("ChassisNotesLocal")) || FParse::Param(Args, TEXT("BoardFixture"))) return Local;
 #endif
     return Production;
 }
@@ -106,14 +108,15 @@ static bool IsB74(const FString& Description)
         if (!FChar::IsAlnum(C) && C != '.') C = ' ';
     TArray<FString> Parts;
     Words.ParseIntoArrayWS(Parts);
-    return Parts.Contains(TEXT("B74.2")) || Parts.Contains(TEXT("RC10B74.2"));
+    return Parts.Contains(TEXT("B74.2")) || Parts.Contains(TEXT("RC10B74.2")) ||
+        Parts.Contains(TEXT("B74.2CE")) || Parts.Contains(TEXT("RC10B74.2CE"));
 }
 
-static bool Compatible(const FCar& Car, const FJsonObject& Sections)
+bool Compatible(const FCar& Car, const FJsonObject* Sections)
 {
     const TSharedPtr<FJsonObject>* Vehicle;
     bool Identified = false;
-    if (Sections.TryGetObjectField(TEXT("vehicle"), Vehicle))
+    if (Sections && Sections->TryGetObjectField(TEXT("vehicle"), Vehicle))
         for (const auto* Key : {TEXT("chassis"), TEXT("model")})
         {
             const FString Model = TextField(**Vehicle, Key);
@@ -153,8 +156,8 @@ FReview Review(const FCar& Car, const FSelection& Choice, const FString& Body)
     FSummary Info;
     bool Current = false;
     if (Root && Choice.IsCurrent() && Root->HasTypedField<EJson::Null>(TEXT("setup")))
-        Result.Problem = TEXT("This car has no current setup. Choose a saved setup.");
-    else if (!Root || !ValidId(Car.Id) || !Root->TryGetObjectField(TEXT("setup"), Item) ||
+        return ReviewStock(Car);
+    if (!Root || !ValidId(Car.Id) || !Root->TryGetObjectField(TEXT("setup"), Item) ||
         !Summary(**Item, Car.Id, Info) ||
         (Choice.IsCurrent() && (!(*Item)->TryGetBoolField(TEXT("current"), Current) || !Current)) ||
         !Info.Id.Equals(Choice.SetupId, ESearchCase::CaseSensitive) ||
@@ -175,7 +178,7 @@ FReview Review(const FCar& Car, const FSelection& Choice, const FString& Body)
         Source.Surface = Info.Surface;
         Source.Link = SourceLink(**Item);
         Source.Snapshot = Body;
-        if (!Compatible(Car, **Sections))
+        if (!Compatible(Car, Sections->Get()))
             Result.Problem = TEXT("Cannot verify a compatible B74.2 4WD buggy. Check the car model and chassis.");
         else MapSections(**Item, Result);
     }

@@ -593,11 +593,17 @@ void FMapper::Finish()
         for (const FString Side : {Axles[T.Axle].Left, Axles[T.Axle].Right})
             Mapped.Add(Side + TEXT("Toe trim °"));
     }
-    for (const auto& Axle : Axles)
+    for (int Axle : {0, 1})
     {
-        const FString Prefix = Axle.Label;
-        for (const FString Name : {TEXT("ride height mm"), TEXT("camber °"), TEXT("toe ° (+ in)")})
-            if (!Mapped.Contains(Prefix + Name)) Review.Stock.Add(Prefix + Name + TEXT(" · No target"));
+        const int L = 2 * Axle, R = L + 1;
+        const auto AddSettled = [&](const TCHAR* Name, double Left, double Right) {
+            const FString Key = FString(Axles[Axle].Label) + Name;
+            if (!Mapped.Contains(Key))
+                Review.Stock.Add(Key + FString::Printf(TEXT("  ·  settled L %.2f  /  R %.2f"), Left, Right));
+        };
+        AddSettled(TEXT("ride height mm"), Settled.height[L], Settled.height[R]);
+        AddSettled(TEXT("camber °"), Settled.camber[L], Settled.camber[R]);
+        AddSettled(TEXT("toe ° (+ in)"), Settled.Toe(L), Settled.Toe(R));
     }
     for (const auto& F : Board)
         if (F.Available(Review.Working) && !Mapped.Contains(F.Key)) Review.Stock.Add(F.Key + TEXT("  ") + F.Value());
@@ -612,6 +618,16 @@ EDrive DriveType(const FString& Description)
     if (Name.Contains(TEXT("4wd")) || Name.Contains(TEXT("fourwheel")) || Name.Contains(TEXT("4wheel")))
         return EDrive::FourWheel;
     return EDrive::Unknown;
+}
+
+FReview ReviewStock(const FCar& Car)
+{
+    FReview Result;
+    if (!ValidId(Car.Id) || !Compatible(Car))
+        Result.Problem = TEXT("Cannot verify a compatible B74.2 4WD buggy. Check the car model and chassis.");
+    else
+        FMapper(Result).Finish();
+    return Result;
 }
 
 void MapSections(const FJsonObject& Setup, FReview& Result)

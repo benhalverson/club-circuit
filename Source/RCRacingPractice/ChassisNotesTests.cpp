@@ -1,6 +1,7 @@
 #include "ChassisNotes.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "B74Board.h"
 #include "ChassisNotesClient.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -53,7 +54,13 @@ bool FChassisNotesImportTest::RunTest(const FString& Parameters)
     FCatalog Catalog;
     TestTrue(TEXT("No current setup"), ParseCatalog(TEXT(R"({"currentSetupVersion":0,"currentSetupId":null,"setups":[]})"),
         Car.Id, Catalog) && Catalog.CurrentId.IsEmpty() && Catalog.Setups.IsEmpty());
-    TestFalse(TEXT("Current endpoint can return null"), Review(Car, Catalog.Current(), TEXT(R"({"setup":null})")).CanApply());
+    const auto Defaults = Review(Car, Catalog.Current(), TEXT(R"({"setup":null})"));
+    TestTrue(TEXT("A null current setup offers stock without inventing a source"), Defaults.CanApply() &&
+        Defaults.IsStockOnly() && !Defaults.Source.IsSet() && Defaults.Imported.IsEmpty());
+    TestFalse(TEXT("A missing saved setup is not a stock selection"),
+        Review(Car, Catalog.Saved(TEXT("missing")), TEXT(R"({"setup":null})")).CanApply());
+    TestFalse(TEXT("A malformed current response is not a stock selection"),
+        Review(Car, Catalog.Current(), TEXT("{}")).CanApply());
 
     FString Body;
     if (!TestTrue(TEXT("Read serialized ChassisNotes response"),
@@ -142,6 +149,24 @@ bool FChassisNotesImportTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Incompatible drive"), Review(Car, Current, Body.Replace(TEXT("4WD"), TEXT("2WD"))).CanApply());
     TestFalse(TEXT("Impossible ride"), Review(Car, Current, Body.Replace(TEXT("1.2 cm"), TEXT("5 cm"))).CanApply());
     TestFalse(TEXT("Missing sections"), Review(Car, Current, Body.Replace(TEXT("sections"), TEXT("missing"))).CanApply());
+
+    auto CarpetBuggy = Car;
+    CarpetBuggy.Model = TEXT("B74.2ce");
+    Result = Review(CarpetBuggy, Current, Body);
+    TestTrue(TEXT("B74.2ce accepts an existing compatible setup"), Result.CanApply() && !Result.IsStockOnly());
+    Result.Working.power.gear.pinion = 29;
+    Result = ReviewStock(CarpetBuggy);
+    TestTrue(TEXT("An empty garage entry starts fresh with every stock board setting"),
+        Result.CanApply() && Result.IsStockOnly() && Result.Source.Snapshot.IsEmpty() &&
+        Result.Source.SetupId.IsEmpty() && Result.Imported.IsEmpty() && !Result.Stock.IsEmpty() &&
+        B74Snapshot(Result.Working).OrderIndependentCompareEqual(B74Snapshot(B74::Setup{})));
+    const auto StockValues = FString::Join(Result.Stock, TEXT("\n"));
+    TestTrue(TEXT("Show the settled stock readings on both sides"), StockValues.Contains(TEXT("Front ride height mm")) &&
+        StockValues.Contains(TEXT("Rear toe ° (+ in)")) && StockValues.Contains(TEXT("settled L")) &&
+        StockValues.Contains(TEXT("/  R")) && !StockValues.Contains(TEXT("No target")));
+    TestFalse(TEXT("A blank review cannot be applied"), FReview{}.CanApply());
+    CarpetBuggy.VehicleType = TEXT("2WD buggy");
+    TestFalse(TEXT("Stock fallback still requires a compatible 4WD car"), ReviewStock(CarpetBuggy).CanApply());
     return true;
 }
 

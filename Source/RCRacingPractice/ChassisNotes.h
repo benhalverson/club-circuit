@@ -47,13 +47,16 @@ struct FReview
     B74::Setup Working;
     TArray<FString> Imported, Warnings, Stock;
     FString Notes, Problem;
-    bool CanApply() const { return Source.IsSet() && Problem.IsEmpty(); }
+    bool IsStockOnly() const { return !Source.IsSet() && !Stock.IsEmpty(); }
+    bool CanApply() const { return Problem.IsEmpty() && (Source.IsSet() || IsStockOnly()); }
 };
 
 bool ParseCars(const FString& Body, TArray<FCar>& Cars);
 bool ParseCatalog(const FString& Body, const FString& CarId, FCatalog& Catalog);
+FReview ReviewStock(const FCar& Car);
 FReview Review(const FCar& Car, const FSelection& Choice, const FString& Body);
 FReview Original(const FChassisNotesSource& Source);
+bool Compatible(const FCar& Car, const FJsonObject* Sections = nullptr);
 void MapSections(const FJsonObject& Setup, FReview& Result);
 enum class EDrive { Unknown, TwoWheel, FourWheel };
 EDrive DriveType(const FString& Description);

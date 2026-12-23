@@ -28,6 +28,8 @@ private:
     void ShowCars();
     void SelectCar(const ChassisNotes::FCar& Selected);
     void ShowSetups();
+    void AddCarActions(TSharedRef<SVerticalBox> Column);
+    void ShowStock();
     void SelectSetup(const ChassisNotes::FSelection& Choice);
     void ShowReview(bool IsOriginal);
     void SignOut();

@@ -185,6 +185,11 @@ void SChassisNotesPicker::SelectCar(const ChassisNotes::FCar& Selected)
 
 void SChassisNotesPicker::ShowSetups()
 {
+    if (Catalog.Setups.IsEmpty() && Catalog.CurrentId.IsEmpty())
+    {
+        ShowStock();
+        return;
+    }
     auto Column = List(Car.Name + TEXT("  ·  Choose a setup"));
     const auto* Current = Catalog.Setups.FindByPredicate([this](const auto& Item) {
         return Item.Id.Equals(Catalog.CurrentId, ESearchCase::CaseSensitive);
@@ -197,14 +202,25 @@ void SChassisNotesPicker::ShowSetups()
     };
     if (Current)
         AddRow(Column, Action(TEXT("Current  ·  ") + Label(*Current), [this] { SelectSetup(Catalog.Current()); }, true));
+    else if (Catalog.CurrentId.IsEmpty())
+        AddRow(Column, Action(TEXT("Review stock B74.2 defaults"), [this] { ShowStock(); }, true));
     else
-        AddRow(Column, Caption(Catalog.Setups.IsEmpty()
-            ? TEXT("No current setup. This car has no saved setups.")
-            : TEXT("No current setup. Choose a saved setup below."), 16, ChassisAmber));
+        AddRow(Column, Caption(TEXT("The current setup is missing from the list. Refresh setups."), 16, ChassisAmber));
     for (const auto& Item : Catalog.Setups)
         if (&Item != Current) AddRow(Column, Action(Label(Item), [this, Id = Item.Id] { SelectSetup(Catalog.Saved(Id)); }));
+    AddCarActions(Column);
+}
+
+void SChassisNotesPicker::AddCarActions(TSharedRef<SVerticalBox> Column)
+{
     AddRow(Column, Action(TEXT("Choose another car"), [this] { ShowCars(); }));
     AddRow(Column, Action(TEXT("Refresh setups"), [this] { SelectCar(Car); }));
+}
+
+void SChassisNotesPicker::ShowStock()
+{
+    Review = ChassisNotes::ReviewStock(Car);
+    ShowReview(false);
 }
 
 void SChassisNotesPicker::SelectSetup(const ChassisNotes::FSelection& Choice)
@@ -225,14 +241,23 @@ void SChassisNotesPicker::ShowReview(bool IsOriginal)
         Apply = Action(TEXT("Apply working copy"), [this] { Done(&Review); }, true);
         Apply->SetTag(TEXT("ChassisNotesApply"));
     }
-    auto Column = List(Source.IsSet() ? Source.Label() : Car.Name, Apply);
+    const bool StockOnly = Review.IsStockOnly();
+    FString Title = Source.IsSet() ? Source.Label() : Car.Name;
+    if (StockOnly) Title += TEXT("  ·  Stock B74.2 4WD");
+    auto Column = List(Title, Apply);
     if (!IsOriginal)
-        AddRow(Column, Action(TEXT("Back to setups"), [this] { ShowSetups(); }));
+    {
+        if (Catalog.Setups.IsEmpty()) AddCarActions(Column);
+        else AddRow(Column, Action(TEXT("Back to setups"), [this] { ShowSetups(); }));
+    }
     if (!Review.Problem.IsEmpty()) AddRow(Column, Caption(Review.Problem, 16, ChassisAmber));
-    if (!Source.IsSet()) return;
-    AddRow(Column, Caption(FString::Printf(TEXT("Track  %s    ·    Surface  %s"),
-        Source.Track.IsEmpty() ? TEXT("Unspecified") : *Source.Track,
-        Source.Surface.IsEmpty() ? TEXT("Unspecified") : *Source.Surface)));
+    if (!Source.IsSet() && !StockOnly) return;
+    if (StockOnly)
+        AddRow(Column, Caption(TEXT("No setup is marked current. Using stock B74.2 defaults for this draft."), 16, ChassisMint));
+    else
+        AddRow(Column, Caption(FString::Printf(TEXT("Track  %s    ·    Surface  %s"),
+            Source.Track.IsEmpty() ? TEXT("Unspecified") : *Source.Track,
+            Source.Surface.IsEmpty() ? TEXT("Unspecified") : *Source.Surface)));
     if (!Source.Link.IsEmpty())
     {
         AddRow(Column, Caption(Source.Link, 14, ChassisMint));
@@ -241,7 +266,7 @@ void SChassisNotesPicker::ShowReview(bool IsOriginal)
     if (!Review.Notes.IsEmpty()) AddRow(Column, Caption(Review.Notes));
     if (IsOriginal) AddRow(Column, Caption(TEXT("Saved source · Local adjustments are separate."), 16, ChassisMint));
     else if (Review.CanApply())
-        AddRow(Column, Caption(TEXT("Starts from stock B74.2. Apply replaces this draft. Save & Drive keeps your edits locally.")));
+        AddRow(Column, Caption(TEXT("Apply replaces this draft. Save & Drive keeps your edits locally.")));
     auto Group = [&](const FString& Title, const TArray<FString>& Rows, FLinearColor Color, bool Collapsed) {
         if (Rows.IsEmpty()) return;
         AddRow(Column, SNew(SExpandableArea).InitiallyCollapsed(Collapsed)
@@ -250,7 +275,9 @@ void SChassisNotesPicker::ShowReview(bool IsOriginal)
     };
     Group(TEXT("Review · left out"), Review.Warnings, ChassisAmber, false);
     Group(TEXT("Imported settings"), Review.Imported, ChassisMint, false);
-    Group(TEXT("Stock defaults · missing or unsupported"), Review.Stock, FLinearColor::White, true);
+    Group(StockOnly ? TEXT("Stock defaults") : TEXT("Stock defaults · missing or unsupported"), Review.Stock,
+        FLinearColor::White, !StockOnly);
+    if (StockOnly) return;
     AddRow(Column, SNew(SExpandableArea).InitiallyCollapsed(true)
         .HeaderContent()[Caption(TEXT("Original response and source metadata"), 16)]
         .BodyContent()[Caption(Source.Snapshot, 13)]);
