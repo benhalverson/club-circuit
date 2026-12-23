@@ -2,7 +2,10 @@
 
 #include "Dom/JsonObject.h"
 #include "GenericPlatform/GenericPlatformHttp.h"
+#include "Misc/AsciiSet.h"
 #include "Serialization/JsonSerializer.h"
+#include "String/ParseTokens.h"
+#include "String/Split.h"
 
 namespace ChassisNotes
 {
@@ -14,18 +17,13 @@ FString Origin()
     return Production;
 }
 
-static bool SafeCharacters(const FString& Value, const TCHAR* Extra)
-{
-    if (Value.IsEmpty()) return false;
-    for (TCHAR C : Value)
-        if (!((C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z') || (C >= '0' && C <= '9') ||
-            (C != 0 && FCString::Strchr(Extra, C)))) return false;
-    return true;
-}
+static constexpr FAsciiSet IdChars("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+static constexpr FAsciiSet TokenChars = IdChars | FAsciiSet(".~");
+static constexpr FAsciiSet CookieChars = TokenChars | FAsciiSet("%+=/");
 
 bool ValidId(const FString& Id)
 {
-    return Id.Len() <= 128 && SafeCharacters(Id, TEXT("-_"));
+    return !Id.IsEmpty() && Id.Len() <= 128 && FAsciiSet::HasOnly(FStringView(Id), IdChars);
 }
 
 FString VerificationRequest(const FString& Token)
@@ -33,47 +31,49 @@ FString VerificationRequest(const FString& Token)
     return FString(VerifyPath) + TEXT("?token=") + FGenericPlatformHttp::UrlEncode(Token);
 }
 
-bool VerificationPath(const FString& Link, const FString& Base, FString& Path)
+FString VerificationToken(const FString& Link)
 {
-    Path.Reset();
-    FString Query = Link.TrimStartAndEnd();
-    if ((Base != Local && Base != Production) || Query.Len() > 2048 ||
-        !Query.RemoveFromStart(Base + VerifyPath + TEXT("?"), ESearchCase::CaseSensitive)) return false;
+    static const FString Prefix = FString(Production) + VerifyPath + TEXT("?");
+    const FStringView Url = FStringView(Link).TrimStartAndEnd();
+    if (Url.Len() > 2048 || !Url.StartsWith(Prefix, ESearchCase::CaseSensitive)) return {};
 
-    // Better Auth returns JSON and Set-Cookie when callbackURL is omitted.
-    // Never navigate to the supplied URL or forward a redirect destination.
-    FString Token;
+    // Only the token goes to Better Auth. Omitting callbackURL requests a JSON response.
+    FStringView Token;
     bool HasCallback = false;
-    TArray<FString> Parts;
-    Query.ParseIntoArray(Parts, TEXT("&"), false);
-    for (const auto& Part : Parts)
+    TArray<FStringView, TInlineAllocator<2>> Parts;
+    UE::String::ParseTokens(Url.RightChop(Prefix.Len()), '&', Parts);
+    for (FStringView Part : Parts)
     {
-        FString Key, Value;
-        if (!Part.Split(TEXT("="), &Key, &Value)) return false;
-        if (Key == TEXT("token") && Token.IsEmpty() && Value.Len() <= 512 && SafeCharacters(Value, TEXT("-_.~")))
-            Token = Value;
+        FStringView Key, Value;
+        if (!UE::String::SplitFirstChar(Part, '=', Key, Value)) return {};
+        if (Key == TEXT("token") && Token.IsEmpty() && !Value.IsEmpty() &&
+            Value.Len() <= 512 && FAsciiSet::HasOnly(Value, TokenChars)) Token = Value;
         else if (Key == TEXT("callbackURL") && !HasCallback)
         {
-            // The sign-in page uses the absolute URL. rc-mech's local flow
-            // uses the relative garage path. Neither is followed here.
             const FString Callback = FGenericPlatformHttp::UrlDecode(Value);
             if (Callback != TEXT("/") && Callback != TEXT("/garage") &&
-                Callback != Base + TEXT("/garage") && Callback != Base + TEXT("/")) return false;
+                Callback != FString(Production) + TEXT("/garage") && Callback != FString(Production) + TEXT("/")) return {};
             HasCallback = true;
         }
-        else return false;
+        else return {};
     }
-    if (Token.IsEmpty()) return false;
-    Path = VerificationRequest(Token);
-    return true;
+    return FString(Token);
+}
+
+FString SessionCookie(const FString& Header)
+{
+    int32 End;
+    FString Pair = Header.FindChar(';', End) ? Header.Left(End) : Header;
+    Pair.TrimStartAndEndInline();
+    return ValidSession(Pair, Origin()) ? MoveTemp(Pair) : FString{};
 }
 
 bool ValidSession(const FString& Cookie, const FString& Base)
 {
-    FString Value = Cookie;
-    const TCHAR* Prefix = Base == Local ? TEXT("better-auth.session_token=") : TEXT("__Secure-better-auth.session_token=");
-    return (Base == Local || Base == Production) && Cookie.Len() <= 1024 &&
-        Value.RemoveFromStart(Prefix, ESearchCase::CaseSensitive) && SafeCharacters(Value, TEXT("-_.%~+=/"));
+    const FStringView Prefix = Base == Local ? TEXT("better-auth.session_token=") : TEXT("__Secure-better-auth.session_token=");
+    const FStringView Pair(Cookie);
+    return (Base == Local || Base == Production) && Pair.Len() > Prefix.Len() && Pair.Len() <= 1024 &&
+        Pair.StartsWith(Prefix, ESearchCase::CaseSensitive) && FAsciiSet::HasOnly(Pair.RightChop(Prefix.Len()), CookieChars);
 }
 
 static TSharedPtr<FJsonObject> ParseObject(const FString& Body)
@@ -174,17 +174,6 @@ static bool IsB74(const FString& Description)
     TArray<FString> Parts;
     Words.ParseIntoArrayWS(Parts);
     return Parts.Contains(TEXT("B74.2")) || Parts.Contains(TEXT("RC10B74.2"));
-}
-
-EDrive DriveType(const FString& Description)
-{
-    const FString Name = Description.Replace(TEXT(" "), TEXT("")).Replace(TEXT("-"), TEXT(""))
-        .Replace(TEXT("_"), TEXT("")).Replace(TEXT("\t"), TEXT(""));
-    if (Name.Contains(TEXT("2WD")) || Name.Contains(TEXT("twowheel")) ||
-        Name.Contains(TEXT("2wheel")) || Name == TEXT("RWD") || Name == TEXT("FWD")) return EDrive::TwoWheel;
-    if (Name.Contains(TEXT("4WD")) || Name.Contains(TEXT("fourwheel")) ||
-        Name.Contains(TEXT("4wheel"))) return EDrive::FourWheel;
-    return EDrive::Unknown;
 }
 
 static bool Compatible(const FCar& Car, const FJsonObject& Sections)

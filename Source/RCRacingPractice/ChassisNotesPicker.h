@@ -39,7 +39,7 @@ private:
     friend class FChassisNotesPlay;
     void SignIn(FString Message = {});
     void FinishLocalSignIn(const FString& Email);
-    void Verify(const FString& Link);
+    void Verify(const FString& Token);
     void LoadCars();
     void ShowCars();
     void SelectCar(const ChassisNotes::FCar& Selected);

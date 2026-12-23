@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ChassisNotes.h"
-#include <atomic>
+#include "HttpFwd.h"
 
 namespace ChassisNotes
 {
@@ -14,11 +14,11 @@ public:
     FClient();
     ~FClient();
     bool SignedIn() const { return !Session.IsEmpty(); }
-    bool Busy() const { return Pending.IsValid(); }
+    bool Busy() const { return Verifying || Request; }
     const FString& StorageNotice() const { return Notice; }
 
     void SignInLocal(const FString& SubmittedEmail, FComplete Complete);
-    void Verify(const FString& Link, FComplete Complete);
+    void VerifyToken(const FString& Token, FComplete Complete);
     void Cars(FComplete Complete);
     void Setups(const FCar& Car, FComplete Complete);
     void Setup(const FCar& Car, const FSelection& Choice, FComplete Complete);
@@ -26,11 +26,12 @@ public:
     void Cancel();
 
 private:
-    enum class ERequest { Verify, Read, SignOut };
-    void Send(ERequest Request, const FString& Path, FComplete Complete, FString ExpectedEmail = {});
+    void Verify(const FString& Token, FString ExpectedEmail, FComplete Complete);
+    void Send(const FString& Path, FComplete Complete);
     void Remember(FString Cookie);
     void Forget();
     FString Session, Notice;
-    TSharedPtr<std::atomic_bool, ESPMode::ThreadSafe> Pending;
+    TSharedPtr<FComplete> Verifying;
+    FHttpRequestPtr Request;
 };
 }

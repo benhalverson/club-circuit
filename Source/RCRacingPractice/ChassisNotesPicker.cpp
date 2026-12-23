@@ -1,11 +1,12 @@
 #include "ChassisNotesPicker.h"
 
 #include "ChassisNotesSignIn.h"
+#include "Framework/Application/SlateApplication.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "Input/DragAndDrop.h"
 #include "IWebBrowserSingleton.h"
 #include "IWebBrowserWindow.h"
-#include "SWebBrowser.h"
+#include "SWebBrowserView.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WebBrowserModule.h"
 #include "Widgets/Input/SButton.h"
@@ -52,27 +53,24 @@ public:
 
     void Construct(const FArguments& Args)
     {
-        auto& Module = IWebBrowserModule::Get();
         const FString Page = ChassisNotes::Origin() + TEXT("/sign-in");
-        if (Module.IsWebModuleAvailable())
-        {
-            if (auto* Browser = Module.GetSingleton())
-            {
-                FCreateBrowserWindowSettings Settings;
-                Settings.InitialURL = Page;
-                Settings.Context.Emplace(Context);
-                Settings.bShowErrorMessage = false;
-                Settings.bThumbMouseButtonNavigation = false;
-                Settings.bJSBindingsInMainFrameOnly = true;
-                Window = Browser->CreateBrowserWindow(Settings);
-            }
-        }
+        IWebBrowserModule::Get();
+        auto Browser = SNew(SWebBrowserView)
+            .InitialURL(Page).ContextSettings(FBrowserContextSettings(Context))
+            .ShowErrorMessage(false).SupportsThumbMouseButtonNavigation(false).JSBindingsInMainFrameOnly(true)
+            .OnBeforeNavigation_Lambda([Page](const FString& Url, const FWebNavigationRequest&) { return Url != Page; })
+            .OnBeforePopup_Lambda([](FString, FString) { return true; })
+            .OnTitleChanged(this, &SChassisSignIn::TitleChanged)
+            .OnLoadError(this, &SChassisSignIn::SetFailed, true)
+            .OnLoadCompleted(this, &SChassisSignIn::Loaded);
+        Window = Browser->GetBrowserWindow();
         if (!Window)
         {
             ChildSlot[Caption(TEXT("The Unreal Web Browser is unavailable. You can still use the local setup board."),
                 16, ChassisAmber)];
             return;
         }
+        if (auto* Input = FSlateApplication::Get().GetTextInputMethodSystem()) Browser->BindInputMethodSystem(Input);
 #if !UE_BUILD_SHIPPING
         if (ChassisNotes::Origin() == ChassisNotes::Local)
         {
@@ -83,15 +81,7 @@ public:
 #endif
         ChildSlot[
             SNew(SVerticalBox)
-            + SVerticalBox::Slot().FillHeight(1)
-            [SNew(SWebBrowser, Window)
-                .InitialURL(Page).ShowControls(false).ShowAddressBar(false).ShowErrorMessage(false)
-                .SupportsThumbMouseButtonNavigation(false)
-                .OnBeforeNavigation_Lambda([Page](const FString& Url, const FWebNavigationRequest&) { return Url != Page; })
-                .OnBeforePopup_Lambda([](FString, FString) { return true; })
-                .OnTitleChanged(this, &SChassisSignIn::TitleChanged)
-                .OnLoadError(this, &SChassisSignIn::SetFailed, true)
-                .OnLoadCompleted(this, &SChassisSignIn::Loaded)]
+            + SVerticalBox::Slot().FillHeight(1)[Browser]
             + SVerticalBox::Slot().AutoHeight()
             [SNew(SBox).Visibility_Lambda([this] { return Failed ? EVisibility::Visible : EVisibility::Collapsed; })
                 [Action(TEXT("Cannot load ChassisNotes · Retry"), [this, Page] { Window->LoadURL(Page); })]]
@@ -166,14 +156,10 @@ private:
 
 // Handle the original email link directly in Slate. Do not navigate CEF to
 // the one-time URL, look at the system clipboard or open dropped files.
-const FString* EmailLink(const FDragDropEvent& Event)
+const FString* DroppedText(const FDragDropEvent& Event)
 {
     const auto Drag = Event.GetOperationAs<FExternalDragOperation>();
-    FString Path;
-    if (Drag && Drag->HasText() && !Drag->HasFiles() &&
-        ChassisNotes::VerificationPath(Drag->GetText(), ChassisNotes::Production, Path))
-        return &Drag->GetText();
-    return nullptr;
+    return Drag && Drag->HasText() && !Drag->HasFiles() ? &Drag->GetText() : nullptr;
 }
 }
 
@@ -187,14 +173,17 @@ void SChassisNotesEmailLink::Construct(const FArguments& Args)
 
 FReply SChassisNotesEmailLink::OnDragOver(const FGeometry&, const FDragDropEvent& Event)
 {
-    return EmailLink(Event) ? FReply::Handled() : FReply::Unhandled();
+    const FString* Link = DroppedText(Event);
+    return Link && FStringView(*Link).TrimStart().StartsWith(ChassisNotes::Production, ESearchCase::CaseSensitive)
+        ? FReply::Handled() : FReply::Unhandled();
 }
 
 FReply SChassisNotesEmailLink::OnDrop(const FGeometry&, const FDragDropEvent& Event)
 {
-    const FString* Link = EmailLink(Event);
-    if (!Link) return FReply::Unhandled();
-    OnLink.ExecuteIfBound(*Link);
+    const FString* Link = DroppedText(Event);
+    const FString Token = Link ? ChassisNotes::VerificationToken(*Link) : FString{};
+    if (Token.IsEmpty()) return FReply::Unhandled();
+    OnLink.ExecuteIfBound(Token);
     return FReply::Handled();
 }
 
@@ -267,11 +256,11 @@ void SChassisNotesPicker::FinishLocalSignIn(const FString& Email)
     Client->SignInLocal(Email, Receive([](auto& Picker, const FString&) { Picker.LoadCars(); }));
 }
 
-void SChassisNotesPicker::Verify(const FString& Link)
+void SChassisNotesPicker::Verify(const FString& Token)
 {
     if (Client->Busy() || Client->SignedIn()) return;
     Waiting(TEXT("Signing in…"));
-    Client->Verify(Link, Receive([](auto& Picker, const FString&) { Picker.LoadCars(); }));
+    Client->VerifyToken(Token, Receive([](auto& Picker, const FString&) { Picker.LoadCars(); }));
 }
 
 void SChassisNotesPicker::Waiting(const FString& Text)

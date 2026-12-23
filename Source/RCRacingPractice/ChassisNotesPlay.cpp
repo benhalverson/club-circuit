@@ -13,7 +13,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
-#include "SWebBrowser.h"
+#include "SWebBrowserView.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/SWindow.h"
@@ -164,40 +164,23 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
     if (Step == EStep::Browser || Step == EStep::InvalidEmail || Step == EStep::UnknownEmail)
     {
         if (Picker.Client->SignedIn()) return Fail(TEXT("An existing sign-in must be left untouched"));
-        if (Find(Picker, TEXT("SChassisNotesEmailLink")) ||
-            Find(Picker, TEXT("SEditableTextBox"), TEXT("ChassisNotesLink")))
+        if (Find(Picker, TEXT("SChassisNotesEmailLink")) || Find(Picker, TEXT("SEditableTextBox")))
             return Fail(TEXT("Local sign-in must not ask for a verification URL"));
-        auto Browser = StaticCastSharedPtr<SWebBrowser>(Find(Picker, TEXT("SWebBrowser")));
+        auto Browser = StaticCastSharedPtr<SWebBrowserView>(Find(Picker, TEXT("SWebBrowserView")));
         if (!Browser) return Fail(TEXT("Unreal Web Browser unavailable"));
         if (Browser->IsLoading() || Browser->GetUrl() != FString(ChassisNotes::Local) + TEXT("/sign-in")) return false;
+        FString Email;
         if (Step == EStep::Browser)
         {
-            Browser->ExecuteJavascript(TEXT(R"JS(
-                (() => {
-                    const timer = setInterval(() => {
-                        const field = document.getElementById('owner-email');
-                        if (!field || location.origin !== 'http://localhost:8787') return;
-                        clearInterval(timer);
-                        field.value = 'invalid';
-                        field.dispatchEvent(new Event('input', {bubbles: true}));
-                        field.form.requestSubmit();
-                        const rejected = setInterval(() => {
-                            if (document.getElementById('email-validation')) {
-                                clearInterval(rejected);
-                                document.title = 'ClubCircuitInvalidEmail';
-                            }
-                        }, 100);
-                    }, 100);
-                })();
-            )JS"));
+            Email = TEXT("invalid");
             Step = EStep::InvalidEmail;
-            return false;
         }
-        const bool Retry = Step == EStep::UnknownEmail;
-        if (!Retry)
+        else if (Step == EStep::InvalidEmail)
         {
             if (Browser->GetTitleText().ToString() != TEXT("ClubCircuitInvalidEmail")) return false;
             if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Invalid form triggered verification"));
+            Email = TEXT("club-circuit-unregistered@example.invalid");
+            Step = EStep::UnknownEmail;
         }
         else
         {
@@ -206,10 +189,10 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
                 return Fail(TEXT("Unexpected response to unrecognized email"));
             if (!ChassisNotes::Credentials::Read().IsEmpty()) return Fail(TEXT("Unrecognized email saved a session"));
             Picker.Notice.Reset();
+            Email = FPlatformMisc::GetEnvironmentVariable(TEXT("OWNER_EMAIL"));
+            if (Email.IsEmpty()) return Fail(TEXT("Local owner email unavailable"));
+            Step = EStep::Verify;
         }
-        const FString Email = Retry ? FPlatformMisc::GetEnvironmentVariable(TEXT("OWNER_EMAIL")) :
-            FString(TEXT("club-circuit-unregistered@example.invalid"));
-        if (Email.IsEmpty()) return Fail(TEXT("Local owner email unavailable"));
         Browser->ExecuteJavascript(FString::Printf(TEXT(R"JS(
             (() => {
                 const timer = setInterval(() => {
@@ -218,18 +201,24 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
                     clearInterval(timer);
                     field.value = "%s";
                     field.dispatchEvent(new Event('input', {bubbles: true}));
-                    field.form.querySelector('[type=submit]').click();
+                    field.form.requestSubmit();
+                    if (field.value === 'invalid') {
+                        const rejected = setInterval(() => {
+                            if (!document.getElementById('email-validation')) return;
+                            clearInterval(rejected);
+                            document.title = 'ClubCircuitInvalidEmail';
+                        }, 100);
+                    }
                 }, 100);
             })();
         )JS"), *Email.ReplaceCharWithEscapedChar()));
-        Step = Retry ? EStep::Verify : EStep::UnknownEmail;
         return false;
     }
     if (Step == EStep::Verify)
     {
         if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Local verification or cars failed"));
         if (!Picker.Client->SignedIn()) return false;
-        if (Find(Picker, TEXT("SWebBrowser"))) return Fail(TEXT("Sign-in page still visible after success"));
+        if (Find(Picker, TEXT("SWebBrowserView"))) return Fail(TEXT("Sign-in page still visible after success"));
 #if PLATFORM_WINDOWS
         Restored = MakeShared<ChassisNotes::FClient>();
         if (!Restored->SignedIn()) return Fail(TEXT("Session did not persist securely"));

@@ -2,6 +2,7 @@
 
 #include "B74Board.h"
 #include "Dom/JsonObject.h"
+#include "Misc/AsciiSet.h"
 #include "Serialization/JsonSerializer.h"
 
 namespace ChassisNotes
@@ -20,9 +21,11 @@ struct FEntry
 FString Normalized(FString Name)
 {
     Name.ReplaceInline(TEXT(" "), TEXT(""));
+    Name.ReplaceInline(TEXT("\t"), TEXT(""));
     Name.ReplaceInline(TEXT("_"), TEXT(""));
     Name.ReplaceInline(TEXT("-"), TEXT(""));
-    return Name.ToLower();
+    Name.ToLowerInline();
+    return Name;
 }
 
 FString Compact(const TSharedPtr<FJsonValue>& Value)
@@ -116,12 +119,9 @@ bool Measure(const FString& Text, EUnit Kind, double& Value)
         Value = Input[0] - 'a' + 1;
         return true;
     }
-    int32 End = 0;
-    if (Input.StartsWith(TEXT("-")) || Input.StartsWith(TEXT("+"))) ++End;
-    while (End < Input.Len() && (FChar::IsDigit(Input[End]) || Input[End] == '.')) ++End;
-    const FString Number = Input.Left(End);
+    const FString Number(FAsciiSet::FindPrefixWith(FStringView(Input), FAsciiSet("0123456789.+-")));
     if (!Number.IsNumeric() || !LexTryParseString(Value, *Number) || !FMath::IsFinite(Value)) return false;
-    FString Unit = Input.Mid(End).TrimStartAndEnd();
+    FString Unit = Input.Mid(Number.Len()).TrimStartAndEnd();
     if (Kind == EUnit::Toe && (Unit.EndsWith(TEXT("out")) || Unit.EndsWith(TEXT("in"))))
     {
         if (Value < 0) return false;
@@ -227,8 +227,8 @@ struct FMapper
             }
             Value = FString::Printf(TEXT("%.17g"), Amount);
         }
-        const FString Left = Axle >= 0 ? Axles[Axle].Left : TEXT("");
-        const auto* Field = Board.FindByPredicate([&](const auto& F) { return F.Key == Left + Key; });
+        const FString Left = Axle >= 0 ? Axles[Axle].Left + Key : Key;
+        const auto* Field = Board.FindByPredicate([&](const auto& F) { return F.Key == Left; });
         if (!Field || !Field->Available(Review.Working))
         {
             Warn(Entry, TEXT("Hardware not fitted"));
@@ -244,7 +244,8 @@ struct FMapper
         Mapped.Add(Field->Key);
         if (Axle >= 0)
         {
-            const auto* Mate = Board.FindByPredicate([&](const auto& F) { return F.Key == Axles[Axle].Right + Key; });
+            const FString Right = Axles[Axle].Right + Key;
+            const auto* Mate = Board.FindByPredicate([&](const auto& F) { return F.Key == Right; });
             if (!Mate || !Mate->Assign(Value))
             {
                 Review.Problem = TEXT("Cannot fit both sides of ") + Key;
@@ -425,12 +426,13 @@ void FMapper::Tires(int Axle)
     {
         // Resolve only exact catalog aliases for the selected axle. An
         // unknown compound, part number, or axle must not silently match.
+        const FString Tire = Normalized(Tread->Text);
         FString Matched;
         for (const auto& Product : B74::TireCatalog)
         {
             if (Product.front != (Axle == 0)) continue;
             const FString Full = UTF8_TO_TCHAR(Product.name);
-            FString Name = Normalized(Tread->Text);
+            FString Name = Tire;
             Name.RemoveFromStart(Product.tread == B74::Tread::Mezzo || Product.tread == B74::Tread::MiniDart ?
                 TEXT("schumacher") : TEXT("jconcepts"));
             FString WithoutId, Id;
@@ -601,6 +603,16 @@ void FMapper::Finish()
     for (const auto& F : Board)
         if (F.Available(Review.Working) && !Mapped.Contains(F.Key)) Review.Stock.Add(F.Key + TEXT("  ") + F.Value());
 }
+}
+
+EDrive DriveType(const FString& Description)
+{
+    const FString Name = Normalized(Description);
+    if (Name.Contains(TEXT("2wd")) || Name.Contains(TEXT("twowheel")) ||
+        Name.Contains(TEXT("2wheel")) || Name == TEXT("rwd") || Name == TEXT("fwd")) return EDrive::TwoWheel;
+    if (Name.Contains(TEXT("4wd")) || Name.Contains(TEXT("fourwheel")) || Name.Contains(TEXT("4wheel")))
+        return EDrive::FourWheel;
+    return EDrive::Unknown;
 }
 
 void MapSections(const FJsonObject& Setup, FReview& Result)

@@ -15,8 +15,8 @@ bool FChassisNotesDropTest::RunTest(const FString& Parameters)
     // Exercise the native handoff with a synthetic link and no network requests.
     const FString Link = FString(ChassisNotes::Production) + ChassisNotes::VerifyPath + TEXT("?token=example&callbackURL=%2Fgarage");
     int32 Received = 0;
-    const auto Target = SNew(SChassisNotesEmailLink).OnLink_Lambda([&](const FString& Url) {
-        if (Url == Link) ++Received;
+    const auto Target = SNew(SChassisNotesEmailLink).OnLink_Lambda([&](const FString& Token) {
+        if (Token == TEXT("example")) ++Received;
     });
     const FDragDropEvent Event(FPointerEvent{}, FExternalDragOperation::NewText(Link));
     TestTrue(TEXT("Offer a ChassisNotes link"), Target->OnDragOver(FGeometry(), Event).IsEventHandled());
@@ -38,32 +38,35 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesLinkTest, "ClubCircuit.Carpet.Chas
 bool FChassisNotesLinkTest::RunTest(const FString& Parameters)
 {
     using namespace ChassisNotes;
-    FString Path;
-    const FString Link = FString(Local) + VerifyPath + TEXT("?token=sample-123_abc");
+    TestTrue(TEXT("Car and setup IDs"), ValidId(TEXT("B74_2-stock")));
+    TestFalse(TEXT("Empty ID"), ValidId(TEXT("")));
+    TestFalse(TEXT("ID cannot change the path"), ValidId(TEXT("car/setup")));
+    TestFalse(TEXT("Non-ASCII ID"), ValidId(TEXT("café")));
+    FString EmbeddedNull(TEXT("car"));
+    EmbeddedNull[1] = 0;
+    TestFalse(TEXT("Check the entire ID"), ValidId(EmbeddedNull));
+    const FString Link = FString(Production) + VerifyPath + TEXT("?token=sample-123_abc");
     TestEqual(TEXT("Local override remains one encoded token"), VerificationRequest(TEXT("test+/=&other")),
         FString(TEXT("/api/auth/magic-link/verify?token=test%2B%2F%3D%26other")));
-    TestTrue(TEXT("Local deterministic link"), VerificationPath(Link + TEXT("&callbackURL=%2F"), Local, Path));
-    TestTrue(TEXT("rc-mech browser test callback"), VerificationPath(Link + TEXT("&callbackURL=%2Fgarage"), Local, Path));
-    TestEqual(TEXT("No browser callback"), Path, FString(TEXT("/api/auth/magic-link/verify?token=sample-123_abc")));
-    TestTrue(TEXT("Existing sign-in page callback"), VerificationPath(Link +
-        TEXT("&callbackURL=http%3A%2F%2Flocalhost%3A8787%2Fgarage"), Local, Path));
-    TestTrue(TEXT("Deployed link syntax only"), VerificationPath(
-        TEXT("https://chassisnotes.com/api/auth/magic-link/verify?token=Example&callbackURL=https%3A%2F%2Fchassisnotes.com%2Fgarage"),
-        Production, Path));
-    TestFalse(TEXT("Never exchange across origins"), VerificationPath(Link, Production, Path));
+    for (const FString Callback : {TEXT(""), TEXT("&callbackURL=%2F"), TEXT("&callbackURL=%2Fgarage"),
+        TEXT("&callbackURL=https%3A%2F%2Fchassisnotes.com%2Fgarage")})
+        TestEqual(TEXT("Only the token is forwarded"), VerificationToken(Link + Callback), FString(TEXT("sample-123_abc")));
     for (const FString Bad : {
         Link + TEXT("&token=x"), Link + TEXT("#fragment"), Link + TEXT("&callbackURL=https%3A%2F%2Fexample.com"),
-        Link + TEXT("%0D%0A"), Link + TEXT("&next=/"), Link.Replace(TEXT("localhost"), TEXT("localhost.example.com")),
-        Link.Replace(TEXT(":8787/"), TEXT(":8787@example.com/")), Link.Replace(TEXT("verify"), TEXT("verify/extra")),
+        Link + TEXT("%0D%0A"), Link + TEXT("&next=/"), Link.Replace(Production, Local),
+        Link.Replace(Production, TEXT("https://chassisnotes.com.example.com")),
+        Link.Replace(Production, TEXT("https://chassisnotes.com@example.com")), Link.Replace(TEXT("verify"), TEXT("verify/extra")),
         Link.Replace(TEXT("sample-123_abc"), TEXT(""))})
-    {
-        TestFalse(TEXT("Reject untrusted verification URL"), VerificationPath(Bad, Local, Path));
-        TestTrue(TEXT("Invalid URL yields no path"), Path.IsEmpty());
-    }
+        TestTrue(TEXT("Reject untrusted verification URL"), VerificationToken(Bad).IsEmpty());
+    const FString Pair = (Origin() == Local ? FString(TEXT("better-auth.session_token=")) :
+        FString(TEXT("__Secure-better-auth.session_token="))) + TEXT("ABC.X%2By%3D");
+    TestEqual(TEXT("Store just the session cookie"), SessionCookie(Pair + TEXT("; HttpOnly; Path=/")), Pair);
+    TestTrue(TEXT("Ignore other Set-Cookie headers"), SessionCookie(TEXT("other=abc; HttpOnly")).IsEmpty());
     TestTrue(TEXT("Signed cookie stays encoded"), ValidSession(TEXT("better-auth.session_token=ABC.X%2By%3D"), Local));
     TestTrue(TEXT("Secure cookie"), ValidSession(TEXT("__Secure-better-auth.session_token=ABC.X%2By%3D"), Production));
     TestFalse(TEXT("Local cookie in production"), ValidSession(TEXT("better-auth.session_token=abc"), Production));
     TestFalse(TEXT("Unrelated cookie"), ValidSession(TEXT("other=abc"), Local));
+    TestFalse(TEXT("Empty session"), ValidSession(TEXT("better-auth.session_token="), Local));
     TestFalse(TEXT("Cookie injection"), ValidSession(TEXT("better-auth.session_token=abc\r\nx:1"), Local));
     TestFalse(TEXT("Attributes are not cookies"), ValidSession(TEXT("better-auth.session_token=abc; Path=/"), Local));
     const FString Verified = TEXT(R"({"user":{"email":"driver@example.test","emailVerified":true}})");
