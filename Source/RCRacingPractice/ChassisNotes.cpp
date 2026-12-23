@@ -85,6 +85,18 @@ static FString TextField(const FJsonObject& Object, const TCHAR* Key)
     return Value.TrimStartAndEnd();
 }
 
+bool VerifiedEmailMatches(const FString& Body, const FString& SubmittedEmail)
+{
+    const auto Root = ParseObject(Body);
+    const TSharedPtr<FJsonObject>* User;
+    bool Verified = false;
+    const FString Email = SubmittedEmail.TrimStartAndEnd();
+    return !Email.IsEmpty() && Root && Root->TryGetObjectField(TEXT("user"), User) &&
+        (*User)->HasTypedField<EJson::Boolean>(TEXT("emailVerified")) &&
+        (*User)->TryGetBoolField(TEXT("emailVerified"), Verified) && Verified &&
+        TextField(**User, TEXT("email")).Equals(Email, ESearchCase::IgnoreCase);
+}
+
 static bool ReadVersion(const FJsonObject& Object, const TCHAR* Key, int32 Minimum, int32& Out)
 {
     double Value;

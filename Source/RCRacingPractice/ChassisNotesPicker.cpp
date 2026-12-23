@@ -1,9 +1,11 @@
 #include "ChassisNotesPicker.h"
 
+#include "ChassisNotesSignIn.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "IWebBrowserSingleton.h"
 #include "IWebBrowserWindow.h"
 #include "SWebBrowser.h"
+#include "UObject/StrongObjectPtr.h"
 #include "WebBrowserModule.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -39,16 +41,16 @@ void AddRow(TSharedRef<SVerticalBox> Column, TSharedRef<SWidget> Widget)
     Column->AddSlot().AutoHeight().Padding(1, 5)[Widget];
 }
 
-// The existing ChassisNotes page owns the email form and its POST. Give
-// it an in-memory context, no address bar, popups or native JS bindings.
-// Only the native paste field handles the link and establishes a session.
+// ChassisNotes owns the form, validation and POST. Each visit has an isolated
+// in-memory browser context with no popups or external navigation.
 class SChassisSignIn final : public SCompoundWidget
 {
 public:
     SLATE_BEGIN_ARGS(SChassisSignIn) {}
+        SLATE_EVENT(UChassisNotesSignIn::FOnSent, OnLocalRequest)
     SLATE_END_ARGS()
 
-    void Construct(const FArguments&)
+    void Construct(const FArguments& Args)
     {
         auto& Module = IWebBrowserModule::Get();
         const FString Page = ChassisNotes::Origin() + TEXT("/sign-in");
@@ -67,10 +69,18 @@ public:
         }
         if (!Window)
         {
-            ChildSlot[Caption(TEXT("The Unreal Web Browser is unavailable. Open ") + Page +
-                TEXT(" to request a magic link, then paste it below."), 16, ChassisAmber)];
+            ChildSlot[Caption(TEXT("The Unreal Web Browser is unavailable. You can still use the local setup board."),
+                16, ChassisAmber)];
             return;
         }
+#if !UE_BUILD_SHIPPING
+        if (ChassisNotes::Origin() == ChassisNotes::Local)
+        {
+            Local.Reset(NewObject<UChassisNotesSignIn>());
+            Local->OnSent = Args._OnLocalRequest;
+            Window->BindUObject(TEXT("chassisnotes"), Local.Get(), true);
+        }
+#endif
         ChildSlot[
             SNew(SVerticalBox)
             + SVerticalBox::Slot().FillHeight(1)
@@ -80,7 +90,7 @@ public:
                 .OnBeforeNavigation_Lambda([Page](const FString& Url, const FWebNavigationRequest&) { return Url != Page; })
                 .OnBeforePopup_Lambda([](FString, FString) { return true; })
                 .OnLoadError(this, &SChassisSignIn::SetFailed, true)
-                .OnLoadCompleted(this, &SChassisSignIn::SetFailed, false)]
+                .OnLoadCompleted(this, &SChassisSignIn::Loaded)]
             + SVerticalBox::Slot().AutoHeight()
             [SNew(SBox).Visibility_Lambda([this] { return Failed ? EVisibility::Visible : EVisibility::Collapsed; })
                 [Action(TEXT("Cannot load ChassisNotes · Retry"), [this, Page] { Window->LoadURL(Page); })]]
@@ -89,6 +99,11 @@ public:
 
     ~SChassisSignIn()
     {
+        if (Local.IsValid())
+        {
+            Local->OnSent.Unbind();
+            Window->UnbindUObject(TEXT("chassisnotes"), Local.Get(), true);
+        }
         if (Window) Window->CloseBrowser(true);
         if (IWebBrowserModule::IsAvailable())
             if (auto* Browser = IWebBrowserModule::Get().GetSingleton(); Browser && !Browser->IsShuttingDown())
@@ -98,8 +113,36 @@ public:
 private:
     void SetFailed(bool Value) { Failed = Value; }
 
+    void Loaded()
+    {
+        Failed = false;
+#if !UE_BUILD_SHIPPING
+        if (!Local.IsValid() || Window->GetUrl() != FString(ChassisNotes::Local) + TEXT("/sign-in")) return;
+        // Wait for the Angular form's success state, including a slow POST.
+        // The submit event by itself also fires for invalid addresses and 429s.
+        Window->ExecuteJavascript(TEXT(R"JS(
+            (() => {
+                if (location.href !== 'http://localhost:8787/sign-in' || window.clubCircuitListening) return;
+                window.clubCircuitListening = true;
+                let submitted;
+                document.addEventListener('submit', event => {
+                    const field = event.target.querySelector('#owner-email');
+                    submitted = field && !event.target.querySelector('#invite-code') ? field.value.trim() : '';
+                }, true);
+                const observer = new MutationObserver(() => {
+                    if (!submitted || !document.querySelector('[role=status].alloy-live-state')) return;
+                    observer.disconnect();
+                    window.ue.chassisnotes.magiclinksent(submitted);
+                });
+                observer.observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']});
+            })();
+        )JS"));
+#endif
+    }
+
     FString Context = FGuid::NewGuid().ToString();
     TSharedPtr<IWebBrowserWindow> Window;
+    TStrongObjectPtr<UChassisNotesSignIn> Local;
     bool Failed = false;
 };
 }
@@ -152,6 +195,17 @@ FReply SChassisNotesPicker::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
 void SChassisNotesPicker::SignIn(FString Message)
 {
     Notice = MoveTemp(Message);
+    auto Form = SNew(SVerticalBox);
+    if (ChassisNotes::Origin() == ChassisNotes::Local)
+    {
+        AddRow(Form, Caption(TEXT("Choose Send magic link to open your cars here. Local sign-in sends no email."),
+            16, ChassisMint));
+        Form->AddSlot().FillHeight(1)[SNew(SChassisSignIn)
+            .IsEnabled_Lambda([Auth = Client] { return !Auth->Busy(); })
+            .OnLocalRequest(this, &SChassisNotesPicker::FinishLocalSignIn)];
+        Content->SetContent(Form);
+        return;
+    }
     auto Field = SNew(SEditableTextBox).IsPassword(true).HintText(FText::FromString(TEXT("Paste verification URL")))
         .Font(FCoreStyle::GetDefaultFontStyle("Regular", 15));
     Field->SetTag(TEXT("ChassisNotesLink"));
@@ -161,16 +215,21 @@ void SChassisNotesPicker::SignIn(FString Message)
         Verify(Link);
     }, true);
     Submit->SetTag(TEXT("ChassisNotesVerify"));
-    auto Form = SNew(SVerticalBox);
-    AddRow(Form, Caption(ChassisNotes::Origin() == ChassisNotes::Local
-        ? TEXT("Use Send magic link. Local sign-in sends no email. Paste the configured test link below.")
-        : TEXT("Use Send magic link. Copy the email link without opening it and paste it below. Passkeys sign in to the website only."),
+    AddRow(Form, Caption(TEXT("Use Send magic link. Copy the email link without opening it and paste it below. Passkeys sign in to the website only."),
         16, ChassisMint));
     Form->AddSlot().FillHeight(1)[SNew(SChassisSignIn)];
     AddRow(Form, SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1).Padding(0, 0, 8, 0)[Field]
         + SHorizontalBox::Slot().AutoWidth()[Submit]);
     Content->SetContent(Form);
+}
+
+void SChassisNotesPicker::FinishLocalSignIn(const FString& Email)
+{
+    if (Client->Busy() || Client->SignedIn()) return;
+    // Keep the page alive until its browser callback has returned.
+    Notice = TEXT("Signing in…");
+    Client->SignInLocal(Email, Receive([](auto& Picker, const FString&) { Picker.LoadCars(); }));
 }
 
 void SChassisNotesPicker::Verify(const FString& Link)

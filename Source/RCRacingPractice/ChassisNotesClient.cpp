@@ -129,7 +129,7 @@ void FClient::Remember(FString Cookie)
         TEXT("Secure storage unavailable. Signed in for this board only.");
 }
 
-void FClient::Send(ERequest Request, const FString& Path, FComplete Complete)
+void FClient::Send(ERequest Request, const FString& Path, FComplete Complete, FString ExpectedEmail)
 {
     Cancel();
     const FString Url = Origin() + Path;
@@ -144,10 +144,24 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete)
     auto* Certificates = &FSslModule::Get().GetCertificateManager();
     Pending = MakeShared<std::atomic_bool, ESPMode::ThreadSafe>(false);
     Async(EAsyncExecution::ThreadPool, [Weak = AsWeak(), Request, Url, Cookie, Certificates, Cancelled = Pending,
+        ExpectedEmail = MoveTemp(ExpectedEmail),
         Complete = MoveTemp(Complete)]() mutable
     {
         auto Reply = Exchange(Url, Cookie, Request == ERequest::SignOut, *Cancelled, *Certificates);
-        AsyncTask(ENamedThreads::GameThread, [Weak, Request, Cancelled, Reply = MoveTemp(Reply),
+        // Local rc-mech uses the same token for every address, even across
+        // requests. A neutral POST response alone cannot identify the driver.
+        bool WrongAccount = false;
+        if (Request == ERequest::Verify && !ExpectedEmail.IsEmpty() && Reply.Status == 200)
+        {
+            WrongAccount = Reply.Bytes.IsEmpty();
+            if (!WrongAccount)
+            {
+                FUTF8ToTCHAR Data(reinterpret_cast<const ANSICHAR*>(Reply.Bytes.GetData()), Reply.Bytes.Num());
+                WrongAccount = !VerifiedEmailMatches(FString(Data.Length(), Data.Get()), ExpectedEmail);
+            }
+        }
+        if (Request == ERequest::Verify) Reply.Bytes.Empty();
+        AsyncTask(ENamedThreads::GameThread, [Weak, Request, Cancelled, WrongAccount, Reply = MoveTemp(Reply),
             Complete = MoveTemp(Complete)]() mutable
         {
             const auto Self = Weak.Pin();
@@ -165,7 +179,9 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete)
             else if (Status >= 500) Error = TEXT("ChassisNotes is temporarily unavailable. Try again later.");
             else if (Request == ERequest::Verify)
             {
-                if (Status != 200 || Reply.Cookie.IsEmpty())
+                if (Origin() == Local && (WrongAccount || Status != 200 || Reply.Cookie.IsEmpty()))
+                    Error = TEXT("Could not sign in locally. Check your ChassisNotes email and try again.");
+                else if (Status != 200 || Reply.Cookie.IsEmpty())
                     Error = TEXT("This link has expired or was already used. Request another link.");
                 else Self->Remember(MoveTemp(Reply.Cookie));
             }
@@ -191,15 +207,30 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete)
     });
 }
 
-void FClient::Verify(const FString& Link, FComplete Complete)
+void FClient::SignInLocal(const FString& SubmittedEmail, FComplete Complete)
 {
-    FString Path;
-    if (!VerificationPath(Link, Origin(), Path))
+#if !UE_BUILD_SHIPPING
+    if (Origin() == Local && !SubmittedEmail.TrimStartAndEnd().IsEmpty() && SubmittedEmail.Len() <= 320)
     {
-        Complete(TEXT("Paste the complete sign-in link for ") + Origin(), {});
+        // Match rc-mech's local generator. Only native code handles the token.
+        FString Token = FPlatformMisc::GetEnvironmentVariable(TEXT("MAGIC_LINK_TEST_TOKEN"));
+        if (Token.IsEmpty()) Token = TEXT("local-test-token");
+        Verify(FString(Local) + VerifyPath + TEXT("?token=") + Token, MoveTemp(Complete), SubmittedEmail);
         return;
     }
-    Send(ERequest::Verify, Path, MoveTemp(Complete));
+#endif
+    Complete(TEXT("Local sign-in is unavailable."), {});
+}
+
+void FClient::Verify(const FString& Link, FComplete Complete, FString ExpectedEmail)
+{
+    FString Path;
+    if ((Origin() == Local && ExpectedEmail.IsEmpty()) || !VerificationPath(Link, Origin(), Path))
+    {
+        Complete(TEXT("Invalid ChassisNotes sign-in link."), {});
+        return;
+    }
+    Send(ERequest::Verify, Path, MoveTemp(Complete), MoveTemp(ExpectedEmail));
 }
 
 void FClient::Cars(FComplete Complete)

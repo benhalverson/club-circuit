@@ -17,7 +17,8 @@ public:
     bool Busy() const { return Pending.IsValid(); }
     const FString& StorageNotice() const { return Notice; }
 
-    void Verify(const FString& Link, FComplete Complete);
+    void SignInLocal(const FString& SubmittedEmail, FComplete Complete);
+    void Verify(const FString& Link, FComplete Complete, FString ExpectedEmail = {});
     void Cars(FComplete Complete);
     void Setups(const FCar& Car, FComplete Complete);
     void Setup(const FCar& Car, const FSelection& Choice, FComplete Complete);
@@ -26,7 +27,7 @@ public:
 
 private:
     enum class ERequest { Verify, Read, SignOut };
-    void Send(ERequest Request, const FString& Path, FComplete Complete);
+    void Send(ERequest Request, const FString& Path, FComplete Complete, FString ExpectedEmail = {});
     void Remember(FString Cookie);
     void Forget();
     FString Session, Notice;

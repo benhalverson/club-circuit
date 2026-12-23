@@ -62,4 +62,5 @@ EDrive DriveType(const FString& Description);
 bool ValidId(const FString& Id);
 bool VerificationPath(const FString& Link, const FString& Base, FString& Path);
 bool ValidSession(const FString& Cookie, const FString& Base);
+bool VerifiedEmailMatches(const FString& Body, const FString& SubmittedEmail);
 }

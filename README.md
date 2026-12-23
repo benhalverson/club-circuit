@@ -160,14 +160,14 @@ The Fusion pivots, shock motion ratios, tire inclination and a force balance at 
 
 ### Load from ChassisNotes
 
-1. Open **Setup board → Load from ChassisNotes**. Request a magic link in the ChassisNotes sign-in page inside Unreal. Copy the link from the email without opening it, paste it into **Paste verification URL** and choose **Verify link**. Windows Credential Manager keeps the session. **Sign out** clears it.
+1. Open **Setup board → Load from ChassisNotes**. Enter your ChassisNotes email in Unreal and choose **Send magic link**. In local development your cars appear automatically. Windows Credential Manager keeps the session. **Sign out** clears it.
 2. Choose an owned car, then **Current** or another saved setup. A car with no current setup still lists its saved setups. Check the car, setup, version, track, surface and source link before applying.
 3. Each import starts from stock B74.2 settings. Review the imported values, stock defaults and anything left out. A spacer needs a mounting point. Shock oil in cSt needs a manufacturer's wt conversion. The board checks mechanical fit and settles the buggy before allowing **Apply working copy**.
 4. Adjust the working copy and choose **Save & Drive**. **View source** shows the original response, including notes, raw values and unmapped fields, even offline. Board save version 9 reads older saves and keeps this snapshot separate from local adjustments. The sim only reads garage records.
 
-Development uses the existing `rc-mech` worker (`pnpm worker:dev`) at `http://localhost:8787`. Its local sign-in form uses the configured deterministic token and sends no email. After submitting the form, paste `http://localhost:8787/api/auth/magic-link/verify?token=<configured token>&callbackURL=%2Fgarage`, substituting the worker's token. Shipping builds and the explicit `-ChassisNotesProduction` switch use `https://chassisnotes.com`.
+Development uses the existing `rc-mech` worker (`pnpm worker:dev`) at `http://localhost:8787`. The local worker sends no email. After the form succeeds, the sim uses the worker's deterministic local flow and checks the verified address before opening the garage. The default setup needs no configuration. If the worker overrides `MAGIC_LINK_TEST_TOKEN`, use the same environment variable for the editor. Shipping builds and the explicit `-ChassisNotesProduction` switch use `https://chassisnotes.com`.
 
-Run `ClubCircuit.Carpet.ChassisNotes` for link validation and response mapping. Run `ClubCircuit.PIE.ChassisNotes` with `-CarpetTest -BoardFixture -RenderOffscreen` for the fixture import and Nor-Cal Hobbies CCW drive. Repeat in a fresh process with `-ChassisNotesReopen` to check the saved copy and original. Add `-ChassisNotesLocal` to the first run to exercise the sign-in page and live local garage with the worker's existing `OWNER_EMAIL` and `MAGIC_LINK_TEST_TOKEN` environment variables. The local test starts signed out and signs out when finished.
+Run `ClubCircuit.Carpet.ChassisNotes` for link validation and response mapping. Run `ClubCircuit.PIE.ChassisNotes` with `-CarpetTest -BoardFixture -RenderOffscreen` for the fixture import and Nor-Cal Hobbies CCW drive. Repeat in a fresh process with `-ChassisNotesReopen` to check the saved copy and original. Add `-ChassisNotesLocal` to the first run with the worker's `OWNER_EMAIL` in the environment. The local test checks form validation, submits the email, waits for the garage to open automatically and signs out when finished. Start the test signed out.
 
 ### Geometry and alignment
 

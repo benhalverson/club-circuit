@@ -23,6 +23,7 @@ public:
 private:
     friend class FChassisNotesPlay;
     void SignIn(FString Message = {});
+    void FinishLocalSignIn(const FString& Email);
     void Verify(const FString& Link);
     void LoadCars();
     void ShowCars();

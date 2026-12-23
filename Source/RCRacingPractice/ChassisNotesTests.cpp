@@ -37,6 +37,16 @@ bool FChassisNotesLinkTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Unrelated cookie"), ValidSession(TEXT("other=abc"), Local));
     TestFalse(TEXT("Cookie injection"), ValidSession(TEXT("better-auth.session_token=abc\r\nx:1"), Local));
     TestFalse(TEXT("Attributes are not cookies"), ValidSession(TEXT("better-auth.session_token=abc; Path=/"), Local));
+    const FString Verified = TEXT(R"({"user":{"email":"driver@example.test","emailVerified":true}})");
+    TestTrue(TEXT("Match the submitted address as normalized by rc-mech"),
+        VerifiedEmailMatches(Verified, TEXT(" Driver@Example.test ")));
+    TestFalse(TEXT("An older local link cannot open another account"),
+        VerifiedEmailMatches(Verified, TEXT("another@example.test")));
+    TestFalse(TEXT("No identity returned"), VerifiedEmailMatches(TEXT("{}"), TEXT("driver@example.test")));
+    TestFalse(TEXT("Empty addresses never match"), VerifiedEmailMatches(TEXT(R"({"user":{"email":"","emailVerified":true}})"), TEXT(" ")));
+    TestFalse(TEXT("Unverified identity"), VerifiedEmailMatches(
+        TEXT(R"({"user":{"email":"driver@example.test","emailVerified":false}})"), TEXT("driver@example.test")));
+    TestFalse(TEXT("Invalid identity response"), VerifiedEmailMatches(TEXT("{"), TEXT("driver@example.test")));
     return true;
 }
 
