@@ -122,6 +122,13 @@ void FClient::Forget()
     Notice = Credentials::Clear() ? FString{} : TEXT("Could not remove the Windows credential. Check Credential Manager.");
 }
 
+void FClient::Remember(FString Cookie)
+{
+    Session = MoveTemp(Cookie);
+    Notice = Credentials::Write(Session) ? FString{} :
+        TEXT("Secure storage unavailable. Signed in for this board only.");
+}
+
 void FClient::Send(ERequest Request, const FString& Path, FComplete Complete)
 {
     Cancel();
@@ -160,12 +167,7 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete)
             {
                 if (Status != 200 || Reply.Cookie.IsEmpty())
                     Error = TEXT("This link has expired or was already used. Request another link.");
-                else
-                {
-                    Self->Session = MoveTemp(Reply.Cookie);
-                    Self->Notice = Credentials::Write(Self->Session) ? FString{} :
-                        TEXT("Secure storage unavailable. Signed in for this board only.");
-                }
+                else Self->Remember(MoveTemp(Reply.Cookie));
             }
             else if (Status == 401 || Status == 403)
             {
@@ -176,11 +178,8 @@ void FClient::Send(ERequest Request, const FString& Path, FComplete Complete)
             else if (Status != 200) Error = TEXT("Could not load ChassisNotes data. Try again.");
             else
             {
-                if (!Reply.Cookie.IsEmpty() && Reply.Cookie != Self->Session)
-                {
-                    Self->Session = MoveTemp(Reply.Cookie);
-                    if (!Credentials::Write(Self->Session)) Self->Notice = TEXT("Could not save the refreshed session.");
-                }
+                if (!Reply.Cookie.IsEmpty() && !Reply.Cookie.Equals(Self->Session, ESearchCase::CaseSensitive))
+                    Self->Remember(MoveTemp(Reply.Cookie));
                 if (Reply.Bytes.Num())
                 {
                     FUTF8ToTCHAR Data(reinterpret_cast<const ANSICHAR*>(Reply.Bytes.GetData()), Reply.Bytes.Num());
@@ -214,11 +213,15 @@ void FClient::Setups(const FCar& Car, FComplete Complete)
     Send(ERequest::Read, TEXT("/api/v1/cars/") + Car.Id + TEXT("/setups"), MoveTemp(Complete));
 }
 
-void FClient::Setup(const FCar& Car, const FString& Id, FComplete Complete)
+void FClient::Setup(const FCar& Car, const FSelection& Choice, FComplete Complete)
 {
-    if (!ValidId(Car.Id) || (!Id.IsEmpty() && !ValidId(Id))) { Complete(TEXT("Invalid setup selection."), {}); return; }
+    if (!ValidId(Car.Id) || (!Choice.IsCurrent() && (!ValidId(Choice.SetupId) || Choice.SetupId == TEXT("current"))))
+    {
+        Complete(TEXT("Invalid setup selection."), {});
+        return;
+    }
     Send(ERequest::Read, TEXT("/api/v1/cars/") + Car.Id + TEXT("/setups/") +
-        (Id.IsEmpty() ? FString(TEXT("current")) : Id), MoveTemp(Complete));
+        (Choice.IsCurrent() ? FString(TEXT("current")) : Choice.SetupId), MoveTemp(Complete));
 }
 
 void FClient::SignOut(FComplete Complete)

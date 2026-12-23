@@ -56,7 +56,7 @@ bool FChassisNotesImportTest::RunTest(const FString& Parameters)
     FCatalog Catalog;
     TestTrue(TEXT("No current setup"), ParseCatalog(TEXT(R"({"currentSetupVersion":0,"currentSetupId":null,"setups":[]})"),
         Car.Id, Catalog) && Catalog.CurrentId.IsEmpty() && Catalog.Setups.IsEmpty());
-    TestFalse(TEXT("Current endpoint can return null"), Review(Car, 0, {}, TEXT(R"({"setup":null})")).CanApply());
+    TestFalse(TEXT("Current endpoint can return null"), Review(Car, Catalog.Current(), TEXT(R"({"setup":null})")).CanApply());
 
     FString Body;
     if (!TestTrue(TEXT("Read serialized ChassisNotes response"),
@@ -69,7 +69,8 @@ bool FChassisNotesImportTest::RunTest(const FString& Parameters)
         {"id":"other","carId":"b7420000-0000-4000-8000-000000000001","name":"Other","version":2,"current":false}]})");
     if (!TestTrue(TEXT("Current and alternate choices"), ParseCatalog(List, Car.Id, Catalog) && Catalog.Setups.Num() == 2))
         return false;
-    auto Result = Review(Car, Catalog.CurrentSetupVersion, {}, Body);
+    const auto Current = Catalog.Current();
+    auto Result = Review(Car, Current, Body);
     if (!TestTrue(TEXT("Settle representative import · ") + Result.Problem, Result.CanApply())) return false;
     const auto& Source = Result.Source;
     TestTrue(TEXT("Setup and selection versions are independent"), Source.Version == 7 && Source.CurrentSetupVersion == 42);
@@ -116,33 +117,34 @@ bool FChassisNotesImportTest::RunTest(const FString& Parameters)
     const auto OriginalSetup = Original(Source);
     TestTrue(TEXT("Edits independent of exact source"), OriginalSetup.CanApply() && Source.Snapshot == Body &&
         OriginalSetup.Working.power.gear.pinion == 26);
-    Result = Review(Car, 42, TEXT("other"), Alternate);
+    Result = Review(Car, Catalog.Saved(TEXT("other")), Alternate);
     TestTrue(TEXT("Alternate resets every omitted setting to stock"), Result.CanApply() && Result.Source.Version == 2 &&
         S.power.gear.pinion == 25 && S.power.esc.drag == -1 && S.suspension.front[0].hole == 0 &&
         S.suspension.geometry.wheel[2].linkSpace == 2 && S.tires[1].tread == B74::Tread::Mezzo &&
         S.suspension.shocks[1].oil == 40 && S.drivetrain.axle[0].oil == -1);
-    TestFalse(TEXT("Mismatched setup"), Review(Car, 42, TEXT("wrong"), Alternate).CanApply());
-    TestFalse(TEXT("Current endpoint must return current"), Review(Car, 42, {}, Alternate).CanApply());
+    TestFalse(TEXT("Mismatched setup"), Review(Car, Catalog.Saved(TEXT("wrong")), Alternate).CanApply());
+    TestFalse(TEXT("Changed current selection"), Review(Car, Current, Alternate.Replace(TEXT("false"), TEXT("true"))).CanApply());
+    TestFalse(TEXT("Current endpoint must return current"), Review(Car, Current, Body.Replace(TEXT("true"), TEXT("false"))).CanApply());
     FCatalog NoSelection;
     TestTrue(TEXT("Saved setups without a current choice"),
         ParseCatalog(TEXT(R"({"currentSetupVersion":1,"currentSetupId":null,"setups":[
             {"id":"other","carId":"b7420000-0000-4000-8000-000000000001","name":"Other","version":2}]})"),
             Car.Id, NoSelection) && NoSelection.CurrentId.IsEmpty() && NoSelection.Setups.Num() == 1 &&
-        Review(Car, NoSelection.CurrentSetupVersion, NoSelection.Setups[0].Id, Alternate).CanApply());
+        Review(Car, NoSelection.Saved(NoSelection.Setups[0].Id), Alternate).CanApply());
     auto OtherCar = Car;
     OtherCar.Id = TEXT("different");
-    TestFalse(TEXT("Mismatched car"), Review(OtherCar, 42, {}, Body).CanApply());
+    TestFalse(TEXT("Mismatched car"), Review(OtherCar, Current, Body).CanApply());
     OtherCar = Car;
     OtherCar.Model = TEXT("B74.20");
-    TestFalse(TEXT("Incompatible model"), Review(OtherCar, 42, {}, Body).CanApply());
+    TestFalse(TEXT("Incompatible model"), Review(OtherCar, Current, Body).CanApply());
     OtherCar = Car;
     OtherCar.Scale = TEXT("1:100");
-    TestFalse(TEXT("Incompatible scale"), Review(OtherCar, 42, {}, Body).CanApply());
-    TestFalse(TEXT("Conflicting chassis"), Review(Car, 42, {}, Body.Replace(TEXT("\"vehicle\": {"),
+    TestFalse(TEXT("Incompatible scale"), Review(OtherCar, Current, Body).CanApply());
+    TestFalse(TEXT("Conflicting chassis"), Review(Car, Current, Body.Replace(TEXT("\"vehicle\": {"),
         TEXT("\"vehicle\": {\"chassis\":\"B74.2\",\"model\":\"B7\","))).CanApply());
-    TestFalse(TEXT("Incompatible drive"), Review(Car, 42, {}, Body.Replace(TEXT("4WD"), TEXT("2WD"))).CanApply());
-    TestFalse(TEXT("Impossible ride"), Review(Car, 42, {}, Body.Replace(TEXT("1.2 cm"), TEXT("5 cm"))).CanApply());
-    TestFalse(TEXT("Missing sections"), Review(Car, 42, {}, Body.Replace(TEXT("sections"), TEXT("missing"))).CanApply());
+    TestFalse(TEXT("Incompatible drive"), Review(Car, Current, Body.Replace(TEXT("4WD"), TEXT("2WD"))).CanApply());
+    TestFalse(TEXT("Impossible ride"), Review(Car, Current, Body.Replace(TEXT("1.2 cm"), TEXT("5 cm"))).CanApply());
+    TestFalse(TEXT("Missing sections"), Review(Car, Current, Body.Replace(TEXT("sections"), TEXT("missing"))).CanApply());
     return true;
 }
 
@@ -160,7 +162,7 @@ bool FChassisNotesMountTest::RunTest(const FString& Parameters)
         "drivetrain":{"centerDifferentialOil":"10k","diffOil":"7K"},
         "tires":{"front":"JConcepts Fuzz Bite","rear":"Schumacher Mini Dart","insert":"unknown"},
         "electronics":{"motor":"13.5T","escResponse":"0.05 s"}}}})");
-    const auto Import = Review(Car, 3, {}, Body);
+    const auto Import = Review(Car, {FSelection::ERoute::Current, TEXT("stock"), 3}, Body);
     if (!TestTrue(TEXT("Separate mounts settle · ") + Import.Problem, Import.CanApply())) return false;
     const auto& S = Import.Working;
     for (int Side : {0, 1})
@@ -180,6 +182,50 @@ bool FChassisNotesMountTest::RunTest(const FString& Parameters)
         S.tires[1].tread == B74::Tread::MiniDart && S.power.motor.wind == 13.5 && S.power.esc.response == 50);
     const auto LeftOut = FString::Join(Import.Warnings, TEXT("\n"));
     TestTrue(TEXT("Unspecified axle needs review"), LeftOut.Contains(TEXT("diffOil")) && LeftOut.Contains(TEXT("tires.insert")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesConflictTest, "ClubCircuit.Carpet.ChassisNotes.Conflicts",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FChassisNotesConflictTest::RunTest(const FString& Parameters)
+{
+    using namespace ChassisNotes;
+    FCar Car{TEXT("buggy"), TEXT("Indoor"), TEXT("B74.2")};
+    const auto Import = [&Car](const FString& Sections) {
+        return Review(Car, {FSelection::ERoute::Saved, TEXT("s"), 2},
+            FString(TEXT(R"({"setup":{"id":"s","carId":"buggy","version":1,"current":false,"name":"Test","sections":)")) +
+            Sections + TEXT("}}"));
+    };
+    for (const auto* Name : {TEXT("two-wheel drive"), TEXT("Two wheel"), TEXT("2 WD"), TEXT("2_WD"), TEXT("RWD")})
+    {
+        const auto Bad = FString::Printf(TEXT(R"({"drivetrain":{"layout":"4WD","drive_type":"%s"}})"), Name);
+        TestFalse(TEXT("Conflicting 2WD alias blocks import"), Import(Bad).CanApply());
+        Car.VehicleType = Name;
+        TestFalse(TEXT("Incompatible car metadata"), Import(TEXT("{}")).CanApply());
+        Car.VehicleType.Reset();
+    }
+    const auto Slipper = Import(TEXT(R"({"drivetrain":{"layout":"four-wheel drive","centerDrive":"Decoupled center slipper",
+        "centerDifferentialOil":"10k","slipperTurns":0}})"));
+    TestTrue(TEXT("Recognize ChassisNotes descriptions and preserve zero turns"), Slipper.CanApply() &&
+        Slipper.Working.drivetrain.layout == "Decoupled" && Slipper.Working.drivetrain.turns == 0 &&
+        Slipper.Warnings.Num() == 1 && Slipper.Warnings[0].Contains(TEXT("centerDifferentialOil")));
+    const auto Duplicate = Import(TEXT(R"({"drivetrain":{"centerSlipper":"Decoupled",
+        "centerDrive":"Decoupled center slipper","centerDiffOil":"10k"}})"));
+    TestTrue(TEXT("Retained oil cannot replace duplicated slipper settings"), Duplicate.CanApply() &&
+        Duplicate.Working.drivetrain.layout == "Decoupled" && Duplicate.Working.drivetrain.center.oil == -1 &&
+        Duplicate.Warnings.Num() == 3);
+    const auto Rear = Import(TEXT(R"({"rearSuspension":{"cBlockPill":"center/center","dBlockPill":"up/in","toe":"50°"}})"));
+    const auto Warnings = FString::Join(Rear.Warnings, TEXT("\n"));
+    TestTrue(TEXT("Pills override retained rear toe and only center maps exactly"), Rear.CanApply() &&
+        Rear.Imported.Num() == 2 && Warnings.Contains(TEXT("5 × 5")) && Warnings.Contains(TEXT("Legacy rear toe")) &&
+        Rear.Working.suspension.geometry.wheel[2].toe == 0);
+    const auto Heights = Import(TEXT(R"({"vehicle":{"rideHeight":"11 mm","frontRideHeight":"12 mm","rearRideHeight":"1.2 cm"}})"));
+    TestTrue(TEXT("Conflicting heights leave both axles stock and explain the common value"), Heights.CanApply() &&
+        Heights.Imported.IsEmpty() && Heights.Warnings.Num() == 4 &&
+        FString::Join(Heights.Warnings, TEXT("\n")).Contains(TEXT("vehicle.rideHeight = 11 mm")));
+    const auto Same = Import(TEXT(R"({"vehicle":{"rideHeight":"12 mm","frontRideHeight":"1.2 cm"}})"));
+    TestTrue(TEXT("Equivalent units agree"), Same.CanApply() && Same.Warnings.IsEmpty() && Same.Imported.Num() == 2);
     return true;
 }
 #endif

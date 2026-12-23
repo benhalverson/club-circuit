@@ -80,7 +80,7 @@ struct FInputs
         }
     }
 
-    TOptional<FEntry> Take(const FString& Section, std::initializer_list<FString> Aliases)
+    TArray<FEntry> TakeAll(const FString& Section, std::initializer_list<FString> Aliases)
     {
         TArray<FEntry> Found;
         for (const auto& Alias : Aliases)
@@ -89,9 +89,19 @@ struct FInputs
             if (Fields.RemoveAndCopyValue(Section + TEXT(".") + Normalized(Alias), Entries))
                 Found.Append(MoveTemp(Entries));
         }
+        return Found;
+    }
+
+    TOptional<FEntry> Unique(const TArray<FEntry>& Found)
+    {
         if (Found.Num() == 1) return Found[0];
         for (const auto& Entry : Found) Warnings.Add(Entry.Describe() + TEXT(" · Ambiguous duplicate"));
         return {};
+    }
+
+    TOptional<FEntry> Take(const FString& Section, std::initializer_list<FString> Aliases)
+    {
+        return Unique(TakeAll(Section, Aliases));
     }
 };
 
@@ -158,6 +168,20 @@ bool Measure(const FString& Text, EUnit Kind, double& Value)
     }
 }
 
+struct FAxleNames
+{
+    const TCHAR* Section;
+    const TCHAR* Field;
+    const TCHAR* Label;
+    const TCHAR* Left;
+    const TCHAR* Right;
+};
+
+constexpr FAxleNames Axles[] = {
+    {TEXT("frontSuspension"), TEXT("front"), TEXT("Front "), TEXT("FL "), TEXT("FR ")},
+    {TEXT("rearSuspension"), TEXT("rear"), TEXT("Rear "), TEXT("RL "), TEXT("RR ")}
+};
+
 struct FTarget
 {
     int Axle;
@@ -203,8 +227,7 @@ struct FMapper
             }
             Value = FString::Printf(TEXT("%.17g"), Amount);
         }
-        const FString Left = Axle == 0 ? TEXT("FL ") : Axle == 1 ? TEXT("RL ") : TEXT("");
-        const FString Right = Axle == 0 ? TEXT("FR ") : TEXT("RR ");
+        const FString Left = Axle >= 0 ? Axles[Axle].Left : TEXT("");
         const auto* Field = Board.FindByPredicate([&](const auto& F) { return F.Key == Left + Key; });
         if (!Field || !Field->Available(Review.Working))
         {
@@ -221,7 +244,7 @@ struct FMapper
         Mapped.Add(Field->Key);
         if (Axle >= 0)
         {
-            const auto* Mate = Board.FindByPredicate([&](const auto& F) { return F.Key == Right + Key; });
+            const auto* Mate = Board.FindByPredicate([&](const auto& F) { return F.Key == Axles[Axle].Right + Key; });
             if (!Mate || !Mate->Assign(Value))
             {
                 Review.Problem = TEXT("Cannot fit both sides of ") + Key;
@@ -229,7 +252,7 @@ struct FMapper
             }
             Mapped.Add(Mate->Key);
         }
-        const FString Label = Axle == 0 ? TEXT("Front ") : Axle == 1 ? TEXT("Rear ") : TEXT("");
+        const FString Label = Axle >= 0 ? Axles[Axle].Label : TEXT("");
         Review.Imported.Add(Entry.Describe() + TEXT("  →  ") + Label + Key + TEXT("  ") + Field->Value());
     }
 
@@ -249,12 +272,12 @@ struct FMapper
         }
         const FString Name = Field == B74::Field::Height ? TEXT("ride height mm") :
             Field == B74::Field::Camber ? TEXT("camber °") : TEXT("toe ° (+ in)");
-        const FString Key = (Axle ? TEXT("Rear ") : TEXT("Front ")) + Name;
+        const FString Key = Axles[Axle].Label + Name;
         Targets.Add({Axle, Field, Value, Entry.Describe() + TEXT("  →  ") + Key + FString::Printf(TEXT("  %.6g"), Value)});
         Mapped.Add(Key);
     }
 
-    void Suspension(int Axle, const TOptional<FEntry>& CommonHeight);
+    void Suspension(int Axle, const TArray<FEntry>& CommonHeight);
     void Shocks(int Axle);
     void Tires(int Axle);
     void Drivetrain();
@@ -262,25 +285,29 @@ struct FMapper
     void Finish();
 };
 
-void FMapper::Suspension(int Axle, const TOptional<FEntry>& CommonHeight)
+void FMapper::Suspension(int Axle, const TArray<FEntry>& CommonHeight)
 {
-    const FString Section = Axle ? TEXT("rearSuspension") : TEXT("frontSuspension");
-    const FString End = Axle ? TEXT("rear") : TEXT("front");
-    const FString Prefix = Axle ? TEXT("Rear ") : TEXT("Front ");
-    auto Height = Inputs.Take(Section, {TEXT("rideHeight"), End + TEXT("RideHeight"), TEXT("rideHeightMm")});
-    auto Vehicle = Inputs.Take(TEXT("vehicle"), {End + TEXT("RideHeight"), End + TEXT("RideHeightMm"),
-        TEXT("rideHeight") + End});
-    if (Height && Vehicle)
+    const FString Section = Axles[Axle].Section;
+    const FString End = Axles[Axle].Field;
+    const FString Prefix = Axles[Axle].Label;
+    auto Heights = Inputs.TakeAll(Section, {TEXT("rideHeight"), End + TEXT("RideHeight"), TEXT("rideHeightMm")});
+    Heights.Append(Inputs.TakeAll(TEXT("vehicle"), {End + TEXT("RideHeight"), End + TEXT("RideHeightMm"),
+        TEXT("rideHeight") + End}));
+    Heights.Append(CommonHeight);
+    if (!Heights.IsEmpty())
     {
-        Warn(*Height, TEXT("Conflicting ride height sources"));
-        Warn(*Vehicle, TEXT("Conflicting ride height sources"));
+        double First = 0;
+        const bool Measured = Measure(Heights[0].Text, EUnit::Millimetres, First);
+        const bool Conflict = Heights.Num() > 1 && Heights.ContainsByPredicate([&](const FEntry& Height) {
+            double Value;
+            return !Measured || !Measure(Height.Text, EUnit::Millimetres, Value) || !FMath::IsNearlyEqual(First, Value);
+        });
+        if (Conflict)
+            for (const auto& Height : Heights) Warn(Height, Prefix + TEXT("ride height conflict · using stock"));
+        else Target(Heights[0], Axle, B74::Field::Height, EUnit::Millimetres);
     }
-    else if (Height || Vehicle || CommonHeight)
-        Target(Height ? *Height : Vehicle ? *Vehicle : *CommonHeight, Axle, B74::Field::Height, EUnit::Millimetres);
     if (auto Camber = Inputs.Take(Section, {TEXT("camber"), End + TEXT("Camber"), TEXT("camberDeg")}))
         Target(*Camber, Axle, B74::Field::Camber, EUnit::Degrees);
-    if (auto Toe = Inputs.Take(Section, {TEXT("toe"), End + TEXT("Toe"), TEXT("toeDeg")}))
-        Target(*Toe, Axle, B74::Field::Toe, EUnit::Toe);
 
     Map(Section, {TEXT("swayBar"), TEXT("antiRollBar"), TEXT("swayBarMm")}, Prefix + TEXT("bar mm"), EUnit::Millimetres);
     Map(Section, {TEXT("arm"), TEXT("armId")}, Prefix + TEXT("arm ID"));
@@ -299,23 +326,35 @@ void FMapper::Suspension(int Axle, const TOptional<FEntry>& CommonHeight)
     Pair({TEXT("outerCamberLinkSpacer"), TEXT("camberLinkOuterSpacer"), TEXT("outerCamberLinkSpacers"),
           TEXT("outerBallStudSpacer"), TEXT("outerStackMm")}, TEXT("Outer stack mm"));
     Pair({TEXT("outerCamberLinkPosition"), TEXT("camberLinkOuterHole"), TEXT("outerHole")}, TEXT("Outer hole"), EUnit::Number);
+    bool HasPill = false;
     for (const FString Block : {Axle ? TEXT("C") : TEXT("A"), Axle ? TEXT("D") : TEXT("B")})
     {
         Map(Section, {Block + TEXT("Block")}, Block + TEXT(" block"));
-        auto Out = Inputs.Take(Section, {Block + TEXT("BlockPillOut"), Block + TEXT("BlockOut")});
-        auto Up = Inputs.Take(Section, {Block + TEXT("BlockPillUp"), Block + TEXT("BlockUp")});
-        if (Out) Assign(*Out, Block + TEXT(" out"), EUnit::Number, Axle);
-        if (Up) Assign(*Up, Block + TEXT(" up"), EUnit::Number, Axle);
-        if (auto Pill = Inputs.Take(Section, {Block + TEXT("BlockPill"), Block + TEXT("BlockPillPosition"), End + Block + TEXT("BlockPill")}))
+        const auto Out = Inputs.TakeAll(Section, {Block + TEXT("BlockPillOut"), Block + TEXT("BlockOut")});
+        const auto Up = Inputs.TakeAll(Section, {Block + TEXT("BlockPillUp"), Block + TEXT("BlockUp")});
+        const auto Positions = Inputs.TakeAll(Section, {Block + TEXT("BlockPill"), Block + TEXT("BlockPillPosition"),
+            End + Block + TEXT("BlockPill")});
+        const bool Coordinates = !Out.IsEmpty() || !Up.IsEmpty();
+        HasPill |= Coordinates || !Positions.IsEmpty();
+        if (auto Value = Inputs.Unique(Out)) Assign(*Value, Block + TEXT(" out"), EUnit::Number, Axle);
+        if (auto Value = Inputs.Unique(Up)) Assign(*Value, Block + TEXT(" up"), EUnit::Number, Axle);
+        if (auto Pill = Inputs.Unique(Positions))
         {
-            if (Out || Up) Warn(*Pill, TEXT("Separate grid coordinates supplied"));
-            else if (Pill->Text.Equals(TEXT("center"), ESearchCase::IgnoreCase))
+            const FString Position = Normalized(Pill->Text);
+            if (Coordinates) Warn(*Pill, TEXT("Separate grid coordinates supplied"));
+            else if (Position == TEXT("center") || Position == TEXT("center/center"))
             {
                 Assign(*Pill, Block + TEXT(" out"), EUnit::Number, Axle, TEXT("0"));
                 Assign(*Pill, Block + TEXT(" up"), EUnit::Number, Axle, TEXT("0"));
             }
-            else Warn(*Pill, TEXT("Specify signed out and up grid positions"));
+            else Warn(*Pill, TEXT("Specify offsets on the 5 × 5 grid · the direction alone has two possible steps"));
         }
+    }
+    // ChassisNotes retains the old rear toe scalar after C/D pill edits.
+    if (auto Toe = Inputs.Take(Section, {TEXT("toe"), End + TEXT("Toe"), TEXT("toeDeg")}))
+    {
+        if (Axle && HasPill) Warn(*Toe, TEXT("Legacy rear toe · C/D pill settings take precedence"));
+        else Target(*Toe, Axle, B74::Field::Toe, EUnit::Toe);
     }
     if (Axle)
     {
@@ -354,8 +393,8 @@ void FMapper::Suspension(int Axle, const TOptional<FEntry>& CommonHeight)
 
 void FMapper::Shocks(int Axle)
 {
-    const FString End = Axle ? TEXT("rear") : TEXT("front");
-    const FString Prefix = Axle ? TEXT("Rear shock ") : TEXT("Front shock ");
+    const FString End = Axles[Axle].Field;
+    const FString Prefix = FString(Axles[Axle].Label) + TEXT("shock ");
     auto Part = [&](const TCHAR* Field, const TCHAR* Key, EUnit Kind = EUnit::Text) {
         Map(TEXT("shocks"), {End + Field, End + TEXT("Shock") + Field}, Prefix + Key, Kind);
     };
@@ -380,8 +419,8 @@ void FMapper::Shocks(int Axle)
 
 void FMapper::Tires(int Axle)
 {
-    const FString End = Axle ? TEXT("rear") : TEXT("front");
-    const FString Prefix = Axle ? TEXT("Rear ") : TEXT("Front ");
+    const FString End = Axles[Axle].Field;
+    const FString Prefix = Axles[Axle].Label;
     if (auto Tread = Inputs.Take(TEXT("tires"), {End, End + TEXT("Tread"), End + TEXT("Tire")}))
     {
         // Resolve only exact catalog aliases for the selected axle. An
@@ -414,26 +453,37 @@ void FMapper::Tires(int Axle)
 void FMapper::Drivetrain()
 {
     const FString Section = TEXT("drivetrain");
-    if (auto Drive = Inputs.Take(Section, {TEXT("driveType"), TEXT("configuration"), TEXT("drivetrainConfiguration"), TEXT("layout")}))
+    for (const auto& Drive : Inputs.TakeAll(Section, {TEXT("driveType"), TEXT("configuration"),
+        TEXT("drivetrainConfiguration"), TEXT("layout")}))
     {
-        if (Normalized(Drive->Text) == TEXT("4wd")) Review.Imported.Add(Drive->Describe() + TEXT(" · B74.2"));
-        else Warn(*Drive, TEXT("Unrecognized drive configuration"));
+        switch (DriveType(Drive.Text))
+        {
+        case EDrive::TwoWheel:
+            Review.Problem = TEXT("The B74.2 requires four-wheel drive. Check ") + Drive.Describe();
+            return;
+        case EDrive::FourWheel: Review.Imported.Add(Drive.Describe() + TEXT(" · B74.2")); break;
+        default: Warn(Drive, TEXT("Unrecognized drive configuration")); break;
+        }
     }
     Map(Section, {TEXT("pinion"), TEXT("pinionTeeth")}, TEXT("Pinion T"), EUnit::Teeth);
     Map(Section, {TEXT("spur"), TEXT("spurTeeth")}, TEXT("Spur T"), EUnit::Teeth);
     Map(Section, {TEXT("internalRatio")}, TEXT("Internal"), EUnit::Number);
-    auto Center = Inputs.Take(Section, {TEXT("centerSlipper"), TEXT("centerDrive"), TEXT("centerDriveConfiguration")});
+    const auto Centers = Inputs.TakeAll(Section, {TEXT("centerSlipper"), TEXT("centerDrive"), TEXT("centerDriveConfiguration")});
     auto Oil = Inputs.Take(Section, {TEXT("centerDiffOil"), TEXT("centerDifferentialOil")});
-    if (Center)
+    // The API preserves oil even when a slipper has replaced the diff.
+    // Only infer a center diff when there is no center choice at all.
+    if (auto Center = Inputs.Unique(Centers))
     {
         const auto Name = Normalized(Center->Text);
         FString Layout;
-        if (Name == TEXT("coupled") || Name == TEXT("coupledslipper")) Layout = TEXT("Slipper");
-        if (Name == TEXT("centerdifferential") || Name == TEXT("differential")) Layout = TEXT("Center diff");
-        if (Name == TEXT("decoupledslipper")) Layout = TEXT("Decoupled");
+        if (Name == TEXT("coupled") || Name == TEXT("coupledslipper") || Name == TEXT("coupledcenterslipper") ||
+            Name == TEXT("centerslipper")) Layout = TEXT("Slipper");
+        if (Name == TEXT("centerdifferential") || Name == TEXT("differential") || Name == TEXT("centerdiff"))
+            Layout = TEXT("Center diff");
+        if (Name == TEXT("decoupledslipper") || Name == TEXT("decoupledcenterslipper")) Layout = TEXT("Decoupled");
         Assign(*Center, TEXT("Center drive"), EUnit::Text, -1, Layout);
     }
-    else if (Oil)
+    else if (Centers.IsEmpty() && Oil)
     {
         double Amount;
         if (Measure(Oil->Text, EUnit::Diff, Amount) && Amount >= 1 && Amount <= 200)
@@ -459,24 +509,19 @@ void FMapper::Drivetrain()
 void FMapper::Electronics()
 {
     const FString Section = TEXT("electronics");
-    auto MotorName = Inputs.Take(Section, {TEXT("motorModel")});
-    auto Wind = Inputs.Take(Section, {TEXT("motorTurns"), TEXT("motorWind")});
+    auto Names = Inputs.TakeAll(Section, {TEXT("motorModel")});
+    auto Winds = Inputs.TakeAll(Section, {TEXT("motorTurns"), TEXT("motorWind")});
     for (const auto* MotorSection : {TEXT("drivetrain"), TEXT("electronics")})
     {
-        const auto Motor = Inputs.Take(MotorSection, {TEXT("motor")});
-        if (!Motor) continue;
-        double Value;
-        auto& Destination = Measure(Motor->Text, EUnit::Turns, Value) ? Wind : MotorName;
-        if (Destination)
+        for (const auto& Motor : Inputs.TakeAll(MotorSection, {TEXT("motor")}))
         {
-            Warn(*Motor, TEXT("Duplicate motor value"));
-            Warn(*Destination, TEXT("Duplicate motor value"));
-            Destination.Reset();
+            double Value;
+            auto& Destination = Measure(Motor.Text, EUnit::Turns, Value) ? Winds : Names;
+            Destination.Add(Motor);
         }
-        else Destination = Motor;
     }
-    if (MotorName) Assign(*MotorName, TEXT("Motor model"), EUnit::Text);
-    if (Wind) Assign(*Wind, TEXT("Wind T"), EUnit::Turns);
+    if (auto MotorName = Inputs.Unique(Names)) Assign(*MotorName, TEXT("Motor model"), EUnit::Text);
+    if (auto Wind = Inputs.Unique(Winds)) Assign(*Wind, TEXT("Wind T"), EUnit::Turns);
     Map(Section, {TEXT("motorMake"), TEXT("motorManufacturer")}, TEXT("Manufacturer"));
     Map(Section, {TEXT("motorTiming"), TEXT("motorTimingDeg")}, TEXT("Mechanical °"), EUnit::Degrees);
     Map(Section, {TEXT("motorRpm")}, TEXT("Base RPM"), EUnit::RPM);
@@ -544,12 +589,12 @@ void FMapper::Finish()
     {
         Review.Imported.Add(T.Description);
         if (T.Field != B74::Field::Toe) continue;
-        for (const FString Side : {T.Axle ? TEXT("RL ") : TEXT("FL "), T.Axle ? TEXT("RR ") : TEXT("FR ")})
+        for (const FString Side : {Axles[T.Axle].Left, Axles[T.Axle].Right})
             Mapped.Add(Side + TEXT("Toe trim °"));
     }
-    for (int A : {0, 1})
+    for (const auto& Axle : Axles)
     {
-        const FString Prefix = A ? TEXT("Rear ") : TEXT("Front ");
+        const FString Prefix = Axle.Label;
         for (const FString Name : {TEXT("ride height mm"), TEXT("camber °"), TEXT("toe ° (+ in)")})
             if (!Mapped.Contains(Prefix + Name)) Review.Stock.Add(Prefix + Name + TEXT(" · No target"));
     }
@@ -582,7 +627,7 @@ void MapSections(const FJsonObject& Setup, FReview& Result)
     }
     for (auto Field : {TEXT("chassis"), TEXT("model")})
         if (auto Model = Mapper.Inputs.Take(TEXT("vehicle"), {Field})) Result.Imported.Add(Model->Describe());
-    auto Height = Mapper.Inputs.Take(TEXT("vehicle"), {TEXT("rideHeight"), TEXT("chassisRideHeight"), TEXT("rideHeightMm")});
+    auto Height = Mapper.Inputs.TakeAll(TEXT("vehicle"), {TEXT("rideHeight"), TEXT("chassisRideHeight"), TEXT("rideHeightMm")});
     for (int Axle : {0, 1})
     {
         Mapper.Suspension(Axle, Height);
@@ -590,6 +635,7 @@ void MapSections(const FJsonObject& Setup, FReview& Result)
         Mapper.Tires(Axle);
     }
     Mapper.Drivetrain();
+    if (!Result.Problem.IsEmpty()) return;
     Mapper.Electronics();
     Mapper.Finish();
 }

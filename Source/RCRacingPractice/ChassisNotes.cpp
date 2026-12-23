@@ -158,6 +158,17 @@ static bool IsB74(const FString& Description)
     return Parts.Contains(TEXT("B74.2")) || Parts.Contains(TEXT("RC10B74.2"));
 }
 
+EDrive DriveType(const FString& Description)
+{
+    const FString Name = Description.Replace(TEXT(" "), TEXT("")).Replace(TEXT("-"), TEXT(""))
+        .Replace(TEXT("_"), TEXT("")).Replace(TEXT("\t"), TEXT(""));
+    if (Name.Contains(TEXT("2WD")) || Name.Contains(TEXT("twowheel")) ||
+        Name.Contains(TEXT("2wheel")) || Name == TEXT("RWD") || Name == TEXT("FWD")) return EDrive::TwoWheel;
+    if (Name.Contains(TEXT("4WD")) || Name.Contains(TEXT("fourwheel")) ||
+        Name.Contains(TEXT("4wheel"))) return EDrive::FourWheel;
+    return EDrive::Unknown;
+}
+
 static bool Compatible(const FCar& Car, const FJsonObject& Sections)
 {
     const TSharedPtr<FJsonObject>* Vehicle;
@@ -167,23 +178,17 @@ static bool Compatible(const FCar& Car, const FJsonObject& Sections)
         {
             const FString Model = TextField(**Vehicle, Key);
             if (Model.IsEmpty()) continue;
-            if (!IsB74(Model)) return false;
+            if (!IsB74(Model) || DriveType(Model) == EDrive::TwoWheel) return false;
             Identified = true;
         }
     if (Car.Model.IsEmpty() ? !Identified && !IsB74(Car.Name) : !IsB74(Car.Model)) return false;
     if (Car.PowerType.Contains(TEXT("nitro")) || Car.PowerType.Contains(TEXT("gas")) ||
-        Car.VehicleType.Contains(TEXT("2WD")) || Car.VehicleType.Contains(TEXT("truck"))) return false;
+        DriveType(Car.VehicleType) == EDrive::TwoWheel || DriveType(Car.Model) == EDrive::TwoWheel ||
+        Car.VehicleType.Contains(TEXT("truck"))) return false;
     FString Scale = Car.Scale.Replace(TEXT(" "), TEXT(""));
     Scale.RemoveFromEnd(TEXT("scale"));
     if (!Scale.IsEmpty() && Scale != TEXT("1:10") && Scale != TEXT("1/10") &&
         Scale != TEXT("1-10") && Scale != TEXT("10th")) return false;
-    const TSharedPtr<FJsonObject>* Drive;
-    if (Sections.TryGetObjectField(TEXT("drivetrain"), Drive))
-        for (auto Key : {TEXT("driveType"), TEXT("configuration"), TEXT("drivetrainConfiguration"), TEXT("layout")})
-        {
-            const FString Layout = TextField(**Drive, Key).Replace(TEXT(" "), TEXT("")).Replace(TEXT("-"), TEXT(""));
-            if (Layout.Contains(TEXT("2WD")) || Layout == TEXT("RWD") || Layout == TEXT("FWD")) return false;
-        }
     return true;
 }
 
@@ -200,7 +205,7 @@ static FString SourceLink(const FJsonObject& Item)
     return {};
 }
 
-FReview Review(const FCar& Car, int32 CurrentSetupVersion, const FString& ExpectedId, const FString& Body)
+FReview Review(const FCar& Car, const FSelection& Choice, const FString& Body)
 {
     FReview Result;
     const auto Root = ParseObject(Body);
@@ -208,12 +213,12 @@ FReview Review(const FCar& Car, int32 CurrentSetupVersion, const FString& Expect
     const TSharedPtr<FJsonObject>* Sections;
     FSummary Info;
     bool Current = false;
-    if (Root && ExpectedId.IsEmpty() && Root->HasTypedField<EJson::Null>(TEXT("setup")))
+    if (Root && Choice.IsCurrent() && Root->HasTypedField<EJson::Null>(TEXT("setup")))
         Result.Problem = TEXT("This car has no current setup. Choose a saved setup.");
     else if (!Root || !ValidId(Car.Id) || !Root->TryGetObjectField(TEXT("setup"), Item) ||
         !Summary(**Item, Car.Id, Info) ||
-        (ExpectedId.IsEmpty() ? !(*Item)->TryGetBoolField(TEXT("current"), Current) || !Current :
-            !Info.Id.Equals(ExpectedId, ESearchCase::CaseSensitive)) ||
+        (Choice.IsCurrent() && (!(*Item)->TryGetBoolField(TEXT("current"), Current) || !Current)) ||
+        !Info.Id.Equals(Choice.SetupId, ESearchCase::CaseSensitive) ||
         !(*Item)->TryGetObjectField(TEXT("sections"), Sections))
         Result.Problem = TEXT("The response does not match the selected car and setup. Refresh the list.");
     else
@@ -226,7 +231,7 @@ FReview Review(const FCar& Car, int32 CurrentSetupVersion, const FString& Expect
         Source.SetupId = Info.Id;
         Source.SetupName = Info.Name;
         Source.Version = Info.Version;
-        Source.CurrentSetupVersion = CurrentSetupVersion;
+        Source.CurrentSetupVersion = Choice.CurrentSetupVersion;
         Source.Track = Info.Track;
         Source.Surface = Info.Surface;
         Source.Link = SourceLink(**Item);
@@ -241,7 +246,7 @@ FReview Review(const FCar& Car, int32 CurrentSetupVersion, const FString& Expect
 FReview Original(const FChassisNotesSource& Source)
 {
     FCar Car{Source.CarId, Source.CarName, Source.Model};
-    auto Result = Review(Car, Source.CurrentSetupVersion, Source.SetupId, Source.Snapshot);
+    auto Result = Review(Car, {FSelection::ERoute::Saved, Source.SetupId, Source.CurrentSetupVersion}, Source.Snapshot);
     if (Source.Version != Result.Source.Version)
         Result.Problem = TEXT("The saved source version does not match the snapshot.");
     Result.Source = Source;

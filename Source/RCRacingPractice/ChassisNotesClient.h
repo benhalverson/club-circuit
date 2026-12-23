@@ -20,13 +20,14 @@ public:
     void Verify(const FString& Link, FComplete Complete);
     void Cars(FComplete Complete);
     void Setups(const FCar& Car, FComplete Complete);
-    void Setup(const FCar& Car, const FString& Id, FComplete Complete);
+    void Setup(const FCar& Car, const FSelection& Choice, FComplete Complete);
     void SignOut(FComplete Complete);
     void Cancel();
 
 private:
     enum class ERequest { Verify, Read, SignOut };
     void Send(ERequest Request, const FString& Path, FComplete Complete);
+    void Remember(FString Cookie);
     void Forget();
     FString Session, Notice;
     TSharedPtr<std::atomic_bool, ESPMode::ThreadSafe> Pending;

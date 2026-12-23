@@ -9,6 +9,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "HttpModule.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -51,7 +52,8 @@ public:
                     Tool->PowerValue(TEXT("Pinion T")) != TEXT("24")) return Fail(TEXT("Independent source after restart"));
                 Picker->Done(nullptr);
                 if (!Tool->CloseBoard(false)) return Fail(TEXT("Close board on restart"));
-                Test.AddInfo(TEXT("CHASSISNOTES REOPEN PASSED · original 26T, local 24T, v7"));
+                Test.AddInfo(FString::Printf(TEXT("CHASSISNOTES REOPEN PASSED · original 26T, local 24T, v7 · HTTP %s"),
+                    FHttpModule::Get().IsHttpEnabled() ? TEXT("enabled") : TEXT("disabled")));
                 return true;
             }
             if (!Tool->ChangePower(TEXT("Offset mm"), TEXT("-4")) ||
@@ -91,7 +93,9 @@ public:
         {
             Picker->Client->Cancel();
             Picker->Car = {TEXT("b7420000-0000-4000-8000-000000000001"), TEXT("Race buggy"), TEXT("B74.2")};
-            Picker->Review = ChassisNotes::Review(Picker->Car, 42, {}, Body);
+            Picker->Catalog.CurrentId = TEXT("b7420000-0000-4000-8000-000000000013");
+            Picker->Catalog.CurrentSetupVersion = 42;
+            Picker->Review = ChassisNotes::Review(Picker->Car, Picker->Catalog.Current(), Body);
             Picker->ShowReview(false);
             if (Tool->PowerValue(TEXT("Pinion T")) != TEXT("29")) return Fail(TEXT("Preview changed the board"));
             Frames = 0;
@@ -226,7 +230,7 @@ bool FChassisNotesPlay::LocalSignIn(SChassisNotesPicker& Picker)
         if (!Picker.Notice.IsEmpty()) return Fail(TEXT("Local setup list failed"));
         Test.AddInfo(FString::Printf(TEXT("Local setup list · %d saved · current %s"), Picker.Catalog.Setups.Num(),
             Picker.Catalog.CurrentId.IsEmpty() ? TEXT("absent") : TEXT("available")));
-        Picker.SelectSetup({});
+        Picker.SelectSetup(Picker.Catalog.Current());
         Step = EStep::Current;
         return false;
     }

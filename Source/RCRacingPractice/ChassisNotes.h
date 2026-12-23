@@ -23,11 +23,23 @@ struct FSummary
     int32 Version = 0;
 };
 
+struct FSelection
+{
+    enum class ERoute { Current, Saved };
+    ERoute Route;
+    FString SetupId;
+    int32 CurrentSetupVersion;
+    bool IsCurrent() const { return Route == ERoute::Current; }
+};
+
 struct FCatalog
 {
     TArray<FSummary> Setups;
     FString CurrentId;
     int32 CurrentSetupVersion = 0;
+
+    FSelection Current() const { return {FSelection::ERoute::Current, CurrentId, CurrentSetupVersion}; }
+    FSelection Saved(const FString& Id) const { return {FSelection::ERoute::Saved, Id, CurrentSetupVersion}; }
 };
 
 struct FReview
@@ -41,10 +53,11 @@ struct FReview
 
 bool ParseCars(const FString& Body, TArray<FCar>& Cars);
 bool ParseCatalog(const FString& Body, const FString& CarId, FCatalog& Catalog);
-// An empty expected ID means the dedicated /current endpoint.
-FReview Review(const FCar& Car, int32 CurrentSetupVersion, const FString& ExpectedId, const FString& Body);
+FReview Review(const FCar& Car, const FSelection& Choice, const FString& Body);
 FReview Original(const FChassisNotesSource& Source);
 void MapSections(const FJsonObject& Setup, FReview& Result);
+enum class EDrive { Unknown, TwoWheel, FourWheel };
+EDrive DriveType(const FString& Description);
 
 bool ValidId(const FString& Id);
 bool VerificationPath(const FString& Link, const FString& Base, FString& Path);

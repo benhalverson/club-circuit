@@ -162,10 +162,11 @@ void SChassisNotesPicker::SignIn(FString Message)
     }, true);
     Submit->SetTag(TEXT("ChassisNotesVerify"));
     auto Form = SNew(SVerticalBox);
-    Form->AddSlot().FillHeight(1)[SNew(SChassisSignIn)];
     AddRow(Form, Caption(ChassisNotes::Origin() == ChassisNotes::Local
-        ? TEXT("Local sign-in uses the configured test link. No email is sent.")
-        : TEXT("Copy the link from your email without opening it, then paste it here."), 14));
+        ? TEXT("Use Send magic link. Local sign-in sends no email. Paste the configured test link below.")
+        : TEXT("Use Send magic link. Copy the email link without opening it and paste it below. Passkeys sign in to the website only."),
+        16, ChassisMint));
+    Form->AddSlot().FillHeight(1)[SNew(SChassisSignIn)];
     AddRow(Form, SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1).Padding(0, 0, 8, 0)[Field]
         + SHorizontalBox::Slot().AutoWidth()[Submit]);
@@ -272,25 +273,22 @@ void SChassisNotesPicker::ShowSetups()
         return Name;
     };
     if (Current)
-        AddRow(Column, Action(TEXT("Current  ·  ") + Label(*Current), [this] { SelectSetup({}); }, true));
+        AddRow(Column, Action(TEXT("Current  ·  ") + Label(*Current), [this] { SelectSetup(Catalog.Current()); }, true));
     else
         AddRow(Column, Caption(Catalog.Setups.IsEmpty()
             ? TEXT("No current setup. This car has no saved setups.")
             : TEXT("No current setup. Choose a saved setup below."), 16, ChassisAmber));
     for (const auto& Item : Catalog.Setups)
-        if (&Item != Current) AddRow(Column, Action(Label(Item), [this, Id = Item.Id] { SelectSetup(Id); }));
+        if (&Item != Current) AddRow(Column, Action(Label(Item), [this, Id = Item.Id] { SelectSetup(Catalog.Saved(Id)); }));
     AddRow(Column, Action(TEXT("Choose another car"), [this] { ShowCars(); }));
     AddRow(Column, Action(TEXT("Refresh setups"), [this] { SelectCar(Car); }));
 }
 
-void SChassisNotesPicker::SelectSetup(const FString& Id)
+void SChassisNotesPicker::SelectSetup(const ChassisNotes::FSelection& Choice)
 {
     Waiting(TEXT("Loading and settling the B74.2…"));
-    Client->Setup(Car, Id, Receive([Id](auto& Picker, const FString& Body) {
-        Picker.Review = ChassisNotes::Review(Picker.Car, Picker.Catalog.CurrentSetupVersion, Id, Body);
-        if (Id.IsEmpty() && Picker.Review.Source.IsSet() &&
-            !Picker.Review.Source.SetupId.Equals(Picker.Catalog.CurrentId, ESearchCase::CaseSensitive))
-            Picker.Review.Problem = TEXT("The current setup changed. Go back and refresh the setup list.");
+    Client->Setup(Car, Choice, Receive([Choice](auto& Picker, const FString& Body) {
+        Picker.Review = ChassisNotes::Review(Picker.Car, Choice, Body);
         Picker.ShowReview(false);
     }));
 }

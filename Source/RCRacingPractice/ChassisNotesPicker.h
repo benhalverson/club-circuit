@@ -28,7 +28,7 @@ private:
     void ShowCars();
     void SelectCar(const ChassisNotes::FCar& Selected);
     void ShowSetups();
-    void SelectSetup(const FString& Id);
+    void SelectSetup(const ChassisNotes::FSelection& Choice);
     void ShowReview(bool IsOriginal);
     void SignOut();
     void Waiting(const FString& Text);
