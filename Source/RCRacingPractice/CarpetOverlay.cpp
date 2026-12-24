@@ -1,6 +1,7 @@
 #include "CarpetOverlay.h"
 #include "DrivingHelp.h"
 #include "PracticeHelp.h"
+#include "PracticeUI.h"
 #include "CarpetEditor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Styling/CoreStyle.h"
@@ -8,6 +9,7 @@
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
@@ -48,12 +50,33 @@ namespace
 TSharedRef<SWidget> SCarpetOverlay::Button(FString Label, TFunction<void()> Action,
     TAttribute<bool> Enabled, TAttribute<FSlateColor> Tint)
 {
-    return SNew(SButton).Text(Text(Label)).ContentPadding(FMargin(10, 6)).IsFocusable(false)
+    const bool bListItem = Dialog == EDialog::Open || Dialog == EDialog::Summary;
+    return SNew(SButton).ContentPadding(bListItem ? FMargin(8, 6) : FMargin(2, 3)).IsFocusable(false)
         .ButtonColorAndOpacity(Tint).IsEnabled(Enabled)
         .OnClicked_Lambda([this, Action] {
             if (Editor.IsValid()) Action();
             return FReply::Handled();
-        });
+        })
+        [ SNew(STextBlock).Text(Text(Label)).AutoWrapText(bListItem)
+            .WrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping) ];
+}
+
+FVector2D SCarpetOverlay::EditorMargins() const
+{
+    const float DPI = GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale();
+    return FVector2D(TopBar->GetDesiredSize().Y, BottomBar->GetDesiredSize().Y) * DPI;
+}
+
+float SCarpetOverlay::DialogScale() const
+{
+    if (Dialog == EDialog::Help || Dialog == EDialog::Summary) return 1.f;
+    return PracticeUI::ControlScale(GetCachedGeometry(), Dialog == EDialog::Profile ? 844 : 620);
+}
+
+float SCarpetOverlay::DialogHeight() const
+{
+    const float Height = GetCachedGeometry().GetLocalSize().Y;
+    return Height > 0 ? FMath::Max(100.f, Height / DialogScale() - 36.f) : 640.f;
 }
 
 void SCarpetOverlay::Construct(const FArguments& Args)
@@ -110,7 +133,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     ];
     Modes->AddSlot().AutoWidth().Padding(8, 0)
     [
-        SNew(SButton).IsFocusable(false).ContentPadding(FMargin(10, 6))
+        SNew(SButton).IsFocusable(false).ContentPadding(FMargin(2, 3))
         .IsEnabled_Lambda([this] { return Editor.IsValid() && Editor->Layout.Sketch.Center.Num() >= 3; })
         .OnClicked_Lambda([this] { Editor->ToggleLoop(); return FReply::Handled(); })
         [
@@ -152,7 +175,9 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     Apply->SetTag(TEXT("CarpetApply"));
     PreviewTools->AddSlot().AutoWidth()[ Apply ];
 
-    auto BarrierTools = SNew(SHorizontalBox);
+    auto BarrierTools = SNew(SHorizontalBox).Visibility_Lambda([this] {
+        return bJumps && Editor.IsValid() && !Editor->Preview ? EVisibility::Collapsed : EVisibility::Visible;
+    });
     auto AddBarrierTool = [&](TSharedRef<SWidget> W) { BarrierTools->AddSlot().AutoWidth().Padding(2, 0)[W]; };
     AddBarrierTool(Button(TEXT("Add rail"), [this] { SelectRails(); }));
     AddBarrierTool(Button(TEXT("Dots"), [this] {
@@ -181,7 +206,7 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     // Child buttons receive clicks first. Stop unhandled panel clicks here
     // before they bubble up to the drawing surface.
     auto EditorPanel = [this, Brush](FName WidgetTag) {
-        return SNew(SCarpetPanel).Tag(WidgetTag).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(7)
+        return SNew(SCarpetPanel).Tag(WidgetTag).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(4)
             .Visibility_Lambda([this] { return Editor.IsValid() && !Editor->Stand ? EVisibility::Visible : EVisibility::Collapsed; });
     };
     auto Toolbar = EditorPanel(TEXT("CarpetToolbar"));
@@ -210,11 +235,15 @@ void SCarpetOverlay::Construct(const FArguments& Args)
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ PreviewTools ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ BarrierTools ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[ JumpTools() ]
-        + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
+        + SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
         [ SNew(STextBlock).Text(this, &SCarpetOverlay::ToolHint).ColorAndOpacity(Mint)
             .Justification(ETextJustify::Center).AutoWrapText(true) ]
-        + SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
+        + SVerticalBox::Slot().AutoHeight()
         [ SNew(STextBlock).Text(this, &SCarpetOverlay::Status).Justification(ETextJustify::Center).AutoWrapText(true) ]);
+
+    auto BarScale = [this] { return PracticeUI::ControlScale(GetCachedGeometry(), bSection ? 910 : 840); };
+    TopBar = SNew(SDPIScaler).DPIScale_Lambda(BarScale)[ Toolbar ];
+    BottomBar = SNew(SDPIScaler).DPIScale_Lambda(BarScale)[ Footer ];
 
     auto PracticeControls = SNew(SHorizontalBox);
     PracticeControls->AddSlot().AutoWidth()
@@ -242,8 +271,8 @@ void SCarpetOverlay::Construct(const FArguments& Args)
     ChildSlot
     [
         SNew(SOverlay)
-        + SOverlay::Slot().VAlign(VAlign_Top)[ Toolbar ]
-        + SOverlay::Slot().VAlign(VAlign_Bottom)[ Footer ]
+        + SOverlay::Slot().VAlign(VAlign_Top)[ TopBar.ToSharedRef() ]
+        + SOverlay::Slot().VAlign(VAlign_Bottom)[ BottomBar.ToSharedRef() ]
         + SOverlay::Slot().VAlign(VAlign_Bottom).HAlign(HAlign_Right).Padding(16)
         [
             SNew(SVerticalBox).Visibility_Lambda([this] {
@@ -262,7 +291,13 @@ void SCarpetOverlay::Construct(const FArguments& Args)
                     .Justification(ETextJustify::Right).WrapTextAt(520).AutoWrapText(true)
                 ]
             ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0, 6, 0, 0)[ PracticeControls ]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0, 6, 0, 0)
+            [
+                SNew(SDPIScaler).DPIScale_Lambda([this] {
+                    // Practice buttons already have 16 pt labels.
+                    return PracticeUI::ControlScale(GetCachedGeometry(), 600) * (10.f / 16.f);
+                })[ PracticeControls ]
+            ]
         ]
         + SOverlay::Slot()
         [
@@ -270,36 +305,40 @@ void SCarpetOverlay::Construct(const FArguments& Args)
             .Visibility_Lambda([this] { return Dialog == EDialog::None ? EVisibility::Collapsed : EVisibility::Visible; })
             .HAlign(HAlign_Center).VAlign(VAlign_Center)
             [
-                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(18)
+                SNew(SDPIScaler).DPIScale(this, &SCarpetOverlay::DialogScale)
                 [
-                    SNew(SBox).WidthOverride_Lambda([this] {
-                        if (Dialog == EDialog::Help) return FOptionalSize(PracticeHelp::Width);
-                        return FOptionalSize(Dialog == EDialog::Summary ? 980 : Dialog == EDialog::Profile ? 740 : 430);
-                    })
-                    .MaxDesiredHeight_Lambda([this] {
-                        if (Dialog == EDialog::Help) return FOptionalSize(PracticeHelp::MaxHeight);
-                        return FOptionalSize(Dialog == EDialog::Summary ? 680 : Dialog == EDialog::Profile ? 640 : 430);
-                    })
+                    SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(PanelColor).Padding(12)
                     [
-                        SNew(SVerticalBox)
-                        + SVerticalBox::Slot().AutoHeight()
+                        SNew(SBox).WidthOverride_Lambda([this] {
+                            if (Dialog == EDialog::Help) return FOptionalSize(PracticeHelp::Width);
+                            return FOptionalSize(Dialog == EDialog::Summary ? 980 : Dialog == EDialog::Profile ? 808 : 580);
+                        })
+                        .MaxDesiredHeight_Lambda([this] {
+                            if (Dialog == EDialog::Help) return FOptionalSize(PracticeHelp::MaxHeight);
+                            return FOptionalSize(Dialog == EDialog::Summary ? 680.f : FMath::Min(DialogHeight(), 660.f));
+                        })
                         [
-                            SNew(SHorizontalBox).Visibility_Lambda([this] {
-                                return Dialog == EDialog::Summary || Dialog == EDialog::Help
-                                    ? EVisibility::Visible : EVisibility::Collapsed;
-                            })
-                            + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-                            [ SNew(STextBlock).Text_Lambda([this] {
-                                return Text(Dialog == EDialog::Help ? TEXT("Track editor and driving help") : TEXT("Practice reports"));
-                            }).ColorAndOpacity(Mint)
-                                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 24)).AutoWrapText(true) ]
-                            + SHorizontalBox::Slot().AutoWidth()
-                            [ PracticeButton(TAttribute<FText>::CreateLambda([this] {
-                                return Text(Dialog == EDialog::Help ? TEXT("Close  (?)") : TEXT("Close"));
-                            }), [this] { Show(EDialog::None); }) ]
+                            SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(SHorizontalBox).Visibility_Lambda([this] {
+                                    return Dialog == EDialog::Summary || Dialog == EDialog::Help
+                                        ? EVisibility::Visible : EVisibility::Collapsed;
+                                })
+                                + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+                                [ SNew(STextBlock).Text_Lambda([this] {
+                                    return Text(Dialog == EDialog::Help ? TEXT("Track editor and driving help") : TEXT("Practice reports"));
+                                }).ColorAndOpacity(Mint)
+                                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 24)).AutoWrapText(true) ]
+                                + SHorizontalBox::Slot().AutoWidth()
+                                [ PracticeButton(TAttribute<FText>::CreateLambda([this] {
+                                    return Text(Dialog == EDialog::Help ? TEXT("Close  (?)") : TEXT("Close"));
+                                }), [this] { Show(EDialog::None); }) ]
+                            ]
+                            + SVerticalBox::Slot().FillHeight(1)
+                            [ SAssignNew(DialogScroll, SScrollBox) + SScrollBox::Slot()[ SAssignNew(Form, SVerticalBox) ] ]
+                            + SVerticalBox::Slot().AutoHeight()[ SAssignNew(DialogActions, SVerticalBox) ]
                         ]
-                        + SVerticalBox::Slot().FillHeight(1)
-                        [ SAssignNew(DialogScroll, SScrollBox) + SScrollBox::Slot()[ SAssignNew(Form, SVerticalBox) ] ]
                     ]
                 ]
             ]
@@ -317,7 +356,7 @@ FText SCarpetOverlay::ToolHint() const
     if (bSectors) return Text(TEXT("Click in the lane to add a split. Drag a line to move it. Delete removes the selected split. R reverses the order."));
     if (bTiming) return Text(TEXT("Click in a closed lane to place or move the loop. R reverses direction. Delete removes the loop and splits."));
     if (bSettingApproach) return Text(TEXT("Click the saved start for this jump and drag to aim the buggy."));
-    if (bJumps) return Text(TEXT("Click to place a double. Drag to move. Double-click to edit the side profile. Delete removes the selection."));
+    if (bJumps) return Text(TEXT("Click to place the lip or deck entry. Drag to move. Double-click to edit. Delete removes the jump."));
     if (EditingBarriers()) return Text(TEXT("Click to add, drag to move or press Delete to remove. Choose a type to swap. Enter yaw and press Enter to rotate."));
     const auto& Sketch = Editor->Layout.Sketch;
     if (Sketch.Center.Num() < 2)
@@ -364,15 +403,18 @@ void SCarpetOverlay::DrawingGuide()
     Section(TEXT("Keep or discard"),
         TEXT("Apply / replace rails requires continuous runs without overlaps or outside pieces. Undo restores the previous rails. ")
         TEXT("Cancel preview discards the proposal. Place independent green dots with Dots after leaving preview."));
-    Section(TEXT("Doubles"),
-        TEXT("Choose Jumps and click at the takeoff lip. Drag to move. Attach snaps to the centerline and follows edits. ")
+    Section(TEXT("Jumps"),
+        TEXT("Choose Double, Drop-off or Corner tabletop and click at the lip or deck entry. Drag to move. Attach snaps to the centerline and follows edits. ")
         TEXT("Enter absolute yaw when free or an offset when attached. Detach keeps the current pose. Duplicate creates a free copy. ")
-        TEXT("Double-click for the side view. Drag handles or type dimensions. Apply commits one edit. Red shapes show conflicts."));
+        TEXT("Double-click for the side view. Drag handles or type dimensions. Apply commits one edit. Cancel discards it."));
+    Section(TEXT("Raised barriers"),
+        TEXT("Place rails and dots fully on a ramp or deck to attach them. They move and copy with the jump and stay in place during rail fitting. ")
+        TEXT("In the tabletop profile, drag the exit to set the turn and the white handles to move the inside rail."));
     Section(TEXT("Setup board"),
         TEXT("Select a spring collar or upper link, or enter ride height and camber targets. ")
         TEXT("Save Setup works before you load a track. Save & Drive starts at a clear start pose. F3 opens the board while driving."));
     Section(TEXT("Practice a jump"),
-        TEXT("Select a double, choose Set approach and drag from the buggy position toward the jump. Test jump starts manual driving. ")
+        TEXT("Select a jump, choose Set approach and drag from the buggy position toward the jump. Test jump starts manual driving. ")
         TEXT("W adds throttle, S brakes. In flight these pitch up and down. T retries, Tab changes camera, F2 adjusts the stand and E returns."));
     Section(TEXT("Try the track"),
         TEXT("Fix any red crosses. Select Start pose, then click inside the lane and drag to aim the buggy. ")
@@ -408,9 +450,13 @@ FText SCarpetOverlay::Status() const
     if (JumpSelected() && !bSettingApproach)
     {
         const auto& J = Editor->Layout.Jumps[Selected];
-        return Text(FString::Printf(TEXT("%s  %.1f°     Width %.2f ft / %.1f cm     %s   %s   %s"),
+        const auto Widths = J.EndWidths();
+        const auto WidthText = J.FittedSides.IsEmpty() ?
+            FString::Printf(TEXT("Width %.2f ft / %.1f cm"),Widths.X/CmPerFoot,Widths.X) :
+            FString::Printf(TEXT("Entry %.2f ft · Exit %.2f ft"),Widths.X/CmPerFoot,Widths.Y/CmPerFoot);
+        return Text(FString::Printf(TEXT("%s  %.1f°     %s     %s   %s   %s"),
             J.Attachment.bAttached ? TEXT("Attached · offset") : TEXT("Free · yaw"),
-            J.Attachment.bAttached ? J.Attachment.RelativeYaw : J.Yaw, J.Width/CmPerFoot, J.Width,
+            J.Attachment.bAttached ? J.Attachment.RelativeYaw : J.Yaw, *WidthText,
             *FJumpValidation::ApproachError(Editor->Layout, Selected), *Check.Warning,
             Check.bStartBlocked ? TEXT("Start blocked by ramp.") : *Editor->Notice));
     }
@@ -471,6 +517,7 @@ void SCarpetOverlay::Show(EDialog Mode)
     Dialog = Mode;
     Error.Reset();
     Form->ClearChildren();
+    DialogActions->ClearChildren();
     DialogScroll->ScrollToStart();
     if (Mode == EDialog::Summary) return;
     if (Mode == EDialog::None)
@@ -553,8 +600,9 @@ void SCarpetOverlay::Show(EDialog Mode)
             })
         ];
     }
-    Form->AddSlot().AutoHeight().Padding(0, 4)[ Button(TEXT("Cancel"), [this] { Show(EDialog::None); }) ];
-    Form->AddSlot().AutoHeight()[ SNew(STextBlock).ColorAndOpacity(FLinearColor(1, .4f, .32f)).Text_Lambda([this] { return Text(Error); }) ];
+    DialogActions->AddSlot().AutoHeight().Padding(0, 4)[ Button(TEXT("Cancel"), [this] { Show(EDialog::None); }) ];
+    DialogActions->AddSlot().AutoHeight()[ SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FLinearColor(1, .4f, .32f))
+        .Text_Lambda([this] { return Text(Error); }) ];
 }
 
 void SCarpetOverlay::SetDriving(bool bDriving)

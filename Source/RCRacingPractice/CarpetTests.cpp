@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "CarpetEditor.h"
 #include "CarpetOverlay.h"
+#include "PracticeUI.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
@@ -224,6 +225,15 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
     SAssignNew(Tool->Overlay, SCarpetOverlay).Editor(Tool);
     auto& UI = *Tool->Overlay;
     const FGeometry View = FGeometry::MakeRoot(FVector2f(1600, 900), FSlateLayoutTransform());
+    for (FVector2f Pixels : {FVector2f(1200,602), FVector2f(1519,959), FVector2f(1920,1080),
+        FVector2f(2560,1440), FVector2f(3840,2160)})
+    {
+        const float DPI = Pixels.Y / 1080.f;
+        const FGeometry Docked = FGeometry::MakeRoot(Pixels / DPI, FSlateLayoutTransform(DPI));
+        const float Scale = PracticeUI::ControlScale(Docked, 844.f) * DPI;
+        TestTrue(TEXT("Profile text has a physical minimum without clipping the dialog"),
+            Scale >= 1.279f && Scale * 844.f <= Pixels.X + .1f);
+    }
     const TSet<FKey> Buttons = {EKeys::LeftMouseButton};
     auto Mouse = [&](FVector2D Position) {
         const FVector2D Pixel = Position + FVector2D(800, 450);
@@ -236,6 +246,10 @@ bool FCarpetInteractionTest::RunTest(const FString& Parameters)
         UI.OnMouseButtonUp(View, Mouse(To));
     };
     auto Click = [&](FVector2D P) { Drag(P, P); };
+    Tool->ViewOffset = {0, 72};
+    TestTrue(TEXT("The center of the visible carpet picks the pan target"),
+        UI.World(View, Mouse({0, -72})).Equals(Tool->Pan, .001));
+    Tool->ViewOffset = FVector2D::ZeroVector;
     const FText FirstHint = UI.ToolHint();
     Click({-600, 0});
     TestFalse(TEXT("Hint advances after first click"), UI.ToolHint().EqualTo(FirstHint));
@@ -674,9 +688,12 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Both intentional joints of two bends are valid"), Joints.IsValid());
 
     Tool->LoadNorCalCCW();
+    TestEqual(TEXT("Preset jumps clear of each other and the barriers"), Tool->JumpCheck.Problem, FString());
     TestTrue(TEXT("Photo preset ready to drive"), Tool->CanDrive());
-    TestEqual(TEXT("Three doubles"), L.Jumps.Num(), 3);
-    TestEqual(TEXT("Green corner markers"), Tool->Dots->GetInstanceCount(), 22);
+    TestEqual(TEXT("Three doubles"), L.Jumps.FilterByPredicate([](const FCarpetJump& J) {
+        return J.Type == ECarpetJumpType::Double;
+    }).Num(), 3);
+    TestEqual(TEXT("Green corner markers"), Tool->Dots->GetInstanceCount(), 21);
     TestTrue(TEXT("Shared rails replace lane paint"), Tool->Rails->GetInstanceCount() > 0 && !Tool->Paint->IsVisible());
     auto Floor = [&](double X, double Y) { return FVector2D(X, Y) * CmPerFoot - L.Room * .5; };
     auto HasPiece = [&](Kind Type, FVector2D From, FVector2D To) {
@@ -726,7 +743,16 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
         const double Key = Tool->Geometry.Paths[0].NearestKey(Jump.Position, Distance);
         FVector2D Forward;
         Tool->Geometry.Frame(Key, Forward);
-        TestTrue(TEXT("Lip aligned with CCW traffic"), Distance < 15 && (Forward | FVector2D(1,0).GetRotated(Jump.Yaw)) > .98);
+        if (Jump.Type == ECarpetJumpType::CornerTabletop)
+        {
+            const auto Entry = Jump.World({-Jump.Corner.EntryLength*.5,0});
+            const auto MidKey = Tool->Geometry.Paths[0].NearestKey(Entry, Distance);
+            Tool->Geometry.Frame(MidKey, Forward);
+            TestTrue(TEXT("Table entry carries CCW traffic clear of its inside rail"),
+                Distance + 18 + Jump.Corner.RailInset + CarpetRail::Width*.5 < Jump.Corner.EntryWidth*.5 &&
+                (Forward | FVector2D(1,0).GetRotated(Jump.Yaw)) > .98);
+        }
+        else TestTrue(TEXT("Lip aligned with CCW traffic"), Distance < 15 && (Forward | FVector2D(1,0).GetRotated(Jump.Yaw)) > .98);
         TestTrue(TEXT("Practice approach is clear"), FJumpValidation::ApproachError(L,I).IsEmpty());
     }
     // Check the usable width against collision as well as the editable lane.
@@ -781,6 +807,17 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     const auto& V = Tool->Preview->Validation;
     AddInfo(FString::Printf(TEXT("Nor-Cal: %d rails, %d gaps, %d overlaps, %d outside"),
         Tool->Preview->Rails.Num(), V.Gaps.Num(), V.Overlaps.Num(), V.Outside));
+    for (int32 I : V.Invalid)
+    {
+        const auto& Rail = Tool->Preview->Rails[I];
+        for (int32 J = 0; J < L.Jumps.Num(); ++J)
+        {
+            if (!FJumpGeometry(Tool->Preview->Candidate.Jumps[J]).Hits(CarpetRail::FShape(Rail))) continue;
+            AddInfo(FString::Printf(TEXT("Fit piece %d obstructs section %d from %s to %s (ft)"),
+                I, J+1, *((Rail.Point(0)+L.Room*.5)/CmPerFoot).ToString(),
+                *((Rail.Point(1)+L.Room*.5)/CmPerFoot).ToString()));
+        }
+    }
     for (auto Pair : V.Overlaps)
     {
         const auto& A = Tool->Preview->Rails[Pair.X];
@@ -793,7 +830,17 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Closed seam cannot be left open"), Tool->CanApplyRails());
     Tool->Undo();
     TestTrue(TEXT("Restored loop valid"), Tool->CanApplyRails());
-    Tool->CancelPreview();
+    const auto Fitted = Tool->Preview->Candidate.Jumps;
+    const auto BeforeFit = L.Jumps[1].EndWidths();
+    TestTrue(TEXT("Preview refits the outline without changing the installed jump"),
+        !Tool->Ramps->IsVisible() && Fitted[1].EndWidths() != BeforeFit);
+    Tool->ApplyRails();
+    TestTrue(TEXT("Applied jumps use the same rails as the preview"), Tool->Ramps->IsVisible() && Tool->CanDrive());
+    for (int32 I = 0; I < L.Jumps.Num(); ++I)
+        TestTrue(TEXT("Applied footprint agrees with preview"),
+            FCarpetJump::StaticStruct()->CompareScriptStruct(&Fitted[I],&L.Jumps[I],0));
+    Tool->Undo();
+    TestTrue(TEXT("Undo refit restores full-width preset"), L.Jumps[1].EndWidths().Equals(BeforeFit,.001));
     Tool->LoadDemo();
     TestEqual(TEXT("Plain room restores the left perimeter"), Tool->Containment->GetInstanceCount(), 4);
     TestTrue(TEXT("Switching layouts clears banks and restores lane paint"),

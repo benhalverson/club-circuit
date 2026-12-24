@@ -5,6 +5,7 @@
 namespace CarpetRail
 {
     constexpr double Width = 10;
+    constexpr double EndPadding = .1;
     constexpr double Radius = 30;
     constexpr double DotRadius = 15;
     constexpr double DotHeight = 3;
@@ -27,6 +28,7 @@ namespace CarpetRail
 
     FRectangle Segment(FVector2D A, FVector2D B, double Thickness = Width);
     FRectangle Buggy(const FCarpetSketch& Sketch);
+    bool Conflicts(const FCarpetBarrier& A, const FCarpetBarrier& B);
 
     struct FShape
     {

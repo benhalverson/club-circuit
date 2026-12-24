@@ -31,8 +31,6 @@ TArray<FVector2D> FCarpetBarrier::Points() const
 
 namespace CarpetRail
 {
-    constexpr double EndPadding = .1;
-
     FRectangle Segment(FVector2D A, FVector2D B, double Thickness)
     {
         // Match the 1 mm extension of each cube end that seals the bend chords.
@@ -200,6 +198,17 @@ namespace CarpetRail
             return true;
         }
         return false;
+    }
+
+    bool Conflicts(const FCarpetBarrier& A, const FCarpetBarrier& B)
+    {
+        const FShape First(A), Second(B);
+        if (A.IsDot()) return Second.Distance(A.Position) < DotRadius;
+        if (B.IsDot()) return First.Distance(B.Position) < DotRadius;
+        auto Joined = [](const FCarpetBarrier& From, const FCarpetBarrier& To) {
+            return Connected((From.Point(1)-To.Point(0)).Size()) && JointContact(From,To);
+        };
+        return Overlap(First, Second, Joined(A,B), Joined(B,A));
     }
 
     void FValidation::Validate(const TArray<FCarpetBarrier>& Pieces, int32 LeftCount,

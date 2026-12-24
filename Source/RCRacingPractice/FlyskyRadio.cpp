@@ -140,10 +140,11 @@ public:
 
     bool PanelOpen() const override { return Panel; }
 
-    FString PanelText() const override
+    FFlyskyPanelText PanelText() const override
     {
         if (!Panel) return {};
-        FString Text;
+        FFlyskyPanelText Display;
+        FString& Text = Display.Readings;
         if (!Connected)
         {
             Text=Devices.Searching()?TEXT("Searching for controllers…"):TEXT("Waiting for radio · Check USB Function");
@@ -165,7 +166,7 @@ public:
             if (Recording)
             {
                 const int Index=static_cast<int>(Capture.Step);
-                Text+=FString::Printf(TEXT("\n%d / %d    %s\n"),Index+1,int(UE_ARRAY_COUNT(Prompts)),Prompts[Index]);
+                Display.Prompt=FString::Printf(TEXT("%d / %d    %s"),Index+1,int(UE_ARRAY_COUNT(Prompts)),Prompts[Index]);
             }
             else
             {
@@ -177,9 +178,9 @@ public:
                     Text+=FString::Printf(TEXT("\nPress a new %s button or Delete to clear."),Assign==Recovery::Marshal?TEXT("Marshal"):TEXT("Retry"));
             }
         }
-        Text+=TEXT("\n")+DrivingHelp::RadioKeys()+TEXT("\n\n")+Status();
-        if (!Message.IsEmpty()) Text+=TEXT("\n")+Message;
-        return Text;
+        Display.Status=Status();
+        if (!Message.IsEmpty()) Display.Status+=TEXT("\n")+Message;
+        return Display;
     }
 
     FFlyskySample Tick(APlayerController* Player,float Dt,bool LocalIdle,bool Covered) override

@@ -1,5 +1,6 @@
 #include "CarpetOverlay.h"
 #include "CarpetEditor.h"
+#include "PracticeUI.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 
@@ -25,7 +26,7 @@ namespace
 FVector2D SCarpetOverlay::World(const FGeometry& G, const FPointerEvent& E) const
 {
     const FVector2D Size = G.GetLocalSize();
-    return Editor->Pan + (FVector2D(G.AbsoluteToLocal(E.GetScreenSpacePosition())) - Size * .5) *
+    return Editor->ViewCenter() + (FVector2D(G.AbsoluteToLocal(E.GetScreenSpacePosition())) - Size * .5) *
         (Editor->ViewWidth / Size.X);
 }
 
@@ -40,7 +41,7 @@ FReply SCarpetOverlay::OnKeyChar(const FGeometry&, const FCharacterEvent& E)
 
 FReply SCarpetOverlay::OnKeyDown(const FGeometry&, const FKeyEvent& E)
 {
-    if (Editor.IsValid() && !Editor->Stand && (Dialog==EDialog::Help || Dialog==EDialog::Summary) && E.GetKey()==EKeys::Escape)
+    if (Editor.IsValid() && !Editor->Stand && (Dialog==EDialog::Help || Dialog==EDialog::Summary || Dialog==EDialog::Profile) && E.GetKey()==EKeys::Escape)
     {
         Show(EDialog::None);
         return FReply::Handled();
@@ -135,7 +136,7 @@ FReply SCarpetOverlay::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
                 Selected = JumpAt(Cursor);
                 if (Selected == INDEX_NONE)
                 {
-                    Selected = Editor->AddJump(Cursor);
+                    Selected = Editor->PlaceJump(JumpKind, Cursor, bRightCorner);
                     bChanged = true;
                 }
                 if (!JumpSelected()) return FReply::Handled();
@@ -306,11 +307,13 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
 {
     if (Editor.IsValid() && !Editor->Stand && Editor->ViewWidth > 0)
     {
-        const auto& Layout = Editor->Layout;
+        const auto& Layout = Editor->Preview ? Editor->Preview->Candidate : Editor->Layout;
+        const auto& JumpCheck = Editor->Preview ? Editor->Preview->JumpCheck : Editor->JumpCheck;
         const auto& Geometry = Editor->Geometry;
         const FVector2D Size = G.GetLocalSize();
         const double Scale = Size.X / Editor->ViewWidth;
-        auto Screen = [&](FVector2D P) { return FVector2f((P - Editor->Pan) * Scale + Size * .5); };
+        const FVector2D Center = Editor->ViewCenter();
+        auto Screen = [&](FVector2D P) { return FVector2f((P - Center) * Scale + Size * .5); };
         auto Line = [&](const TArray<FVector2D>& Points, FLinearColor Color, float Weight) {
             if (Points.Num() < 2) return;
             TArray<FVector2f> Vertices;
@@ -327,8 +330,8 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         while (Step * Scale < 7 && FMath::IsFinite(Step * 5)) Step *= 5;
         for (int32 Axis : {0, 1})
         {
-            const double Min = FMath::Max(-Half[Axis], Editor->Pan[Axis] - Size[Axis] / (2 * Scale));
-            const double Max = FMath::Min(Half[Axis], Editor->Pan[Axis] + Size[Axis] / (2 * Scale));
+            const double Min = FMath::Max(-Half[Axis], Center[Axis] - Size[Axis] / (2 * Scale));
+            const double Max = FMath::Min(Half[Axis], Center[Axis] + Size[Axis] / (2 * Scale));
             for (int32 I = FMath::Max(0, FMath::FloorToInt((Min + Half[Axis]) / Step)); I * Step <= Max + Half[Axis]; ++I)
             {
                 FVector2D A = -Half, B = Half;
@@ -372,7 +375,8 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
         if (Editor->Preview)
         {
             for (int32 I = 0; I < Layout.Barriers.Num(); ++I)
-                if (Layout.Barriers[I].IsDot()) DrawPiece(Layout.Barriers[I], Editor->DriveCheck.Invalid.Contains(I), false);
+                if (Layout.Barriers[I].IsDot() || Layout.Barriers[I].IsMounted())
+                    DrawPiece(Layout.Barriers[I], JumpCheck.Barriers.Contains(I), false);
             for (const auto& Gap : Editor->Preview->Validation.Gaps)
             {
                 Dot(Gap.From, FLinearColor::Red, 4);
@@ -388,18 +392,23 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
             const auto& J = Layout.Jumps[I];
             const FJumpGeometry Shape(J);
             const bool Chosen = bJumps && Selected == I;
-            const auto Color = Editor->JumpCheck.Invalid.Contains(I) ? FLinearColor::Red :
+            const auto Color = JumpCheck.Invalid.Contains(I) ? FLinearColor::Red :
                 Chosen ? FLinearColor::Yellow : FLinearColor(.46f, .75f, 1.f);
-            for (const auto& Box : Shape.Ramps)
-            {
-                const FVector2D X = Box.Forward * Box.Half.X, Y = Box.Side() * Box.Half.Y;
-                Line({Box.Center-X-Y,Box.Center+X-Y,Box.Center+X+Y,Box.Center-X+Y,Box.Center-X-Y}, Color, Chosen ? 3 : 2);
-            }
-            for (double Peak : {0., J.Profile.Gap})
-                Line({J.World({Peak,-J.Width*.5}), J.World({Peak,J.Width*.5})}, Color, 2);
+            for (const auto& S : Shape.Surfaces) Line(S.Area.Outline(), Color, Chosen ? 3 : 2);
+            if (J.Type == ECarpetJumpType::Double)
+                for (const auto& S : Shape.Surfaces)
+                {
+                    const double Peak = S.Chords[0].X < 0 ? 0. : J.Profile.Gap;
+                    const double U = (Peak-S.Chords[0].X)/(S.Chords.Last().X-S.Chords[0].X);
+                    Line({S.Area.Point(U,0), S.Area.Point(U,1)}, Color, 2);
+                }
+            if (!Shape.InsideRail.IsEmpty())
+                Line(Shape.InsideRail, FLinearColor::White, FMath::Max(2.,CarpetRail::Width*Scale));
             Dot(J.Position, J.Attachment.bAttached ? FLinearColor::Green : Color, 4);
-            const double Gap = J.Profile.Gap;
-            Line({J.Position,J.World({Gap,0}),J.World({Gap-20,15}),J.World({Gap,0}),J.World({Gap-20,-15})}, Color, 2);
+            const auto Tip = Shape.Path.Last();
+            const auto Dir = (Tip-Shape.Path.Last(1)).GetSafeNormal();
+            Line(Shape.Path, Color, 2);
+            Line({Tip-Dir.GetRotated(32)*18, Tip, Tip-Dir.GetRotated(-32)*18}, Color, 2);
             if (Chosen && J.Approach.bSet)
             {
                 const auto Body = CarpetRail::Buggy(J.Spawn());
@@ -433,14 +442,15 @@ int32 SCarpetOverlay::OnPaint(const FPaintArgs& Args, const FGeometry& G, const 
                     FLinearColor::Yellow : FLinearColor(.38f,1.f,.84f);
                 Line({Split.Line.Left,Split.Line.Right}, Color, 3);
                 const auto Label = FString::Printf(TEXT("S%d"),I+1);
-                const FVector2f HalfLabel(5.f*Label.Len(),10.f), Padding(4,3);
+                const float TextScale = PracticeUI::ControlScale(G, 840);
+                const FVector2f HalfLabel(5.f*Label.Len()*TextScale,10.f*TextScale), Padding(4,3);
                 const auto TopLeft = Screen(Split.Center)-HalfLabel;
                 // Slate can batch boxes before lines on a shared layer.
                 FSlateDrawElement::MakeBox(Out, Layer+1, G.ToPaintGeometry((HalfLabel+Padding)*2.f,
                     FSlateLayoutTransform(TopLeft-Padding)), FCoreStyle::Get().GetBrush("WhiteBrush"),
                     ESlateDrawEffect::None, FLinearColor::Black);
                 FSlateDrawElement::MakeText(Out, Layer+2, G.ToPaintGeometry(HalfLabel*2.f,
-                    FSlateLayoutTransform(TopLeft)), Label, FCoreStyle::GetDefaultFontStyle("Bold",12),
+                    FSlateLayoutTransform(TopLeft)), Label, FCoreStyle::GetDefaultFontStyle("Bold",FMath::RoundToInt(12*TextScale)),
                     ESlateDrawEffect::None, Color);
             }
         }

@@ -10,18 +10,18 @@
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
-#include "EnhancedInputSubsystems.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
-#include "InputAction.h"
-#include "InputMappingContext.h"
-#include "UObject/ConstructorHelpers.h"
 
 struct FSteeringBridge
 {
     FCriticalSection Lock;
     FFlyskySample Radio;
+    // Only the driver's trigger can request reverse. Chaos also applies
+    // brake torque while idle, and a measured stop can command it separately.
+    bool bBrakeHeld=false;
+    float ReverseThrottle=0;
     B74::ControllerSource LocalSource=B74::ControllerSource::Keyboard;
     bool bTiming = false;
     TArray<FPracticeSample> Samples;
@@ -75,6 +75,19 @@ B74::Pass UBuggyDrive::PassStatus() const
 
 namespace
 {
+bool StoppedOnGround(const UChaosVehicleMovementComponent& Movement)
+{
+    // Same 5 cm/s stop threshold as the measured braking pass. A slide or
+    // an airborne pitch correction must still count as braking.
+    constexpr double StopSpeed = 5.;
+    if (Movement.GetOwner()->GetVelocity().SizeSquared() > StopSpeed*StopSpeed) return false;
+    const auto* Wheels=Cast<UChaosWheeledVehicleMovementComponent>(&Movement);
+    if (!Wheels) return false;
+    for (int32 I=0; I<Wheels->GetNumWheels(); ++I)
+        if (Wheels->GetWheelState(I).bInContact) return true;
+    return false;
+}
+
 void ApplyMass(UChaosVehicleMovementComponent& Component,FSteeringBridge& Bridge)
 {
     auto* Root=Cast<UPrimitiveComponent>(Component.GetOwner()->GetRootComponent());
@@ -328,10 +341,12 @@ namespace
             FControlInputs Input=LocalInput;
             B74::Power Power;
             auto Source=B74::ControllerSource::Keyboard;
+            float ReverseThrottle=0;
             if (Bridge)
             {
                 FScopeLock Guard(&Bridge->Lock);
                 RadioStep=Bridge->Radio;
+                ReverseThrottle=Bridge->ReverseThrottle;
                 Source=RadioStep.bOverride?B74::ControllerSource::Flysky:Bridge->LocalSource;
                 Power=Bridge->Settings.power;
             }
@@ -342,6 +357,11 @@ namespace
                 Input.ThrottleInput=RadioStep.Controls.Throttle;
                 Input.BrakeInput=RadioStep.Controls.Brake;
                 Input.HandbrakeInput=0;
+            }
+            if (ReverseThrottle>0)
+            {
+                Input.ThrottleInput=ReverseThrottle;
+                Input.BrakeInput=0;
             }
             if (Bridge && PVehicle->HasEngine() && PVehicle->HasTransmission() && PVehicle->Wheels.Num()==4)
             {
@@ -619,17 +639,13 @@ UBuggyDrive::UBuggyDrive()
 {
     PrimaryComponentTick.bCanEverTick = true;
     PrimaryComponentTick.TickGroup = TG_PrePhysics;
-    static ConstructorHelpers::FObjectFinder<UInputAction> GasAction(TEXT("/Game/VehicleTemplate/Input/Actions/IA_Throttle"));
-    static ConstructorHelpers::FObjectFinder<UInputAction> BrakeAction(TEXT("/Game/VehicleTemplate/Input/Actions/IA_Brake"));
-    Throttle = GasAction.Object;
-    Brake = BrakeAction.Object;
 }
 
 void UBuggyDrive::BeginPlay()
 {
     Super::BeginPlay();
     Movement = GetOwner()->FindComponentByClass<UChaosVehicleMovementComponent>();
-    if (!ensure(Movement && Throttle && Brake)) return;
+    if (!ensure(Movement)) return;
 #if WITH_EDITOR
     if (FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")))
         Recorder = MakeShared<FJumpRecorder, ESPMode::ThreadSafe>();
@@ -646,14 +662,10 @@ void UBuggyDrive::BeginPlay()
     Movement->SteeringInputRate.InputCurveFunction = EInputFunctionType::LinearFunction;
     Movement->SteeringInputRate.FallRate = 10000.f;
 
-    // Chaos otherwise converts the held brake into reverse throttle below
-    // WrongDirectionThreshold, even before the buggy has stopped.
+    // A brake press keeps its role through the stop.
     Movement->bReverseAsBrake = false;
     Movement->SetUseAutomaticGears(false);
     Movement->SetTargetGear(1, true);
-    ReverseKeys = NewObject<UInputMappingContext>(this);
-    ReverseKeys->MapKey(Throttle, EKeys::S);
-    ReverseKeys->MapKey(Brake, EKeys::W);
 }
 
 void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
@@ -671,13 +683,17 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
             bHelp=!bHelp;
         if (DrivingHelp::Pressed(HeldKeys,Player,EKeys::Escape)) bHelp=false;
     }
-    const bool LocalIdle=FMath::IsNearlyZero(Movement->GetThrottleInput()) &&
-        FMath::IsNearlyZero(Movement->GetBrakeInput()) && !Movement->GetHandbrakeInput() &&
+    const float LocalThrottle=Movement->GetThrottleInput(), LocalBrake=Movement->GetBrakeInput();
+    const bool LocalIdle=FMath::IsNearlyZero(LocalThrottle) &&
+        FMath::IsNearlyZero(LocalBrake) && !Movement->GetHandbrakeInput() &&
         FMath::Abs(Movement->GetSteeringInput())<.03f;
     auto Sample=Radio?Radio->Tick(Player,DeltaTime,LocalIdle,bHelp || bStandEditing || bMarshalHold):FFlyskySample{};
     bControlsReleased=LocalIdle && Sample.Controls.Neutral();
     if (Sample.Action!=Flysky::Recovery::None) Requested=Sample.Action;
     if (bMarshalHold) Sample={true,{}};
+    const float Brake=Sample.bOverride ? Sample.Controls.Brake : LocalBrake;
+    const float Throttle=Sample.bOverride ? Sample.Controls.Throttle : LocalThrottle;
+    bool bBackUp=false;
     if (Bridge)
     {
         // Keep the last longitudinal input source through neutral and auto braking.
@@ -685,11 +701,20 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
             Player->IsInputKeyDown(EKeys::Up) || Player->IsInputKeyDown(EKeys::Down));
         const bool Gamepad=Player && (Player->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis)>.02f ||
             Player->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis)>.02f);
+        const bool bPressed=Brake>UE_KINDA_SMALL_NUMBER;
+        const bool bStartReverse=bPressed && !Bridge->bBrakeHeld && StoppedOnGround(*Movement);
         FScopeLock Guard(&Bridge->Lock);
         if (Keyboard) Bridge->LocalSource=B74::ControllerSource::Keyboard;
         else if (Gamepad) Bridge->LocalSource=B74::ControllerSource::Xbox;
+        // Decide once per press, before smoothing or the automatic idle
+        // brake. Never turn a held local brake into drive on radio loss.
+        bBackUp=bPressed && Throttle<=UE_KINDA_SMALL_NUMBER && !Bridge->Pass &&
+            Sample.bOverride==Bridge->Radio.bOverride && (bStartReverse || Bridge->ReverseThrottle>0);
+        Bridge->bBrakeHeld=bPressed;
+        Bridge->ReverseThrottle=bBackUp ? Brake : 0.f;
         Bridge->Radio=Sample;
     }
+    Movement->SetTargetGear(bBackUp ? -1 : 1,true);
     if (Sample.bOverride && !Sample.Controls.Neutral()) Movement->SetSleeping(false);
     if (Sample.bOverride && !bRadioDriveObserved && Sample.Controls.Throttle>.05f && Pawn->GetVelocity().Size2D()>10.f)
     {
@@ -733,9 +758,17 @@ bool UBuggyDrive::RadioPanelOpen() const
     return Radio && Radio->PanelOpen();
 }
 
+FFlyskyPanelText UBuggyDrive::RadioDisplay() const
+{
+    return Radio ? Radio->PanelText() : FFlyskyPanelText{};
+}
+
 FString UBuggyDrive::RadioPanel() const
 {
-    return Radio?Radio->PanelText():FString();
+    if (!RadioPanelOpen()) return {};
+    auto Display = RadioDisplay();
+    if (!Display.Prompt.IsEmpty()) Display.Readings += TEXT("\n") + Display.Prompt + TEXT("\n");
+    return Display.Readings + TEXT("\n") + DrivingHelp::RadioKeys() + TEXT("\n\n") + Display.Status;
 }
 
 FB74Frame UBuggyDrive::SteeringFrame() const
@@ -821,29 +854,11 @@ FVector2D UBuggyDrive::GetRawSteering() const
         Input->GetRawKeyValue(EKeys::Gamepad_LeftX));
 }
 
-void UBuggyDrive::ToggleReverse(UEnhancedInputLocalPlayerSubsystem* Input)
-{
-    if (!Input || !ReverseKeys) return;
-    bReverse = !bReverse;
-    Movement->SetTargetGear(bReverse ? -1 : 1, true);
-    if (bReverse)
-    {
-        ActiveInput = Input;
-        Input->AddMappingContext(ReverseKeys, 50);
-    }
-    else
-    {
-        Input->RemoveMappingContext(ReverseKeys);
-        ActiveInput.Reset();
-    }
-}
-
 void UBuggyDrive::EndPlay(const EEndPlayReason::Type Reason)
 {
     Radio.Reset();
     GlobalCreatePhysicsDelegate.Remove(PhysicsCreated);
     SetSteeringAwake(false);
     if (IsValid(Movement)) Movement->SteeringInputRate = DefaultSteering;
-    if (ActiveInput.IsValid()) ActiveInput->RemoveMappingContext(ReverseKeys);
     Super::EndPlay(Reason);
 }

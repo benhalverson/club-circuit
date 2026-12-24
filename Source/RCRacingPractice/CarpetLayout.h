@@ -65,6 +65,19 @@ struct FCarpetSketch
 // Kind stays an IntProperty in v2 saves and the PlaceBarrier Blueprint node.
 enum class EBarrierKind : int32 { FourFeet = 0, EightFeet = 1, Bend45 = 2, Bend90 = 3, Bend135 = 4, Dot = 5 };
 
+// Surface coordinates survive edits to the length, width and heading of a ramp.
+// The catalog piece itself keeps its real size.
+USTRUCT()
+struct FBarrierMount
+{
+    GENERATED_BODY()
+    UPROPERTY() FGuid JumpId;
+    UPROPERTY() int32 Surface = INDEX_NONE;
+    UPROPERTY() FVector2D UV = FVector2D::ZeroVector;
+    UPROPERTY() double RelativeYaw = 0;
+    UPROPERTY() bool bMirror = false;
+};
+
 USTRUCT(BlueprintType)
 struct FCarpetBarrier
 {
@@ -77,7 +90,9 @@ public:
     UPROPERTY(VisibleAnywhere, Category="Layout") FVector2D Position = FVector2D::ZeroVector;
     UPROPERTY(VisibleAnywhere, Category="Layout") double Yaw = 0;
     UPROPERTY(VisibleAnywhere, Category="Layout") bool bMirror = false;
+    UPROPERTY() FBarrierMount Mount;
 
+    bool IsMounted() const { return Mount.JumpId.IsValid(); }
     bool Configure(int32 Value, FVector2D Location, double Angle, bool bMirrored);
     bool IsValid() const;
     EBarrierKind Type() const { return EBarrierKind(Kind); }
@@ -89,6 +104,53 @@ public:
     FVector2D LocalPoint(double Fraction) const;
     FVector2D Point(double Fraction) const { return Position + LocalPoint(Fraction).GetRotated(Yaw); }
     TArray<FVector2D> Points() const;
+};
+
+UENUM(BlueprintType)
+enum class ECarpetJumpType : uint8
+{
+    Double,
+    DropOff,
+    CornerTabletop
+};
+
+USTRUCT(BlueprintType)
+struct FDropOffProfile
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Width = 213.36;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Length = 152.4;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Rise = 12.7;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Curvature = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") bool bRedFace = false;
+
+    double Incline() const { return FMath::RadiansToDegrees(FMath::Atan2(Rise, Length)); }
+};
+
+USTRUCT(BlueprintType)
+struct FCornerTabletopProfile
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") bool bRight = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double TurnDegrees = 90;
+    // At 90 degrees these are the long and cross dimensions of a rectangular
+    // deck. The exit edge pivots around its inside corner as the turn changes.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double DeckLength = 213.36;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double DeckWidth = 213.36;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double Height = 25.4;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double EntryLength = 121.92;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double EntryWidth = 182.88;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double EntryCurvature = .5;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double ExitLength = 152.4;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double ExitWidth = 182.88;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double ExitCurvature = .5;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") bool bInsideRail = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double RailInset = 7.62;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double RailStart = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double RailExtension = 7.62;
+
+    double Side() const { return bRight ? 1. : -1.; }
+    double Turn() const { return Side() * TurnDegrees; }
 };
 
 USTRUCT(BlueprintType)
@@ -106,6 +168,7 @@ struct FJumpProfile
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double FrontDegrees = 35;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LandingLength = 152.4;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") double LandingCurvature = .5;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Jump") bool bRoundedLanding = false;
 
     double BackRun() const { return TakeoffHeight / FMath::Tan(FMath::DegreesToRadians(BackDegrees)); }
     double FrontRun() const { return LandingHeight / FMath::Tan(FMath::DegreesToRadians(FrontDegrees)); }
@@ -129,20 +192,52 @@ struct FJumpApproach
     UPROPERTY() double RelativeYaw = 0;
 };
 
+// Derived from the installed floor rails. Each row is longitudinal fraction,
+// left and right coordinates in the unextended surface's local frame.
+USTRUCT()
+struct FJumpSides
+{
+    GENERATED_BODY()
+    UPROPERTY(Transient) TArray<FVector> Rows;
+};
+
 USTRUCT()
 struct FCarpetJump
 {
     GENERATED_BODY()
     UPROPERTY(meta=(IgnoreForMemberInitializationTest)) FGuid Id = FGuid::NewGuid();
-    // Anchor at the center of the takeoff lip.
-    UPROPERTY() FVector2D Position = FVector2D::ZeroVector;
-    UPROPERTY() double Yaw = 0;
-    UPROPERTY() double Width = 243.84;
-    UPROPERTY() FJumpProfile Profile;
+    // Anchor at the center of the lip, or where the entry meets the deck.
+    UPROPERTY(VisibleAnywhere, Category="Jump") FVector2D Position = FVector2D::ZeroVector;
+    UPROPERTY(VisibleAnywhere, Category="Jump") double Yaw = 0;
+    UPROPERTY(VisibleAnywhere, Category="Jump") ECarpetJumpType Type = ECarpetJumpType::Double;
+    UPROPERTY(VisibleAnywhere, Category="Jump") double Width = 243.84;
+    UPROPERTY(VisibleAnywhere, Category="Jump") FJumpProfile Profile;
+    UPROPERTY(VisibleAnywhere, Category="Jump") FDropOffProfile Drop;
+    UPROPERTY(VisibleAnywhere, Category="Jump") FCornerTabletopProfile Corner;
     UPROPERTY() FJumpAttachment Attachment;
     UPROPERTY() FJumpApproach Approach;
+    // The editable width is a minimum. Never shrink through a blocking rail.
+    UPROPERTY() bool bFillLane = false;
+    UPROPERTY(Transient) TArray<FJumpSides> FittedSides;
 
     FVector2D World(FVector2D Local) const { return Position + Local.GetRotated(Yaw); }
+    int32 SurfaceCount() const
+    {
+        if (Type == ECarpetJumpType::DropOff) return 1;
+        return Type == ECarpetJumpType::CornerTabletop ? 3 : 2;
+    }
+    double EntryWidth() const
+    {
+        if (Type == ECarpetJumpType::DropOff) return Drop.Width;
+        return Type == ECarpetJumpType::CornerTabletop ? Corner.EntryWidth : Width;
+    }
+    FVector2D EndWidths() const
+    {
+        const double Exit = Type == ECarpetJumpType::CornerTabletop ? Corner.ExitWidth : EntryWidth();
+        if (FittedSides.IsEmpty()) return {EntryWidth(),Exit};
+        const auto A = FittedSides[0].Rows[0], B = FittedSides.Last().Rows.Last();
+        return {EntryWidth()*(A.Z-A.Y), Exit*(B.Z-B.Y)};
+    }
     FCarpetSketch Spawn() const;
 };
 
@@ -151,7 +246,7 @@ struct FCarpetLayout
 {
     GENERATED_BODY()
 
-    static constexpr int32 CurrentVersion = 6;
+    static constexpr int32 CurrentVersion = 7;
     UPROPERTY() int32 Version = CurrentVersion;
     UPROPERTY(VisibleAnywhere, Category="Layout") FGuid Id;
     UPROPERTY(VisibleAnywhere, Category="Layout") FString Name;

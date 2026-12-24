@@ -141,18 +141,7 @@ def check():
         yield from press("PageDown", 30)
         yield from press("F2")
         assert game.get_actor_of_class(world, ue.DriverStand).settings.eye_height < 170
-        # Leave in reverse from chase. A new buggy must own only forward bindings.
         yield from press("Tab")
-        yield from press("R")
-        yield from press("S", 12)
-        assert game.get_player_pawn(world, 0).vehicle_movement_component.get_forward_speed() < -30
-        yield from press("E")
-        assert tool.drive()
-        yield from frames(45)
-        yield from press("S", 12)
-        assert abs(game.get_player_pawn(world, 0).vehicle_movement_component.get_forward_speed()) < 1
-        yield from press("W", 12)
-        assert game.get_player_pawn(world, 0).vehicle_movement_component.get_forward_speed() > 30
         yield from press("E")
         tool.add_center(vec(840, 260))
         tool.undo()

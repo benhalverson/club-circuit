@@ -63,7 +63,7 @@ inline FString CalibrationGuide()
 inline constexpr const TCHAR* Driving=
     TEXT("W / S   Drive / brake     A / D   Steer     Space   Handbrake\n")
     TEXT("Xbox   Left stick steers, RT drives, LT brakes\n")
-    TEXT("R   Change direction (S backs up, W brakes)\n")
+    TEXT("At rest, release brake and hold it again to reverse. Throttle drives forward.\n")
     TEXT("Tab   Stand / chase     Backspace   Reset     I   Inspect\n")
     TEXT("F2   Stand settings     Arrows   Move     PgUp / PgDn   Height");
 inline constexpr const TCHAR* Steering=

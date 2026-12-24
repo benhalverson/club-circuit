@@ -10,9 +10,6 @@
 #include "FlyskyInput.h"
 #include "BuggyDrive.generated.h"
 
-class UEnhancedInputLocalPlayerSubsystem;
-class UInputMappingContext;
-
 // Signed transfer adds load to the left wheel. All forces are in newtons.
 USTRUCT(BlueprintType)
 struct FBarStep
@@ -69,7 +66,7 @@ struct FB74Frame
     double SampleTime=-1;
 };
 
-// Single-speed B74.2. Direction changes are explicit, independent of wheel speed.
+// Single-speed B74.2 with a shared throttle and brake trigger.
 UCLASS(ClassGroup=(Vehicle), meta=(BlueprintSpawnableComponent))
 class UBuggyDrive : public UActorComponent
 {
@@ -91,6 +88,7 @@ public:
     TArray<FPracticeSample> TakeTimingSamples();
     FString SourceLabel() const;
     bool RadioPanelOpen() const;
+    struct FFlyskyPanelText RadioDisplay() const;
     void SetStandEditing(bool Value) { bStandEditing=Value; }
     UFUNCTION(BlueprintPure, Category="Controls") FString RadioPanel() const;
     UFUNCTION(BlueprintPure, Category="Controls") bool DrivingHelpVisible() const { return bHelp; }
@@ -100,18 +98,12 @@ public:
     virtual void BeginPlay() override;
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
-    void ToggleReverse(UEnhancedInputLocalPlayerSubsystem* Input);
-    bool IsReversing() const { return bReverse; }
     UFUNCTION(BlueprintCallable, Category="Jump") TArray<FJumpStep> ConsumeJumpSteps();
     // X = D minus A, Y = left stick X, before any input modifiers.
     UFUNCTION(BlueprintPure, Category="Steering") FVector2D GetRawSteering() const;
 
 private:
     UPROPERTY(Transient) TObjectPtr<UChaosVehicleMovementComponent> Movement;
-    UPROPERTY(Transient) TObjectPtr<UInputMappingContext> ReverseKeys;
-    UPROPERTY() TObjectPtr<class UInputAction> Throttle;
-    UPROPERTY() TObjectPtr<class UInputAction> Brake;
-    TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> ActiveInput;
     FDelegateHandle PhysicsCreated;
     TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;
     TSharedPtr<FSteeringBridge, ESPMode::ThreadSafe> Bridge;
@@ -132,5 +124,4 @@ private:
     float PreviousSteering = 0.f;
     float SteeringAwakeTime = 0.f;
     bool bHoldingAwake = false;
-    bool bReverse = false;
 };

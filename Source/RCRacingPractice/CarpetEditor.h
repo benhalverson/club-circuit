@@ -37,6 +37,8 @@ struct FRailPreview
     TArray<FCarpetBarrier> Rails;
     int32 LeftCount = 0;
     CarpetRail::FValidation Validation;
+    FCarpetLayout Candidate;
+    FJumpValidation JumpCheck;
     FCarpetHistory History;
     int32 ConflictIndex = INDEX_NONE;
     FVector2D SavedPan = FVector2D::ZeroVector;
@@ -58,6 +60,21 @@ public:
     UFUNCTION(BlueprintCallable, Category="Layout") bool NewLayout(const FString& Name, FVector2D RoomFeet, double LaneFeet);
     UFUNCTION(BlueprintCallable, Category="Layout") void LoadDemo();
     UFUNCTION(BlueprintCallable, Category="Layout") void LoadDoublePractice();
+    UFUNCTION(BlueprintCallable, Category="Layout") int32 PlaceJump(ECarpetJumpType Type, FVector2D Position, bool bRight = true);
+    UFUNCTION(BlueprintCallable, Category="Layout") int32 DuplicateJump(int32 Index, FVector2D Position);
+    UFUNCTION(BlueprintCallable, Category="Layout") void SetJumpPosition(int32 Index, FVector2D Position);
+    UFUNCTION(BlueprintCallable, Category="Layout") void SetJumpYaw(int32 Index, double Angle);
+    UFUNCTION(BlueprintCallable, Category="Layout") void ToggleAttachment(int32 Index);
+    UFUNCTION(BlueprintCallable, Category="Layout") void DeleteJump(int32 Index);
+    UFUNCTION(BlueprintCallable, Category="Layout") bool OpenJumpProfile(int32 Index);
+    UFUNCTION(BlueprintCallable, Category="Layout") void CancelJumpProfile();
+    UFUNCTION(BlueprintPure, Category="Layout") int32 JumpCount() const { return Layout.Jumps.Num(); }
+    UFUNCTION(BlueprintPure, Category="Layout") ECarpetJumpType GetJumpType(int32 Index) const;
+    UFUNCTION(BlueprintPure, Category="Layout") FTransform GetJumpPose(int32 Index, bool bApproach = false) const;
+    UFUNCTION(BlueprintPure, Category="Layout") FDropOffProfile GetDropOffProfile(int32 Index) const;
+    UFUNCTION(BlueprintCallable, Category="Layout") bool SetDropOffProfile(int32 Index, const FDropOffProfile& Profile);
+    UFUNCTION(BlueprintPure, Category="Layout") FCornerTabletopProfile GetCornerTabletopProfile(int32 Index) const;
+    UFUNCTION(BlueprintCallable, Category="Layout") bool SetCornerTabletopProfile(int32 Index, const FCornerTabletopProfile& Profile);
     UFUNCTION(BlueprintPure, Category="Layout") FJumpProfile GetJumpProfile(int32 Index) const;
     UFUNCTION(BlueprintCallable, Category="Layout") bool SetJumpProfile(int32 Index, const FJumpProfile& Profile, double Width);
     UFUNCTION(BlueprintCallable, Category="Layout") bool TestJump(int32 Index);
@@ -133,17 +150,15 @@ private:
     friend class FCarpetInteractionTest;
     friend class FCarpetBarrierTest;
     friend class FCarpetJumpTest;
+    friend class FJumpEditorTest;
     FString LandingSummary,LastJump;
     TArray<double> LastLanding;
     TMap<FString,FString> LastHardware;
     void CompareLanding();
     void RecordDrive();
     void RebuildJumps();
-    int32 AddJump(FVector2D Position, int32 Copy = INDEX_NONE);
+    int32 AddJump(FVector2D Position, int32 Copy = INDEX_NONE, ECarpetJumpType Type = ECarpetJumpType::Double, bool bRight = true);
     void MoveJump(int32 Index, FVector2D Position, bool bBegin);
-    void SetJumpYaw(int32 Index, double Angle);
-    void ToggleAttachment(int32 Index);
-    void DeleteJump(int32 Index);
     void AimApproach(int32 Index, double Yaw);
     void UpdateTiming();
     bool EditTimingLine(FVector2D Position, TFunctionRef<void(FCarpetSketch&, double)> Edit, bool bBegin = true);
@@ -173,11 +188,13 @@ private:
     FJumpValidation JumpCheck;
     TArray<FCarpetJump> BuiltJumps;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Ramps;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> JumpTape;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RedFaces;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> WallRides;
     void Install(FCarpetLayout NewLayout, bool bUnsaved);
     void BeginEdit();
     void Rebuild();
-    void RebuildBarriers();
+    void RebuildBarriers(bool bSurfaceChanged = false);
     FString EdgeSignature() const;
     void UpdateEdgeSignature();
     FString EdgeFingerprint;
@@ -238,6 +255,8 @@ private:
     FCarpetGeometry Geometry;
     FCarpetHistory LayoutHistory;
     FVector2D Pan = FVector2D::ZeroVector;
+    FVector2D ViewOffset = FVector2D::ZeroVector;
+    FVector2D ViewCenter() const { return Pan + ViewOffset; }
     double Zoom = 1;
     double ViewWidth = 1;
     bool bDirty = false;

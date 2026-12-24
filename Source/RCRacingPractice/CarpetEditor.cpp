@@ -71,6 +71,17 @@ ACarpetEditor::ACarpetEditor()
     Dots->SetStaticMesh(Cylinder.Object);
     Dots->SetMaterial(0, Green.Object);
     Rails->SetMaterial(0, White.Object);
+    JumpTape = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Jump tape"));
+    RedFaces = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Drop face markings"));
+    for (auto* Detail : {JumpTape.Get(), RedFaces.Get()})
+    {
+        Detail->SetupAttachment(RootComponent);
+        Detail->SetStaticMesh(Cube.Object);
+        Detail->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Detail->SetCastShadow(false);
+    }
+    JumpTape->SetMaterial(0, White.Object);
+    RedFaces->SetMaterial(0, White.Object);
     Containment->SetVisibility(false);
     Containment->SetCastShadow(false);
     Walls->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -115,6 +126,7 @@ void ACarpetEditor::Tick(float DeltaSeconds)
         Carpet->SetMaterial(0, CarpetSurface);
         Carpet->SetPhysMaterialOverride(CarpetGrip);
         Paint->SetMaterial(0, StripeSurface);
+        RedFaces->SetVectorParameterValueOnMaterials(TEXT("Color"), FVector(.85,.012,.008));
         Player->bAutoManageActiveCameraTarget = false;
         Overhead = GetWorld()->SpawnActor<ACameraActor>();
         auto* Camera = Overhead->GetCameraComponent();
@@ -162,9 +174,14 @@ void ACarpetEditor::UpdateCamera()
     Player->GetViewportSize(W, H);
     if (W < 1 || H < 1) return;
     const double Span = Layout.Room.X + (Layout.bNorCalWallRides ? Layout.Lane : 0.);
-    ViewWidth = FMath::Max(Span * 1.12, Layout.Room.Y * 1.38 * W / H) / Zoom;
+    // Pan refers to the center of the unobstructed carpet. Keep the camera,
+    // picking and the spline overlay in the same frame as the toolbars resize.
+    const FVector2D Bars = Overlay->EditorMargins();
+    const double Available = FMath::Max(.25 * H, H - Bars.X - Bars.Y);
+    ViewWidth = FMath::Max(Span * 1.12, Layout.Room.Y * 1.08 * W / Available) / Zoom;
+    ViewOffset.Y = (Bars.Y - Bars.X) * .5 * ViewWidth / W;
     Overhead->GetCameraComponent()->SetOrthoWidth(ViewWidth);
-    Overhead->SetActorLocationAndRotation(FVector(Pan, 3000), FRotator(-90, -90, 0));
+    Overhead->SetActorLocationAndRotation(FVector(ViewCenter(), 3000), FRotator(-90, -90, 0));
 }
 
 void ACarpetEditor::SetEditView()
@@ -213,7 +230,6 @@ void ACarpetEditor::Rebuild()
         Paint->AddInstances(Stripes, false, false, false);
     }
     RebuildJumps();
-    RebuildBarriers();
 }
 
 void ACarpetEditor::Install(FCarpetLayout NewLayout, bool bUnsaved)
@@ -601,9 +617,11 @@ bool ACarpetEditor::EndRun()
 
 bool ACarpetEditor::SpawnBuggy(const FCarpetSketch& S)
 {
+    const auto Height = FJumpValidation::StartHeight(Layout, S);
+    if (!Height) return false;
     FActorSpawnParameters Spawn;
     Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    Buggy = GetWorld()->SpawnActor<APawn>(BuggyClass, FVector(S.Start, 1.1), FRotator(0, S.Yaw, 0), Spawn);
+    Buggy = GetWorld()->SpawnActor<APawn>(BuggyClass, FVector(S.Start, *Height + 1.1), FRotator(0, S.Yaw, 0), Spawn);
     return Buggy != nullptr;
 }
 
