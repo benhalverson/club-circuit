@@ -283,7 +283,7 @@ def lap(world, tool, writer, scenario, *, geometry, diff):
     for tick in range(15*fps):
         yield
         p=pawn.get_actor_location()
-        x,y=p.x/30.48+42.5,p.y/30.48+20
+        x,y=p.x/30.48+45.5,p.y/30.48+21.75
         samples=drive.consume_jump_steps()
         passed90 |= 2<x<6 and 11<y<20
         apex |= passed90 and 6<x<12 and y>31
@@ -302,8 +302,8 @@ def lap(world, tool, writer, scenario, *, geometry, diff):
                                                    s.lateral_g,s.max_surface_slope_degrees,*s.slip_degrees,
                                                    *s.wheel_bottom_mm,*s.effective_grip])
             last_time=s.time
-            if entry is None and s.position.x/30.48+42.5<14:
-                entry=(s.position.y/30.48+20,s.speed)
+            if entry is None and s.position.x/30.48+45.5<14:
+                entry=(s.position.y/30.48+21.75,s.speed)
             if visible and s.contacts==15:
                 max_gap=max(max_gap,*(abs(mm) for mm in visible))
             writer.writerow([side,speed,brush,trial,s.time,s.position.x,s.position.y,s.position.z,s.speed,s.roll,
@@ -323,7 +323,7 @@ def lap(world, tool, writer, scenario, *, geometry, diff):
                 peak_slip=max(peak_slip,abs(s.slip_degrees[2]),abs(s.slip_degrees[3]))
             fitted &= s.suspension_fitted
             fixed_grip &= all(force<=0 or g==ref for force,g,ref in zip(s.load_n,s.effective_grip,grip))
-            point=TrackPoint(s.position.x/30.48+42.5,s.position.y/30.48+20,s.speed,s.time)
+            point=TrackPoint(s.position.x/30.48+45.5,s.position.y/30.48+21.75,s.speed,s.time)
             turn=turns[1] if turns[0].complete else turns[0]
             lifted=turn.lifted
             turn.step(previous,point,s,visible)
@@ -406,7 +406,7 @@ def check():
     tool.load_nor_cal_ccw()
     assert tool.can_drive(), "Nor-Cal Hobbies CCW preset unavailable"
     ue.log("B74 CORNERS Nor-Cal Hobbies CCW, flat 90 and first hairpin")
-    tool.place_start(ue.Vector2D((22-42.5)*30.48, (4-20)*30.48), 180)
+    tool.place_start(ue.Vector2D((22-45.5)*30.48, (4-21.75)*30.48), 180)
     assert tool.open_board()
     assert tool.change_board(0,0,4,2,False)
     assert tool.change_board(0,0,5,1,True)

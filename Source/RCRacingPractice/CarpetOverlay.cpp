@@ -499,8 +499,9 @@ void SCarpetOverlay::Show(EDialog Mode)
         [ Button(TEXT("Demo    ·    Carpet club    ·    85 × 40 ft    Closed"), [this] {
             Confirm([this] { Editor->LoadDemo(); return true; });
         }) ];
+        const auto& Room = FCarpetLayout::NorCalRoomFeet;
         Form->AddSlot().AutoHeight().Padding(0, 3)
-        [ Button(TEXT("Preset    ·    Nor-Cal Hobbies CCW    ·    85 × 40 ft    Closed"), [this] {
+        [ Button(FString::Printf(TEXT("Preset    ·    Nor-Cal Hobbies CCW    ·    %g × %g ft    Closed"), Room.X, Room.Y), [this] {
             Confirm([this] { Editor->LoadNorCalCCW(); return true; });
         }) ];
         Form->AddSlot().AutoHeight().Padding(0, 3)

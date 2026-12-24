@@ -107,7 +107,7 @@ bool FCarpetGeometryTest::RunTest(const FString& Parameters)
     TestTrue(*FString::Printf(TEXT("Nor-Cal is drivable %s"), *G.Problem), G.CanDrive());
     TestTrue(TEXT("Nor-Cal has three closed splines"), Center->IsClosedLoop() && Left->IsClosedLoop() && Right->IsClosedLoop());
     TestTrue(TEXT("Nor-Cal starts facing left on the back straight"),
-        S.Start.Equals(FVector2D(21.5, -16) * CmPerFoot, .01) && S.Yaw == 180);
+        S.Start.Equals(FVector2D(64, 4) * CmPerFoot - L.Room * .5, .01) && S.Yaw == 180);
     // The overhead editor draws positive Y down, so counterclockwise has negative area.
     const auto& Route = G.Path(ECarpetPath::Center).Points;
     double TwiceArea = 0;
@@ -678,6 +678,24 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Three doubles"), L.Jumps.Num(), 3);
     TestEqual(TEXT("Green corner markers"), Tool->Dots->GetInstanceCount(), 22);
     TestTrue(TEXT("Shared rails replace lane paint"), Tool->Rails->GetInstanceCount() > 0 && !Tool->Paint->IsVisible());
+    auto Floor = [&](double X, double Y) { return FVector2D(X, Y) * CmPerFoot - L.Room * .5; };
+    auto HasPiece = [&](Kind Type, FVector2D From, FVector2D To) {
+        return L.Barriers.ContainsByPredicate([&](const auto& Piece) {
+            return Piece.Type() == Type && Piece.Point(0).Equals(From, 2) && Piece.Point(1).Equals(To, 2);
+        });
+    };
+    TestTrue(TEXT("Rounded approach ends in one diagonal"),
+        HasPiece(Kind::Bend45, Floor(75.56, 34.39), Floor(76.26, 34.10)) &&
+        HasPiece(Kind::EightFeet, Floor(76.26, 34.10), Floor(81.91, 28.45)));
+    TestTrue(TEXT("Island sides meet at a rounded nose in front of the double"),
+        HasPiece(Kind::EightFeet, Floor(68.68, 16.17), Floor(71.74, 23.56)) &&
+        HasPiece(Kind::Bend135, Floor(71.74, 23.56), Floor(73.56, 23.56)) &&
+        HasPiece(Kind::EightFeet, Floor(73.56, 23.56), Floor(76.62, 16.17)));
+    TestTrue(TEXT("Short opposing rail stops before the front straight"),
+        HasPiece(Kind::FourFeet, Floor(62.75, 27.75), Floor(62.75, 31.75)));
+    for (const auto Marker : {Floor(81.91, 28.45), Floor(70.33, 17.17), Floor(74.97, 17.17),
+        Floor(72.65, 22.56), Floor(62.75, 27.75), Floor(62.75, 31.75)})
+        TestTrue(TEXT("Green marker at the hairpin, island or opposing rail"), HasPiece(Kind::Dot, Marker, Marker));
     const auto* Bank = Tool->WallRides->GetProcMeshSection(0);
     TestTrue(TEXT("Raised bank has collision"), Bank && Bank->bEnableCollision && Bank->SectionLocalBox.Max.Z > 90);
     for (int32 I = 0; I < Tool->WallRides->GetNumSections(); ++I)
@@ -711,16 +729,38 @@ bool FCarpetBarrierTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Lip aligned with CCW traffic"), Distance < 15 && (Forward | FVector2D(1,0).GetRotated(Jump.Yaw)) > .98);
         TestTrue(TEXT("Practice approach is clear"), FJumpValidation::ApproachError(L,I).IsEmpty());
     }
+    // Check the usable width against collision as well as the editable lane.
+    const auto& Path = Tool->Geometry.Paths[0];
+    double Offset;
+    const double Approach = Path.NearestKey(Floor(48, 38.7), Offset);
+    const double Exit = Path.NearestKey(Floor(58.17, 25.38), Offset);
+    double MinWidth = DBL_MAX, MinClearance = DBL_MAX;
+    for (int32 I = 0; I < Path.Points.Num(); ++I)
+    {
+        if (Path.Keys[I] < Approach || Path.Keys[I] > Exit) continue;
+        const auto Lane = Tool->Geometry.Measure(Path.Keys[I]);
+        MinWidth = FMath::Min(MinWidth, Lane ? Lane->Width() : 0.);
+        MinClearance = FMath::Min(MinClearance, (L.Room * .5 - Path.Points[I].GetAbs()).GetMin());
+    }
     for (const auto& Piece : L.Barriers)
     {
         const CarpetRail::FShape Shape(Piece);
         double Clearance = DBL_MAX;
-        for (const auto& P : Tool->Geometry.Paths[0].Points)
-            Clearance = FMath::Min(Clearance, Shape.Distance(P));
+        for (int32 I = 0; I < Path.Points.Num(); ++I)
+        {
+            const double Distance = Shape.Distance(Path.Points[I]);
+            Clearance = FMath::Min(Clearance, Distance);
+            if (Path.Keys[I] >= Approach && Path.Keys[I] <= Exit)
+                MinClearance = FMath::Min(MinClearance, Distance);
+        }
         const auto Feet = (Piece.Position + L.Room * .5) / CmPerFoot;
         TestTrue(*FString::Printf(TEXT("Centerline clearance at %.2f, %.2f ft is %.2f cm (need 23 cm)"),
             Feet.X, Feet.Y, Clearance), Clearance >= 23);
     }
+    AddInfo(FString::Printf(TEXT("Chicane: minimum drawn width %.3f ft, closest obstacle %.3f ft from center"),
+        MinWidth / CmPerFoot, MinClearance / CmPerFoot));
+    TestTrue(TEXT("Eight feet through the hairpin and chicane"),
+        Approach < Exit && MinWidth >= 8 * CmPerFoot && MinClearance >= 4 * CmPerFoot);
     for (const auto Flat : {FVector2D(11, 4), FVector2D(4.1, 11), FVector2D(4.1, 30),
         FVector2D(8.15, 35.85), FVector2D(12.2, 30)})
     {

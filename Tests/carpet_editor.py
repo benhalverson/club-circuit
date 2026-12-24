@@ -92,7 +92,7 @@ def check():
                 assert game.delete_game_in_slot(slot, 0)
         # The preset must drive without an existing save or a manually placed start.
         tool.load_nor_cal_ccw()
-        check_room(tool, 2590.8, 1219.2)
+        check_room(tool, 91 * 30.48, 43.5 * 30.48)
         assert tool.drive()
         buggy = game.get_player_pawn(world, 0)
         assert abs(abs(buggy.get_actor_rotation().yaw) - 180) < .01

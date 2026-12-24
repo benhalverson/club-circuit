@@ -43,8 +43,9 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 
 Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions. The **Open** menu includes three built-in tracks. Each opens as a fresh editable copy. Use **Save As** to give your version a distinct name.
 
-- **Preset · Nor-Cal Hobbies CCW** starts leftward on the back straight. Stay on the flat 7.25 ft lane or ride the left wall down to the stand end of the room. Turn around the first green divider tip at 33 ft and follow the return lane between the two white dividers. The wall ride runs the full 40 ft along the left edge of the flat floor, with an estimated 3.25 ft rise and rounded ends.
-  Open a fresh preset for the extended centerline and dividers. Saved copies retain their own sketches and barriers. The left infield has a double followed by a smaller return double. The third double leads into the far right turn. Select any of the three in **Jumps** and choose **Test jump** to drive its saved approach.
+- **Preset · Nor-Cal Hobbies CCW** uses an estimated 91 × 43.5 ft floor. Open a fresh preset to see the revised hairpin and chicane. Saved copies keep their original dimensions, sketches and barriers.
+  Start leftward on the back straight. Stay on the flat lane or ride the left wall, then turn around the green divider tip at 33 ft. The wall ride spans the left edge with an estimated 3.25 ft rise and rounded ends. The left infield has a double followed by a smaller return double.
+  Follow the front straight past the stand, round the single green marker and exit diagonally toward the triangular island. Pass between its rounded nose and the short rail, then line up for the third double. The revised section allows at least 8 ft through the hairpin and chicane ([ROAR §5.3.2](https://www.roarracing.com/downloads/ROAR_Rule_Book.pdf#page=52)). Select any double in **Jumps** and choose **Test jump** to drive its saved approach.
 - **Demo · Carpet club** has tight hairpins and two right-angle corners.
 - **Demo · Double practice** has a straight lane, one double and a saved approach 5 m behind the takeoff lip.
 
@@ -372,14 +373,17 @@ containment construction, explicit refitting, and saved barrier identities.
 
 ### Barrier validation
 
-`Tests/barriers.py` drives the flat left hairpin and all four alternating right-side turns
-on the Nor-Cal preset with keyboard and simulated Xbox input, rejecting barrier hits.
+`Tests/barriers.py` drives from the Nor-Cal front straight through the hairpin
+and chicane to the third double. It checks ten ordered gates, verifies a separate
+brush against the visible island rail, then repeats the clean route after save
+and reopen with simulated Xbox and keyboard input.
 It also runs the Nor-Cal fitting workflow, drives two lines through the
 demo hairpin, checks contact with specific rail instances and a green dot, and
 tests containment on ten approaches. Run it with the offscreen carpet test
-options above, then repeat with `-CarpetBarrierReopen` to check barrier IDs,
-positions, types, mirror flags and angles in a fresh editor session. Both runs
-use the separate `CarpetTest` slots and exit the test editor.
+options above, then repeat with `-CarpetBarrierReopen` to drive the saved
+chicane in a fresh session and check the barrier fixture’s IDs, positions,
+types, mirror flags and angles. Both runs use the separate `CarpetTest`
+slots and exit the test editor.
 
 ### Shock packages (#25)
 

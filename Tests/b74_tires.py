@@ -45,7 +45,7 @@ def corner(world, tool, tread):
     for _ in range(300):
         yield
         p = car.get_actor_location()
-        x, y = p.x/30.48+42.5, p.y/30.48+20
+        x, y = p.x/30.48+45.5, p.y/30.48+21.75
         speed = movement.get_forward_speed()
         assert not hits and p.z < 2, (tread, hits, p)
         if x < 14 and entry is None:
@@ -97,7 +97,7 @@ def check():
     yield from frames(15)
     ue.SystemLibrary.execute_console_command(world, "t.OverrideFPS 60")
     tool.load_nor_cal_ccw()
-    tool.place_start(ue.Vector2D((22-42.5)*30.48, (4-20)*30.48), 180)
+    tool.place_start(ue.Vector2D((22-45.5)*30.48, (4-21.75)*30.48), 180)
     assert tool.open_board()
     assert not tool.change_power("Rear tread", PIN)
     assert not tool.change_power("Front tread", MEZZO)
