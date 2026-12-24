@@ -96,7 +96,7 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
     for (bool LaterLine : {false,true})
     {
         S.SectorKeys = {Track.NearestKey(Floor(50,4)), Track.NearestKey(Floor(4.1,20))};
-        if (LaterLine) S.SectorKeys.Add(Track.NearestKey(Floor(57,36)));
+        if (LaterLine) S.SectorKeys.Add(Track.NearestKey(Floor(57,38.7)));
         const auto Gate = FTimingLoop::Resolve(S,Lane);
         if (!TestTrue(TEXT("Resolve Nor-Cal splits"),Gate.IsSet())) return false;
         Clock.Start(*Gate,Lane);
@@ -141,11 +141,17 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
 
     // At the right-hand divider tip the nearest centerline point jumps
     // while a continuous drive physically crosses the infield stripe.
+    const int32 Apex = S.Center.IndexOfByPredicate([&](const FVector2D& P) {
+        return P.Equals(Floor(53.68,29.55),.01);
+    });
+    if (!TestTrue(TEXT("Locate the last divider before the double"),Apex != INDEX_NONE)) return false;
     S.LoopKey = 0.;
-    S.SectorKeys = {66.5};
+    S.SectorKeys = {Apex+.5};
     const auto Hairpin = FTimingLoop::Resolve(S,Lane);
     if (!TestTrue(TEXT("Hairpin stripe resolves"),Hairpin && Hairpin->Sectors.Num()==1)) return false;
-    const FVector2D A(821.788,146.5504), B(820.288,146.5504);
+    const FVector2D A = Floor(53.902,25.965), B = Floor(53.831,25.939);
+    TestTrue(TEXT("A 2.3 cm slide advances the projection over two thirds of a segment"),
+        Track.NearestKey(B)-Track.NearestKey(A) > .67);
     TestTrue(TEXT("Cross the stripe without crossing the divider"),
         Hairpin->Sectors[0].Crossing(A,B).IsSet() && !Track.CrossesRail(A,B));
     Clock.Start(*Hairpin,Lane);
@@ -155,9 +161,9 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
     double Time = .02;
     for (int32 I=0; I<Path.Points.Num(); ++I)
     {
-        if (Path.Keys[I]>66 && Path.Keys[I]<67) continue;
+        if (Path.Keys[I]>Apex && Path.Keys[I]<Apex+1) continue;
         Clock.Step({Time,Path.Points[I],1000.},Track,*Run);
-        if (Path.Keys[I] == 66)
+        if (Path.Keys[I] == Apex)
         {
             Time += .25;
             Clock.Step({Time,A,500.},Track,*Run);
@@ -172,8 +178,8 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
         Run->Laps[0].bValid && Run->Laps[0].HasValidTimes(2));
 
     // Sliding the other way swaps the two nearest projections. End the
-    // run at key 67, before the stripe, without manufacturing a missed split.
-    S.SectorKeys = {67.25};
+    // run before the next stripe without manufacturing a missed split.
+    S.SectorKeys = {Apex+1.25};
     const auto Ahead = FTimingLoop::Resolve(S,Lane);
     if (!TestTrue(TEXT("Pending stripe resolves"),Ahead.IsSet())) return false;
     Clock.Start(*Ahead,Lane);
@@ -181,14 +187,14 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
     Run->Begin(NorCal,TEXT("Stop before the hairpin split"));
     Clock.Step({0.,Path.Points.Last(1),1000.},Track,*Run);
     Time = .02;
-    for (int32 I=0; I<Path.Points.Num() && Path.Keys[I]<=66.; ++I)
+    for (int32 I=0; I<Path.Points.Num() && Path.Keys[I]<=Apex; ++I)
     {
         Clock.Step({Time,Path.Points[I],1000.},Track,*Run);
         Time += .02;
     }
     Clock.Step({Time+.25,B,500.},Track,*Run);
     Clock.Step({Time+.255,A,300.},Track,*Run);
-    Clock.Step({Time+.505,S.Center[67],1000.},Track,*Run);
+    Clock.Step({Time+.505,S.Center[Apex+1],1000.},Track,*Run);
     TestTrue(TEXT("Still on the first timed lap"),Clock.Status(Time+.505,*Run).Contains(TEXT("Lap 1")));
     Clock.Finish(*Run,Time+.505);
     TestTrue(TEXT("Stopping short of an unvisited stripe isn't a cut"),Run->Laps.IsEmpty());
@@ -196,19 +202,19 @@ bool FPracticeSectorTest::RunTest(const FString& Parameters)
     // Straddle the start and a nearby stripe on the same turn. The
     // nearest point can briefly move behind the start after a true
     // crossing, or stay ahead of it while backing over the start.
-    const int32 Tip = Path.Keys.IndexOfByKey(66.);
+    const int32 Tip = Path.Keys.IndexOfByKey(double(Apex));
     if (!TestTrue(TEXT("Nor-Cal divider samples"),
-        Tip>=0 && Path.Keys.IsValidIndex(Tip+12) && Path.Keys[Tip+9]==66.75)) return false;
+        Tip>=0 && Path.Keys.IsValidIndex(Tip+12) && Path.Keys[Tip+9]==Apex+.75)) return false;
     for (bool Early : {true,false})
     {
-        S.LoopKey = Early ? 66.23 : 66.75;
-        S.SectorKeys = {Early ? 66.75 : 66.23};
+        S.LoopKey = Apex + (Early ? .12 : .80);
+        S.SectorKeys = {Apex + (Early ? .80 : .12)};
         const auto Pair = FTimingLoop::Resolve(S,Lane);
         if (!TestTrue(TEXT("Separate stripes at the divider"),Pair && !Pair->OverlapCount)) return false;
         Clock.Start(*Pair,Lane);
         Run = NewObject<UPracticeRun>();
         Run->Begin(NorCal,TEXT("Split next to the start"));
-        const int32 Start = Tip + (Early ? 2 : 8);
+        const int32 Start = Tip + (Early ? 1 : 9);
         Clock.Step({0.,Path.Points[Start],1000.},Track,*Run);
         Clock.Step({.02,Path.Points[Start+1],1000.},Track,*Run);
         Clock.Step({.27,Early ? A : B,500.},Track,*Run);
@@ -255,7 +261,7 @@ bool FNorCalTimingReplay::RunTest(const FString& Parameters)
         const auto Point = FVector2D(X,Y)*CmPerFoot-Layout.Room*.5;
         return Path.Points.IndexOfByPredicate([&](FVector2D P) { return P.Equals(Point,.01); });
     };
-    const int32 Left = Marker(4.1,18.45), Near = Marker(52,36);
+    const int32 Left = Marker(4.1,18.45), Near = Marker(52,38.7);
     if (!TestTrue(TEXT("Ordered Nor-Cal landmarks"), Left>0 && Near>Left)) return false;
     auto& S = Layout.Sketch;
     S.bTimingLoop = true;

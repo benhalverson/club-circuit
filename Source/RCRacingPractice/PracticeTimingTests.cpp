@@ -251,8 +251,9 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Brushing the divider preserves the lap"), Clock.LapStart == Started && Run->Laps.IsEmpty());
     TestTrue(TEXT("A divider crossing is a cut"), Track.CrossesRail(Floor(8.13,20),Floor(8.17,20)));
     TestTrue(TEXT("Wide exit around the green tip counts"), Track.OnCourse(Floor(13.10,38.53)));
-    TestTrue(TEXT("Touching the stand end wall counts"), Track.OnCourse(Floor(8.88,39.78)));
-    TestFalse(TEXT("Beyond the stand end wall invalidates"), Track.OnCourse(Floor(8.88,40.01)));
+    const FVector2D RoomFeet = NorCal.Room / CmPerFoot;
+    TestTrue(TEXT("Touching the stand end wall counts"), Track.OnCourse(Floor(8.88,RoomFeet.Y-.22)));
+    TestFalse(TEXT("Beyond the stand end wall invalidates"), Track.OnCourse(Floor(8.88,RoomFeet.Y+.01)));
     // Drive from the centerline to the white barrier and back. A contact
     // must neither discard a lap nor leave a stale Marshal anchor.
     auto Brush = [&](FVector2D Contact)
@@ -280,9 +281,9 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
     Brush(Floor(29.135,8.61));  // back straight divider, jump side
     Brush(Floor(45.41,11.5));   // central divider, left
     Brush(Floor(46.59,11.5));   // central divider, right
-    Brush(Floor(61.,28.48));    // right hairpin
-    Brush(Floor(83.74,16.04));  // curved rail
-    Brush(Floor(84.57,20.));    // right perimeter
+    Brush(Floor(62.16,28.48));  // freestanding chicane rail
+    Brush(Floor(72.65,24.75));  // rounded island nose
+    Brush(Floor(RoomFeet.X-.43,28.45)); // outside the hairpin
 
     // On the jump side of the back divider, the back straight briefly
     // becomes closer than the lane the car is actually driving.

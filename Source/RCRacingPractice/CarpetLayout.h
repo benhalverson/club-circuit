@@ -167,6 +167,8 @@ struct FCarpetLayout
 
     bool IsReadable() const;
     static FCarpetLayout Demo();
+    // Estimated from the photos with eight feet clear around the hairpin.
+    inline static const FVector2D NorCalRoomFeet{91, 43.5};
     static FCarpetLayout NorCalCCW();
     static FCarpetLayout DoublePractice();
 };

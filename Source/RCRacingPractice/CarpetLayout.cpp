@@ -211,7 +211,7 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     FCarpetLayout Layout;
     Layout.Id = FGuid::NewGuid();
     Layout.Name = TEXT("Nor-Cal Hobbies CCW");
-    Layout.Room = FVector2D(85, 40) * CmPerFoot;
+    Layout.Room = NorCalRoomFeet * CmPerFoot;
     Layout.Lane = 7.25 * CmPerFoot;
     Layout.Stand.EyeHeight = 342.5f;
     Layout.Stand.HorizontalFOV = 86;
@@ -219,8 +219,9 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
 
     // The photo sketch uses feet from the back left corner, +Y toward the stand.
     auto& S = Layout.Sketch;
+    double Width = Layout.Lane;
     auto Point = [&](FVector2D Feet) {
-        S.InsertCenter(S.Center.Num(), Feet * CmPerFoot - Layout.Room * .5, Layout.Lane);
+        S.InsertCenter(S.Center.Num(), Feet * CmPerFoot - Layout.Room * .5, Width);
     };
     auto Arc = [&](FVector2D Origin, double Radius, double From, double To, int32 Steps) {
         for (int32 I = 0; I <= Steps; ++I)
@@ -250,18 +251,28 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     Point({31.1, 28.68});
     Point({33.55, 29.9});
     Point({37.45, 34.12});
-    Point({40.5, 35.7});
-    Point({43.4, 36});
-    Point({52, 36});
-    Point({70.8, 36});
-    Arc({74.6, 29.6}, 6.4, 90, 0, 4);
-    Point({81, 27.55});
+    Point({41.2, 37.14});
+    Point({44.7, 38.7});
 
-    // Alternating right-side hairpins and the return to the back straight.
-    Arc({77.14, 24.15}, 3.86, 0, -180, 6);
-    Arc({69.35, 24.48}, 3.93, 0, 180, 6);
-    Arc({61.46, 24.17}, 3.96, 0, -180, 6);
-    Arc({53.65, 24.45}, 3.85, 0, 180, 6);
+    // Leave room for the edge splines to ease through the changes of
+    // direction while maintaining the 8 ft ROAR minimum through the chicane.
+    Width = 8.2 * CmPerFoot;
+    Point({48, 38.7});
+    Point({52, 38.7});
+    Point({71, 38.7});
+    Arc({75.56, 33.41}, 5.29, 90, 45, 3);
+    Arc({81.91, 28.45}, 4.57, 45, -130, 7);
+    // Exit diagonally between the single marker and the angled side of
+    // the island, then turn back around the short freestanding rail.
+    Arc({72.65, 23.18}, 5.56, 50, 158, 4);
+    Arc({62.75, 25.38}, 4.58, -22, -180, 5);
+    Point({57.45, 27.5});
+    Point({55.84, 29.05});
+    Width = Layout.Lane;
+    Point({53.68, 29.55});
+    Point({51.65, 28.8});
+    Point({50.29, 27.03});
+    Point({49.8, 24.85});
     Point({49.8, 20.8});
     Arc({54.92, 17.22}, 5.12, 180, 270, 4);
     Point({59.65, 12.1});
@@ -331,21 +342,32 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     Dot({24.3, 36.65});
     Dot({34.4, 38.1});
 
-    // Spine, near straight and alternating fingers of the right infield.
-    const auto Near = Bend(Run({46, 7.5}, 90, 24), 90, true);
+    // The front divider rounds into one diagonal ending at the hairpin marker.
+    const auto Spine = Run({46, Back.Y}, 90, 24);
+    const auto Shoulder = Bend(Spine, 90, true, EBarrierKind::Bend45);
+    const auto Near = Bend(Bend(Shoulder, 45, false, EBarrierKind::Bend45), 90, true);
     const auto Exit = Bend(Run(Near, 0, 28), 0, true, EBarrierKind::Bend45);
-    Dot({47.2, 31.7});
+    Dot({Near.X + .25, Near.Y - .8});
+    Dot(Run(Exit, -45, 8));
+
     const auto Top = Bend({53.65, 17.15}, -90, false);
-    const auto End = Run(Top, 0, 28);
-    Bend(Bend(End, 0, false), 90, true);
+    Run(Run(Top, 0, 28), -7.5, 8);
     Dot(Run({53.65, 17.15}, 90, 8));
     Dot({54.9, 16.9});
-    Dot(Run({61.46, Near.Y}, -90, 8));
-    Dot(Run({69.35, Top.Y}, 90, 8));
-    Dot(Run(Run(Exit, -68.5, 4), -90, 4));
-    Dot({68.65, 16.9});
-    Dot({70.05, 16.9});
-    Dot({60.8, 31.8});
+
+    // Two equal sides meet the long divider with a rounded nose facing
+    // the stand. Keep all three markers inside the island.
+    const FVector2D Base(68.68, Top.Y);
+    const auto Nose = Run(Base, 67.5, 8);
+    const auto FarBase = Run(Bend(Nose, 67.5, true, EBarrierKind::Bend135), -67.5, 8);
+    // Set the dots back far enough to see over the rail from the stand.
+    Dot(Base + FVector2D(1.65, 1));
+    Dot(FarBase + FVector2D(-1.65, 1));
+    Dot({(Base.X + FarBase.X) * .5, Nose.Y - 1});
+
+    const FVector2D ShortRail(62.75, 27.75);
+    Dot(ShortRail);
+    Dot(Run(ShortRail, 90, 4));
 
     // Lip, direction and lip-to-crest gap follow the CCW racing line.
     auto Double = [&](FVector2D Lip, double Yaw, double Gap, double RunUp) -> FJumpProfile& {

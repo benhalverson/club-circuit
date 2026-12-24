@@ -1,6 +1,6 @@
 """Windows PIE containment and barrier persistence check. Run with -CarpetTest.
 
--CarpetBarrierReopen verifies a prior launch's saved barrier fixture.
+-CarpetBarrierReopen drives the saved chicane and verifies the barrier fixture.
 """
 import hashlib
 import math
@@ -45,11 +45,11 @@ pieces = [(Kind.EIGHT_FEET, 0, -126.92, 0, False), (Kind.EIGHT_FEET, 0, 126.92, 
           (Kind.BEND_90, -550, 120, 27, True)]
 
 
-def saved_fixture():
+def saved_fixture(prefix="Barrier fixture "):
     slots = [game.load_game_from_slot(f"CarpetTest_{i}", 0) for i in range(2)]
     library = max((s for s in slots if s), key=lambda s: s.get_editor_property("revision"))
     return next(x for x in reversed(list(library.get_editor_property("layouts")))
-                if x.get_editor_property("name").startswith("Barrier fixture "))
+                if x.get_editor_property("name").startswith(prefix))
 
 
 def identities(layout):
@@ -87,8 +87,11 @@ def watch(pawn, tool):
             hits.append((other_component.get_name(), instance, round(point.x, 2), round(point.y, 2)))
 
     pawn.mesh.set_notify_rigid_body_collision(True)
-    pawn.mesh.on_component_hit.add_callable(on_hit)
-    return hits
+    # Keep the delegate wrapper alive for the entire drive. Otherwise Unreal
+    # can collect the Python callback proxy between frames and hide a hit.
+    listener = pawn.mesh.on_component_hit
+    listener.add_callable(on_hit)
+    return hits, listener
 
 
 def hairpin(world, tool):
@@ -101,7 +104,7 @@ def hairpin(world, tool):
         tool.place_start(ue.Vector2D(650, -450), 0)
         assert tool.drive()
         pawn = game.get_player_pawn(world, 0)
-        hits = watch(pawn, tool)
+        hits, _listener = watch(pawn, tool)
         yield from frames(60)
         turning = False
         exiting = False
@@ -151,6 +154,15 @@ def release_controls():
         command(f"Input.-key {key}")
 
 
+def floor(x, y):
+    """Nor-Cal feet from the back left to Unreal centimeters from room center."""
+    return ue.Vector2D((x - 45.5) * 30.48, (y - 21.75) * 30.48)
+
+
+def feet(p):
+    return p.x / 30.48 + 45.5, p.y / 30.48 + 21.75
+
+
 def left_hairpin(world, tool, high, keyboard=False):
     # Feet from the back left of the flat floor. Negative X is up the wall.
     if high:
@@ -160,11 +172,11 @@ def left_hairpin(world, tool, high, keyboard=False):
         line = [(13, 4), (10, 4), (7, 5), (5, 7), (4, 11), (4, 16),
                 (4, 21), (4, 26), (4, 31), (4.8, 34), (6, 35.5)]
     line += [(8.15, 36), (10.5, 35.3), (12, 33), (12.2, 29), (12.2, 24), (12.2, 18), (12.2, 15)]
-    tool.place_start(ue.Vector2D((22-42.5)*30.48, (4-20)*30.48), 180)
+    tool.place_start(floor(22, 4), 180)
     assert tool.drive()
     pawn = game.get_player_pawn(world, 0)
     drive = pawn.get_component_by_class(ue.BuggyDrive)
-    hits = watch(pawn, tool)
+    hits, _listener = watch(pawn, tool)
     current = 0.
     yield from frames(60)
     drive.consume_jump_steps()
@@ -176,13 +188,13 @@ def left_hairpin(world, tool, high, keyboard=False):
     for _ in range(1000):
         yield
         p = pawn.get_actor_location()
-        x, y = p.x / 30.48 + 42.5, p.y / 30.48 + 20
+        x, y = feet(p)
         for step in drive.consume_jump_steps():
             current = step.steering
             if not high:
                 assert abs(step.position.z) < 2, step
             # Require a four-tire climb beyond the old 26.6 ft wall end.
-            if step.contacts == 15 and step.position.y > (27-20)*30.48:
+            if step.contacts == 15 and feet(step.position)[1] > 27:
                 height = max(height, step.position.z)
         if not captured and y >= 30:
             command("Shot ShowUI")
@@ -205,57 +217,92 @@ def left_hairpin(world, tool, high, keyboard=False):
     yield from frames(5)
 
 
-def right_hairpins(world, tool, keyboard):
-    # Four alternating divider tips in the unmodified CCW preset.
-    line = [(81, 26)]
-    gates = []
-    for x, y, radius, side in [(77.14, 24.15, 3.86, -1), (69.35, 24.48, 3.93, 1),
-                               (61.46, 24.17, 3.96, -1), (53.65, 24.45, 3.85, 1)]:
-        gates.append((x, y + side*radius))
-        for n in range(7):
-            a = side * math.pi * n/6
-            line.append((x + radius*math.cos(a), y + radius*math.sin(a)))
-    line += [(49.8, 20.8), (49.8, 17.22)]
-    tool.place_start(ue.Vector2D((81-42.5)*30.48, (30-20)*30.48), -90)
+def right_chicane(world, tool, keyboard, capture=False):
+    # Drive an independent line from the front straight to the double.
+    line = [(68, 38.7), (74, 38.7), (77, 38.3), (79, 37), (82, 34), (85, 31),
+            (86.4, 28.5), (86, 26.5), (84, 24.5), (81, 23.8), (79, 25),
+            (76, 27.7), (73, 29), (70, 28.3), (68, 26), (66.5, 23),
+            (65, 21.5), (62.7, 20.7), (60, 21.5), (58.5, 23.5), (58, 26),
+            (56.5, 28.6), (53.7, 29.6), (51, 28.5), (49.8, 25), (49.8, 21),
+            (49.8, 17), (50.7, 14.3), (53, 12.5), (56, 12.1), (59, 12.1)]
+    # Pass outside the single marker, through the diagonal opening, around
+    # the island nose, above the short rail and beyond the last divider.
+    gates = [(75, 38.7), (86, 28.5), (81.5, 24), (77.5, 26.3), (72.6, 28.8),
+             (67.5, 25.5), (62.8, 21), (58, 25.5), (53.7, 29.4), (49.8, 20)]
+    tool.place_start(floor(62, 38.7), 0)
     assert tool.drive()
     pawn = game.get_player_pawn(world, 0)
     drive = pawn.get_component_by_class(ue.BuggyDrive)
-    hits = watch(pawn, tool)
+    hits, _listener = watch(pawn, tool)
     yield from frames(60)
     index = passed = 0
     current = 0.
-    for _ in range(900):
+    for _ in range(1500):
         yield
-        p = pawn.get_actor_location()
-        x, y = p.x/30.48 + 42.5, p.y/30.48 + 20
+        x, y = feet(pawn.get_actor_location())
         for step in drive.consume_jump_steps():
             current = step.steering
             assert abs(step.position.z) < 2, step
         if passed < len(gates) and math.dist((x, y), gates[passed]) < 2:
             passed += 1
-        if hits or (passed == 4 and y < 20 and abs(x - 49.8) < 2):
+            if capture and passed in (2, 4, 6):
+                command("Shot")
+        if hits or (passed == len(gates) and x >= 55):
             break
         while index < len(line)-1 and math.dist((x, y), line[index]) < 3.5:
             index += 1
         follow_line(pawn, x, y, line[index], 165, keyboard, current)
     release_controls()
-    ue.log(f"NORCAL right keyboard={keyboard} gates={passed} exit={x:.2f},{y:.2f} hits={hits[:3]}")
-    assert not hits and passed == 4 and y < 20 and abs(x - 49.8) < 2
-    assert abs(pawn.get_actor_rotation().yaw + 90) < 30
+    ue.log(f"NORCAL chicane keyboard={keyboard} gates={passed} exit={x:.2f},{y:.2f} hits={hits[:3]}")
+    assert not hits and passed == len(gates) and x >= 55 and abs(y - 12.1) < 1.5
+    assert abs(pawn.get_actor_rotation().yaw) < 25
     tool.return_to_editor()
     yield from frames(5)
+    tool.undo()
+
+
+def brush_island(world, tool, rails):
+    # Approach the island's left rail at a shallow angle, clear of all dots.
+    tool.place_start(floor(69.75, 25.75), -90)
+    assert tool.drive()
+    pawn = game.get_player_pawn(world, 0)
+    hits, _listener = watch(pawn, tool)
+    yield from frames(60)
+    command("Input.+key W")
+    for _ in range(120):
+        yield
+        if hits:
+            break
+    command("Input.-key W")
+    assert hits and hits[0][0] == "Track rails", hits
+    _, index, x, y = hits[0]
+    assert 0 <= index < rails.get_instance_count(), hits[0]
+    rail = rails.get_instance_transform(index, world_space=True)
+    assert math.dist(feet(rail.translation), (70.21, 19.86)) < .1, hits[0]
+    # The collision point must lie on the visible face of the 10 cm rail.
+    impact = rail.inverse_transform_location(ue.Vector(x, y, 0))
+    assert abs(impact.x) < 50 and abs(impact.y - 50) < 10, (hits[0], impact)
+    ue.log(f"NORCAL island brush {hits[0]} local={impact}")
+    tool.return_to_editor()
+    yield from frames(5)
+    tool.undo()
 
 
 def nor_cal(world, tool):
     tool.load_nor_cal_ccw()
     assert tool.can_drive()
-    assert tool.save_layout("Nor-Cal practice copy") and tool.open_layout(tool.layout_id())
     components = {c.get_name(): c for c in tool.get_components_by_class(ue.InstancedStaticMeshComponent)}
     assert components["Track dots"].get_instance_count() == 22
     assert components["Track rails"].get_instance_count() > 70
     yield from frames(20)
     command("Shot ShowUI")
     yield from frames(12)
+    yield from right_chicane(world, tool, False, capture=True)
+    yield from brush_island(world, tool, components["Track rails"])
+    assert tool.save_layout("Nor-Cal practice copy")
+    saved = tool.layout_id()
+    tool.load_demo()
+    assert tool.open_layout(saved) and tool.can_drive()
     assert tool.drive()
     yield from frames(60)
     command("Shot ShowUI")
@@ -278,10 +325,10 @@ def nor_cal(world, tool):
         tool.return_to_editor()
     for keyboard in (False, True):
         yield from left_hairpin(world, tool, False, keyboard)
-        yield from right_hairpins(world, tool, keyboard)
+        yield from right_chicane(world, tool, keyboard)
     yield from left_hairpin(world, tool, True)
     # The far right stays flat too.
-    tool.place_start(ue.Vector2D((73-42.5)*30.48, (2-20)*30.48), 0)
+    tool.place_start(floor(73, 2), 0)
     assert tool.drive()
     yield from frames(60)
     drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)
@@ -292,7 +339,7 @@ def nor_cal(world, tool):
         yield
         for step in drive.consume_jump_steps():
             assert abs(step.position.z) < 2 and step.contacts == 15, step
-            reached = step.position.x >= (80-42.5)*30.48
+            reached = feet(step.position)[0] >= 80
         if reached:
             break
     command("Input.-key W")
@@ -309,7 +356,7 @@ def nor_cal(world, tool):
     assert tool.save_layout("") and tool.open_layout(tool.layout_id())
     assert tool.drive()
     pawn = game.get_player_pawn(world, 0)
-    hits = watch(pawn, tool)
+    hits, _listener = watch(pawn, tool)
     yield from frames(60)
     start = pawn.get_actor_location()
     command("Input.+key W")
@@ -352,6 +399,11 @@ def check():
             ue.log(f"BARRIER perimeter yaw={yaw} peak={peak:.1f} cm/s contained")
             tool.return_to_editor()
         fixture(tool)
+    else:
+        # Reopen the actual copy from disk without loading the built-in preset.
+        saved = saved_fixture("Nor-Cal practice copy")
+        assert tool.open_layout(saved.get_editor_property("id")) and tool.can_drive()
+        yield from right_chicane(world, tool, False)
     layout = saved_fixture()
     assert identities(layout) == layout.get_editor_property("name")
     assert tool.open_layout(layout.get_editor_property("id"))
@@ -379,7 +431,7 @@ def check():
         tool.place_start(ue.Vector2D(*start), yaw)
         assert tool.drive(), label
         pawn = game.get_player_pawn(world, 0)
-        hits = watch(pawn, tool)
+        hits, _listener = watch(pawn, tool)
         yield from frames(60)
         command("Input.+key W")
         yield from frames(120)

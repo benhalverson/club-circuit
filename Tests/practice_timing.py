@@ -34,7 +34,7 @@ def check():
 
     # Feet from the back-left corner. The stock start is at (64, 4) facing left.
     def back_straight(x):
-        return ue.Vector2D((x-42.5)*30.48, (4-20)*30.48)
+        return ue.Vector2D((x-45.5)*30.48, (4-21.75)*30.48)
 
     assert not tool.has_timing_loop()
     assert tool.place_sector_line(back_straight(52)) == -1
