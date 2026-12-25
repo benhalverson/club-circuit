@@ -43,9 +43,10 @@ After stopping Play and closing the editor, `git status --short` was empty. Reop
 
 Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The blank floor measures 85 × 40 ft. Choose **New** for a named room with custom dimensions. The **Open** menu includes three built-in tracks. Each opens as a fresh editable copy. Use **Save As** to give your version a distinct name.
 
-- **Preset · Nor-Cal Hobbies CCW** uses an estimated 91 × 43.5 ft floor. Open a fresh preset to see the revised hairpin and chicane. Saved copies keep their original dimensions, sketches and barriers.
-  Start leftward on the back straight. Stay on the flat lane or ride the left wall, then turn around the green divider tip at 33 ft. The wall ride spans the left edge with an estimated 3.25 ft rise and rounded ends. The left infield has a double followed by a smaller return double.
-  Follow the front straight past the stand, round the single green marker and exit diagonally toward the triangular island. Pass between its rounded nose and the short rail, then line up for the third double. The revised section allows at least 8 ft through the hairpin and chicane ([ROAR §5.3.2](https://www.roarracing.com/downloads/ROAR_Rule_Book.pdf#page=52)). Select any double in **Jumps** and choose **Test jump** to drive its saved approach.
+- **Preset · Nor-Cal Hobbies CCW** uses an estimated 91 × 43.5 ft floor. Open a fresh preset for the six jump sections. Existing saved copies keep their layouts.
+  Start leftward on the back straight. Stay on the flat lane or ride the left wall, then turn around the green divider tip at 33 ft. The wall ride spans the left edge with an estimated 3.25 ft rise and rounded ends.
+  Climb the short entry after the hairpin, turn right on the tabletop and descend toward the outbound double. The smaller return double lands on a low speed bump. On the front straight, cross the white-taped drop first and the red-faced drop second. Round the single green marker, exit diagonally toward the triangular island and pass between its rounded nose and the short rail to line up for the far-right double.
+  The right hairpin and chicane allow at least 8 ft ([ROAR §5.3.2](https://www.roarracing.com/downloads/ROAR_Rule_Book.pdf#page=52)). Choose **Jumps**, select any section and choose **Test jump** to drive its saved approach.
 - **Demo · Carpet club** has tight hairpins and two right-angle corners.
 - **Demo · Double practice** has a straight lane, one double and a saved approach 5 m behind the takeoff lip.
 
@@ -58,13 +59,42 @@ Open **Content → ClubCircuit → Lvl_Carpet_Editor** and press **Play**. The b
 - Choose **Start pose**, then click and drag in the direction the buggy should face. **Drive** works on an unfinished section too. Use the Nor-Cal controls below, including **F2** and **Tab**. Press **E** or click **Return to editor** to continue editing.
 - **Ctrl+Z** and **Ctrl+Y** undo and redo edits. **Ctrl+S** saves even an invalid draft. **Save As** gives a copy its own identity and stand settings. Save before stopping Play. Local layouts use two alternating generations in `Saved/SaveGames/CarpetLayouts_*.sav`.
 
-### Shape and practice a double
+### Shape and practice a jump
 
-Choose **Jumps**. Click at the takeoff lip, drag to move, and enter **Yaw** in degrees. The arrow points toward the landing. **Attach / detach** snaps the lip to the centerline and makes the angle relative to the direction of travel. Drag an attached jump along the line. Detaching keeps its current position. **Duplicate** makes a free copy with its own ID.
+Choose **Jumps** and select **Double**, **Drop-off** or **Corner tabletop**. For a corner, start with **90° left** or **90° right**. Click at the lip or the entry to the deck. Drag the assembly to move it and enter **Yaw** in degrees. **Attach / detach** snaps the anchor to the centerline and makes the angle relative to the direction of travel. Drag the attached jump along the line. Detaching keeps its pose. **Duplicate** makes a free copy with a new ID and its own attached pieces.
 
-Double-click a jump to edit its profile. Drag a yellow point or enter a dimension in feet or inches. The inside slopes use average angles, with eased transitions at carpet level. **Apply** makes one undoable change. **Cancel** discards the draft. Red outlines mark conflicts. A jump may extend past the lane paint. Keep the ramps clear of barriers, the floor perimeter and other doubles.
+Double-click the jump or choose **Profile**. The graph uses the same scale horizontally and vertically. Drag a yellow handle or enter exact dimensions in feet and inches. **Apply** commits one undoable change. **Cancel** or **Esc** discards the draft.
 
-Select **Set approach** and drag from the desired buggy position toward the jump. **Test jump** starts a manual run. Press **T** to retry with a fresh buggy, **E** to edit, **Tab** to switch views or **F2** to adjust the stand. The approach moves with the lip. Changing the profile preserves the approach. **Drive** uses the independent start pose. Version 3 saves include jumps and still open version 1 and 2 layouts.
+**Width mode → Fill to rails** extends the carpet and wheel collision to the inside faces of nearby dividers and perimeter walls. This is on for all six jumps in a fresh Nor-Cal preset. The entered widths are minimums. Each side follows the rails independently, and the editor reports the finished entry and exit widths. A rail crossing the minimum width still blocks driving. On a 90° tabletop, match the entry width to the deck width. The top of the exit meets the full deck edge even when you lengthen the deck. **Fixed** keeps the exact widths. Existing saved jumps start in their saved mode, with older versions defaulting to **Fixed**.
+
+- **Double** keeps independent takeoff and landing slopes. Choose **Ramp** for a conventional landing or **Bump** for a rounded crown. **Front slope** is the average angle up to the crown. **Landing length** measures from the crown to the far toe. Adjust **Landing curve** to change the shoulders.
+- **Drop-off** rises to a vertical face above flat carpet. The displayed incline uses rise and horizontal run. A curve of 0% gives a straight wedge. Higher values ease the approach at both ends. Choose a dark or red face.
+- **Corner tabletop** unfolds the driving path into a side profile next to a plan view. Set the turn from 30° to 150° or drag the exit in plan. Entry and exit lengths, widths and curves are independent. The entry fits the deck width and the exit fits its length. The deck is level. Drag the white rail ends to change the inset, start and extension onto the deck, or switch **Inside rail** off.
+
+Place a rail or green dot fully on a ramp or deck to attach it. Its position follows changes to that surface and its real size stays fixed. Drag it onto clear carpet to detach it. Deleting the jump removes its attached pieces. Red outlines identify unsupported pieces and intersections. Extending beyond lane paint is a warning. Keep jumps inside the carpet and clear of one another and floor barriers.
+
+Select **Set approach** and drag from the desired buggy position toward the jump. **Test jump** starts a manual run. Press **T** for a fresh buggy at that pose, **E** to edit, **Tab** to switch views or **F2** to adjust the stand. The approach moves with the assembly. **Drive** uses the independent start pose. Version 7 opens versions 1–6. Older jumps load as ordinary doubles. Opening a layout leaves its saved copy unchanged.
+
+#### Nor-Cal reference dimensions
+
+The photos, 4 ft and 8 ft rails and available approach clearances give working estimates. Each jump can be edited separately. All three doubles keep their original takeoff profiles, start positions and headings.
+
+| CCW order | Section | Fresh preset |
+|---|---|---|
+| 1 | Right tabletop | 90° right, 7 in high. The 2.8 ft entry and deck share an 8.05 ft width, including the white rail that continues up the ramp from the straight. The 2.5 ft exit widens to 7.67 ft. |
+| 2 | Outbound double | Starts on the level deck at the original position and heading. Widens from 7.70 to 8.54 ft, 7 ft peak gap, ramp landing |
+| 3 | Return double | 7.43 ft wide, 4.5 ft peak gap, 6 ft long speed bump with a 4.5 in crown just above the 10 cm boundary |
+| 4 | White-taped drop | 8.94 ft at the lip, 4.75 ft run, 4.5 in rise, 4.51° |
+| 5 | Red-faced drop | 8.94 ft wide, 4.5 ft run, 4.75 in rise, 5.03° |
+| 6 | Far-right double | 7.82 ft wide, 7 ft peak gap, ramp landing |
+
+Use the [Windows carpet checks](#windows-carpet-checks) below with `Tests/jump_sections.py`. Run once for save and reopen, then add `-JumpSectionsReopen` on the next launch. Use `-JumpPreset` to test the original approaches without writing a layout. Add `-JumpLegacy` only in a test directory with a version 6 `Nor-Cal practice copy` from the old barrier test. Look for `JUMP SECTIONS PASSED`. Checks include collision traces, a clean corner and a deliberate cut, the return landing, both drops, raised pieces and **T** retries for all six starts.
+
+Add `-JumpEdges` to drive the buggy along the outside of the corner tabletop and close to both boundaries of each straight. The test also checks the finished collision against the actual rail faces and restores the original approaches.
+
+Run `Tests/jump_views.py` with the same offscreen PIE options to refresh `Saved/Jump62`. Open the [local photo comparison](Tests/jump_gallery.html) in a browser. It reads the original JPEGs from `../norcal images/iCloud Photos` relative to the project. The first view pairs IMG_4794 with the tabletop approach. Choose **Overhead** to check the rail alignment, **Return double → Boundary** for the low bump or **Both drops** for their spacing on the front straight.
+
+For a separate readability check, run the same script with `-JumpMenus -FlyskyFixture`. It clicks **Open**, checks layout names, jump controls and simulated Flysky calibration in both docked and immersive Play, and saves screenshots in `Saved/Jump62`. Look for `JUMP MENUS PASSED`.
 
 ### Airborne calibration and repeatability
 
@@ -137,7 +167,7 @@ Select-String .\Saved\Logs\RCRacingPractice.log -Pattern "CARPET RESTART|DRIVER 
 
 Open **Content → ClubCircuit → Lvl_B74_NorCal_Test**, press **Play**, and focus the viewport. Use **W** for throttle, **S** for brake and **A/D** for steering. Stop and press Play again to repeat from the starting line. The carpet fixture has a 10 m straight with meter marks, an orange brake marker at 7 m, and a 90° right turn with a 2 m centerline radius. The lane is 8 ft (2.4384 m) wide.
 
-The B74.2 starts each drive in **Forward** on both carpet levels. Holding **S** brakes through the stop. Press **R** to select **Reverse**, then use **S** to back up and **W** to brake. Press **R** again for **Forward**. The setup panel shows the selected direction in both camera views.
+Hold **S**, Xbox **LT**, or the radio brake to slow down. Keeping it held after stopping keeps the brakes on. To reverse, return to neutral, then press and hold the brake again. If the buggy is already stopped, a single press and hold backs it up. Use **W**, Xbox **RT**, or the radio throttle to drive forward.
 
 Tap **A/D** or **Left/Right** for corrections and hold for tight turns. Keyboard steering builds more gradually at speed. The Xbox left stick controls steering proportionally. Both inputs return smoothly to center.
 
@@ -304,7 +334,7 @@ The level spawns `BP_B74_NorCal`, the local setup for the Team Powers 17.5T at 3
 
 A fresh local checkout passed in UE 5.9.0 on Windows 11 on December 12, 2026. The test sent W/A/S/D through Enhanced Input. All four wheel traces contacted the carpet at rest. The measured contact patches gave a 283.0 mm wheelbase and 234.3 / 208.6 mm front / rear spacing.
 
-- Before the manual reverse selector was added, the buggy advanced 72 cm coasting and 29 cm under brake over 0.32 s from similar entry speeds (1.93 m/s coasting and 1.83 m/s braking).
+- The buggy advanced 72 cm coasting and 29 cm under brake over 0.32 s from similar entry speeds (1.93 m/s coasting and 1.83 m/s braking).
 - A and D changed heading by −46° and +46° in separate passes. An automated drive completed the 10 m straight and the right turn, with a maximum centerline error of 24 cm.
 - The project uses physics substeps and Chaos force-based suspension. The default constraint solver launched the 1.62 kg buggy at rest. The original template map also opened, spawned its sports car, accelerated and braked with the new solver settings. The checkout was clean after the editor closed.
 
@@ -314,7 +344,7 @@ The driver tried the adjustable stand and reported no issues during the initial 
 
 With `$editor` set to the full path to UnrealEditor.exe, run these checks from a built checkout.
 
-- `buggy_rest` checks braking at 24, 30, 60 and 120 fps, both camera views, holding S at rest and changing direction with R.
+- `buggy_rest` checks braking at 24, 30, 60 and 120 fps, both camera views and holding the brake through a stop.
 - `chase_rest` checks for body roll and wheel bounce after braking through a turn, including movement on screen once the chase camera settles.
 - `keyboard_steering` replays short A/D taps, compares D with Right at speed and checks the handoff to analog steering.
 - `b74_steering` measures raw keys and stick, mapped and physics inputs, both front wheel angles, skeletal and visible wheel and hub angles, release, and matched turning circles at 30, 60 and 120 fps. Add `-SteeringCapture` to the offscreen launch for rear and overhead views of both directions in `Saved/B74Steering`. The scripted inputs exercise Enhanced Input. Confirm stick centering and feel with a physical controller.
@@ -360,10 +390,11 @@ pieces, or try **Connect joints** to adjust both runs. Open runs can have free
 ends. Each closed run must join all the way around.
 
 **Apply / replace rails** becomes available when all conflicts are resolved.
-Undo and redo stay within the preview until you apply or cancel. Applying keeps
-green dots and can be undone in one step. If the catalog cannot fit, choose
-**Cancel preview**, adjust the edges and fit again. Save and Drive are disabled
-during preview. Drive also requires a clear start and all barriers on the floor.
+Undo and redo stay within the preview until you apply or cancel. Applying replaces
+floor rails and preserves mounted rails and all green dots. Undo restores the
+prior fit in one step. If the catalog cannot fit, choose **Cancel preview**,
+adjust the edges and fit again. Save and Drive are disabled during preview.
+Drive also requires a clear start and supported barriers inside the room.
 
 Rail cross sections (10 cm), bend radius (30 cm), and dots (30 cm diameter, 3 cm
 height) are provisional simulation dimensions, not verified CRC measurements.

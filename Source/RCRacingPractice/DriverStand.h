@@ -57,7 +57,6 @@ private:
     void ChangePawn(APawn* Pawn);
     void Track(const FVector& Chassis, float DeltaSeconds);
     void ToggleView();
-    void ToggleReverse();
     void ToggleSettings();
     void ApplyPosition();
     void ResetSettings();

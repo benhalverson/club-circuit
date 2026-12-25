@@ -28,7 +28,9 @@ Only a fresh press after radio activation triggers a recovery. Retry works in se
 
 Use a simulator profile with full intended travel, centered trim and linear response. Skip calibration if the saved ranges are correct. Press **C**, then **Enter** once at each position. Release both, turn fully left, turn fully right, center and pull full throttle, push full brake, then release both to save. Move only the requested control. Direction and travel come from these samples. The trigger may use one bidirectional axis or separate axes.
 
-**Press U to drive.** Connecting, restarting and saving calibration leave keyboard/Xbox in control. Release both the radio and local controls, including the handbrake, for 100 ms. Until then local steering and braking remain available. Switching devices or models, disconnecting or losing USB acquisition returns control to local inputs. Press **U** again to reactivate. **R** still changes direction.
+**Press U to drive.** Connecting, restarting and saving calibration leave keyboard/Xbox in control. Release both the radio and local controls, including the handbrake, for 100 ms. Until then local steering and braking remain available. Switching devices or models, disconnecting or losing USB acquisition returns control to local inputs. Press **U** again to reactivate.
+
+Push the trigger to brake. Hold it through the stop to stay stopped. To back up, let the trigger return to neutral and push it again. From rest, push and hold once. Pull the trigger to drive forward.
 
 Press **K** to compare shaft and wheel motion. With the real car off and a simulator profile selected, note the current steering dual rate (D/R). Compare full left and right at 100% and 50% steering D/R. Leave both steering endpoints (EPA) unchanged and do not recalibrate between tests. Check for a smaller steering command and less lock at 50%, then restore the original D/R. Try expo at a fixed partial position and lower each trigger endpoint separately. The radio path skips local EPA, steering ramps and the engine’s additional throttle squaring. Both control paths share the [mechanical steering limits](Steering.md).
 

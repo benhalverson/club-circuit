@@ -63,43 +63,10 @@ def drive_and_stop(pawn, fps, hold, failures):
     if hold:
         for _ in range(fps):
             yield
-            if movement.get_forward_speed() < -1 or movement.get_current_gear() < 0:
-                failures.append(f"S engaged reverse while braking at {fps} fps")
+            if movement.get_forward_speed() < -1:
+                failures.append(f"Buggy rolled backwards while braking at {fps} fps")
                 break
     command("Input.-key S")
-
-
-def check_reverse(pawn, fps):
-    movement = pawn.vehicle_movement_component
-    # Braking a second time from rest must never select reverse.
-    command("Input.+key S")
-    yield from frames(fps // 2)
-    command("Input.-key S")
-    assert abs(movement.get_forward_speed()) < 1 and movement.get_current_gear() >= 0
-    yield from frames(5)
-    command("Input.+key R")
-    yield from frames(5)
-    command("Input.-key R")
-    yield from frames(5)
-    assert abs(movement.get_forward_speed()) < 1
-    command("Input.+key S")
-    yield from frames(fps // 4)
-    command("Input.-key S")
-    reverse_speed = movement.get_forward_speed()
-    assert reverse_speed < -30 and movement.get_current_gear() == -1, reverse_speed
-    command("Input.+key W")
-    yield from frames(fps)
-    command("Input.-key W")
-    assert abs(movement.get_forward_speed()) < 1
-    command("Input.+key R")
-    yield from frames(5)
-    command("Input.-key R")
-    yield from frames(5)
-    command("Input.+key W")
-    yield from frames(fps // 4)
-    command("Input.-key W")
-    assert movement.get_forward_speed() > 30 and movement.get_current_gear() == 1
-    ue.log(f"B74 REST reverse {reverse_speed:.1f} cm/s, W stopped, forward restored")
 
 
 def check():
@@ -137,8 +104,6 @@ def check():
             yield from drive_and_stop(pawn, fps, hold, failures)
             label = f"{level} {'hold' if hold else 'release'} {'chase' if chase else 'stand'}"
             yield from measure(pawn, label, fps, failures)
-            if hold:
-                yield from check_reverse(pawn, fps)
             assert abs(game.get_world_delta_seconds(world) - 1/fps) < .0001
             levels.editor_request_end_play()
             while levels.is_in_play_in_editor():

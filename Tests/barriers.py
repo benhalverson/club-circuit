@@ -237,12 +237,22 @@ def right_chicane(world, tool, keyboard, capture=False):
     yield from frames(60)
     index = passed = 0
     current = 0.
+    climbed = False
     for _ in range(1500):
         yield
         x, y = feet(pawn.get_actor_location())
         for step in drive.consume_jump_steps():
             current = step.steering
-            assert abs(step.position.z) < 2, step
+            sx, sy = feet(step.position)
+            # The straight now climbs the red drop before gate one. Check the
+            # wedge separately and require a flat run through all ten gates.
+            if sy > 36 and 63.25 <= sx < 67.25:
+                assert abs(step.position.z - (sx-63.25)*4.75*2.54/4.5) < 2, step
+                climbed |= step.position.z > 9
+            elif sy > 36 and 67.25 <= sx < 70:
+                assert -2 < step.position.z < 16, step
+            else:
+                assert abs(step.position.z) < 2, step
         if passed < len(gates) and math.dist((x, y), gates[passed]) < 2:
             passed += 1
             if capture and passed in (2, 4, 6):
@@ -251,10 +261,13 @@ def right_chicane(world, tool, keyboard, capture=False):
             break
         while index < len(line)-1 and math.dist((x, y), line[index]) < 3.5:
             index += 1
-        follow_line(pawn, x, y, line[index], 165, keyboard, current)
+        # Carry the buggy over the exposed red edge, then coast back down to
+        # the original chicane speed well before the first turn.
+        speed = 245 if y > 36 and x < 68.5 else 165
+        follow_line(pawn, x, y, line[index], speed, keyboard, current)
     release_controls()
     ue.log(f"NORCAL chicane keyboard={keyboard} gates={passed} exit={x:.2f},{y:.2f} hits={hits[:3]}")
-    assert not hits and passed == len(gates) and x >= 55 and abs(y - 12.1) < 1.5
+    assert climbed and not hits and passed == len(gates) and x >= 55 and abs(y - 12.1) < 1.5
     assert abs(pawn.get_actor_rotation().yaw) < 25
     tool.return_to_editor()
     yield from frames(5)
@@ -292,7 +305,7 @@ def nor_cal(world, tool):
     tool.load_nor_cal_ccw()
     assert tool.can_drive()
     components = {c.get_name(): c for c in tool.get_components_by_class(ue.InstancedStaticMeshComponent)}
-    assert components["Track dots"].get_instance_count() == 22
+    assert components["Track dots"].get_instance_count() == 21
     assert components["Track rails"].get_instance_count() > 70
     yield from frames(20)
     command("Shot ShowUI")
@@ -308,7 +321,7 @@ def nor_cal(world, tool):
     command("Shot ShowUI")
     yield from frames(12)
     tool.return_to_editor()
-    for index in range(3):
+    for index in (1, 2, 5):  # Outbound, return, far-right doubles in CCW order.
         assert tool.test_jump(index), index
         yield from frames(60)
         drive = game.get_player_pawn(world, 0).get_component_by_class(ue.BuggyDrive)

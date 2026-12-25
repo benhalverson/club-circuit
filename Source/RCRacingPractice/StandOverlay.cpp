@@ -1,8 +1,12 @@
 #include "StandOverlay.h"
 #include "DrivingHelp.h"
 #include "PracticeHelp.h"
+#include "PracticeUI.h"
+#include "FlyskyRadio.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Layout/SWrapBox.h"
 #include "BuggyDrive.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
@@ -43,36 +47,43 @@ void SStandOverlay::Construct(const FArguments& Args)
     Section(TEXT("STEERING SETUP"),DrivingHelp::Steering);
     Section(TEXT("FLYSKY RADIO"),DrivingHelp::RadioKeys());
     Section(TEXT("CALIBRATION"),DrivingHelp::CalibrationGuide());
+    auto RadioField = [this](FString FFlyskyPanelText::* Field) {
+        return TAttribute<FText>::CreateLambda([this, Field] {
+            if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return FText();
+            return FText::FromString((Stand->DriveControls->RadioDisplay().*Field).TrimEnd());
+        });
+    };
+    auto RadioScale = [this] { return PracticeUI::ControlScale(GetCachedGeometry(), 730); };
     ChildSlot
     [
         SNew(SOverlay)
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(12)
         [
-            SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Background).Padding(FMargin(11, 7))
-            .Visibility(EVisibility::HitTestInvisible)
+            SNew(SDPIScaler).DPIScale_Lambda([this] {
+                return PracticeUI::ControlScale(GetCachedGeometry(), 980) * (10.f / 14.f);
+            })
             [
-                SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()
-                [ SNew(STextBlock).Text_Lambda([this] {
-                    return Stand.IsValid() ? Stand->SetupLabel : FText();
-                }) ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
-                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
-                    .Text_Lambda([this] {
-                        if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return FText();
-                        return FText::FromString(Stand->DriveControls->IsReversing()
-                            ? TEXT("REVERSE    S back up    W brake    R forward")
-                            : TEXT("FORWARD    W drive    S brake    R reverse"));
+                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(Background).Padding(FMargin(11, 7))
+                .Visibility(EVisibility::HitTestInvisible)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(STextBlock).Text_Lambda([this] {
+                        return Stand.IsValid() ? Stand->SetupLabel : FText();
                     }) ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0,5,0,0)
-                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10)).ColorAndOpacity(HelpColor)
-                    .Text_Lambda([this] {
-                        return Stand.IsValid() && Stand->DriveControls.IsValid()
-                            ? FText::FromString(Stand->DriveControls->SourceLabel()) : FText();
-                    }) ]
-                + SVerticalBox::Slot().AutoHeight()
-                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",14))
-                    .Text(FText::FromString(DrivingHelp::Shortcut(DrivingHelp::Action::Panel).Label()+TEXT("    [F1 / ?] Help"))) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 0)
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+                        .Text(FText::FromString(TEXT("At rest, press and hold brake to reverse"))) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0,5,0,0)
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10)).ColorAndOpacity(HelpColor)
+                        .Text_Lambda([this] {
+                            return Stand.IsValid() && Stand->DriveControls.IsValid()
+                                ? FText::FromString(Stand->DriveControls->SourceLabel()) : FText();
+                        }) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",14))
+                        .Text(FText::FromString(DrivingHelp::Shortcut(DrivingHelp::Action::Panel).Label()+TEXT("    [F1 / ?] Help"))) ]
+                ]
             ]
         ]
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(12)
@@ -137,7 +148,7 @@ void SStandOverlay::Construct(const FArguments& Args)
                 ]
             ]
         ]
-        + SOverlay::Slot().Padding(12,12,12,58)
+        + SOverlay::Slot().Padding(12,12,12,114)
         [
             SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
             .HAlign(HAlign_Right).VAlign(VAlign_Top)
@@ -147,18 +158,42 @@ void SStandOverlay::Construct(const FArguments& Args)
                     ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
             })
             [
-                SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(FLinearColor(.012f,.019f,.027f,.97f)).Padding(18)
+                SNew(SDPIScaler).DPIScale_Lambda(RadioScale)
                 [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",14))
-                        .Text(FText::FromString(TEXT("Flysky   /   USB radio"))) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)
-                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",11))
-                        .Text_Lambda([this] {
-                            if (!Stand.IsValid() || !Stand->DriveControls.IsValid()) return FText();
-                            return FText::FromString(Stand->DriveControls->RadioPanel());
-                        }).ColorAndOpacity(HelpColor) ]
+                    SNew(SBorder).BorderImage(Brush).BorderBackgroundColor(FLinearColor(.012f,.019f,.027f,.98f)).Padding(14)
+                    [
+                        // Move shortcuts beside the live values when Play is docked in a short viewport.
+                        SNew(SWrapBox).Orientation(Orient_Vertical).InnerSlotPadding(FVector2D(20, 12))
+                        .PreferredSize_Lambda([this, RadioScale] {
+                            return FMath::Max(1.f, (float(GetCachedGeometry().GetLocalSize().Y) - 126.f) / RadioScale() - 28.f);
+                        })
+                        + SWrapBox::Slot()
+                        [
+                            SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight()
+                            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",15))
+                                .Text(FText::FromString(TEXT("Flysky   /   USB radio"))) ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0,6,0,0)
+                            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12)).WrapTextAt(376)
+                                .ColorAndOpacity(HelpColor).Text(RadioField(&FFlyskyPanelText::Prompt)) ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0,6,0,0)
+                            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",11)).WrapTextAt(376)
+                                .ColorAndOpacity(FLinearColor::White).Text(RadioField(&FFlyskyPanelText::Readings)) ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0,8,0,0)
+                            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).WrapTextAt(376)
+                                .ColorAndOpacity(HelpColor).Text(RadioField(&FFlyskyPanelText::Status)) ]
+                        ]
+                        + SWrapBox::Slot()
+                        [
+                            SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight()
+                            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
+                                .Text(FText::FromString(TEXT("Radio controls"))) ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0,5,0,0)
+                            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",11))
+                                .Text(FText::FromString(DrivingHelp::RadioKeys())).ColorAndOpacity(FLinearColor::White) ]
+                        ]
+                    ]
                 ]
             ]
         ]

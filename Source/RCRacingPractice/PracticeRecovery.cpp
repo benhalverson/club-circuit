@@ -37,14 +37,19 @@ TOptional<FCarpetSketch> PracticeRecovery::FindPose(const FCarpetLayout& Layout,
         for (const auto& Line : Gate.Sectors)
             if (Line.Crossing(Anchor, Pose.Start)) return false;
         for (const auto& J : Jumps) if (J.Hits(Body)) return false;
+        auto AcrossRail = [&](const FRectangle& Box) {
+            double Near, Far;
+            if (!Box.Clip(Anchor, Delta, Near, Far) || Near >= 1 || Far <= 0) return false;
+            // A brush can put the anchor just inside the rail face. Allow
+            // retreating to that same side, never a reset across the divider.
+            return Near > 0 || Course.CrossesRail(Anchor, Pose.Start);
+        };
+        if (Layout.AnyInsideRail([&](FVector2D A, FVector2D B) { return AcrossRail(Segment(A,B)); }))
+            return false;
         for (const auto& Obstacle : Obstacles)
         {
             if (Obstacle.Hits(Body)) return false;
-            for (const auto& Box : Obstacle.Boxes)
-            {
-                double Near,Far;
-                if (Box.Clip(Anchor, Delta, Near, Far) && Near>0 && Near<1) return false;
-            }
+            if (Obstacle.Boxes.ContainsByPredicate(AcrossRail)) return false;
         }
         for (double D=3.; D<Delta.Size(); D+=3.)
             if (!Course.OnCourse(Anchor + Delta*(D/Delta.Size()))) return false;

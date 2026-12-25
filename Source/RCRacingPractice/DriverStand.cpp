@@ -85,9 +85,6 @@ void ADriverStand::AttachPlayer(APlayerController* Player)
     Shortcuts = NewObject<UInputMappingContext>(this);
     UInputAction* View = NewObject<UInputAction>(Shortcuts);
     UInputAction* Edit = NewObject<UInputAction>(Shortcuts);
-    UInputAction* Reverse = NewObject<UInputAction>(Shortcuts);
-    Shortcuts->MapKey(Reverse, EKeys::R);
-    Input->BindAction(Reverse, ETriggerEvent::Started, this, &ADriverStand::ToggleReverse);
     Shortcuts->MapKey(View, EKeys::Tab);
     Shortcuts->MapKey(Edit, EKeys::F2);
     Input->BindAction(View, ETriggerEvent::Started, this, &ADriverStand::ToggleView);
@@ -207,11 +204,6 @@ void ADriverStand::Track(const FVector& Chassis, float DeltaSeconds)
     const double Alpha = 1. - FMath::Exp(-7. * DeltaSeconds);
     SetActorRotation(FRotator(Current.Pitch + Alpha * FMath::FindDeltaAngleDegrees(Current.Pitch, Desired.Pitch),
         Current.Yaw + Alpha * FMath::FindDeltaAngleDegrees(Current.Yaw, Desired.Yaw), 0));
-}
-
-void ADriverStand::ToggleReverse()
-{
-    if (DriveControls.IsValid()) DriveControls->ToggleReverse(InputSystem());
 }
 
 void ADriverStand::ToggleView()

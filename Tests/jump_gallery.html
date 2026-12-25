@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nor-Cal Hobbies CCW · Jump comparison</title>
+<style>
+:root { color-scheme:dark; --ink:#eff3f3; --dim:#aab8bc; --rule:#334049; --mint:#8df1c2; --base:#10161a }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--base); font:15px/1.5 "Segoe UI",system-ui,sans-serif }
+main { width:min(1510px,94%); margin:0 auto 2em }
+header, .row, .bar, .views { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap }
+header,.bar,.row { justify-content:space-between }
+header { padding:1.4em 0 1.1em }
+h1,h2,p,figure,dl,dd { margin:0 }
+h1 { letter-spacing:-.035em; font-size:clamp(25px,2.2vw,37px); font-weight:650; line-height:1.25 }
+h2 { font-weight:600; font-size:clamp(20px,1.7vw,28px); letter-spacing:-.02em }
+.kicker,dt,.bar,b,.foot { font:600 12px/1.5 Consolas,monospace; text-transform:uppercase; letter-spacing:.08em }
+.kicker,nav b { color:var(--mint) }
+.kicker { display:flex; gap:10px; align-items:center; margin-bottom:.4em }
+.kicker:before { content:""; width:28px; height:10px; transform:skew(-26deg); background:repeating-linear-gradient(90deg,var(--mint) 0 6px,transparent 6px 10px) }
+button { font:inherit; color:inherit; border:1px solid var(--rule); background:transparent; cursor:pointer; border-radius:5px; padding:.47em .85em }
+button:hover { background:#29363c; border-color:#74858b }
+button:focus-visible { outline:3px solid var(--mint); outline-offset:2px }
+nav { display:grid; grid-template-columns:repeat(6,1fr); border:1px solid var(--rule); border-radius:7px; overflow:hidden }
+nav button { display:flex; align-items:center; gap:.65em; padding:.9em .8em; border:0; border-radius:0; font-weight:550; font-size:clamp(13px,1.04vw,16px); text-align:left }
+nav button + button { border-left:1px solid var(--rule) }
+nav button[aria-current=true] { color:#071c16; background:var(--mint) }
+nav button[aria-current=true] b { color:#194739 }
+.row { padding:1.35em 0 .85em }
+.row span, dt, .foot, .bar span, figcaption, .note { color:var(--dim) }
+.views button { font-size:14px; color:var(--dim); border-radius:20px; padding:.38em .95em }
+.views button[aria-pressed=true], #photos button[aria-pressed=true] { color:var(--mint); background:#19302c; border-color:#588d7b }
+.compare { display:grid; grid-template-columns:1fr 1.1879fr; gap:16px }
+figure { min-width:0 }
+.bar { min-height:42px; gap:8px; padding-bottom:8px }
+#photos { display:flex; gap:6px }
+#photos button { padding:4px 8px; color:var(--dim); font-size:12px }
+.media { position:relative; display:block; background:#070b0e; padding:0; width:100%; overflow:hidden; cursor:zoom-in; aspect-ratio:4/3; border:0 }
+.media img { display:block; width:100%; height:100%; object-fit:contain }
+.media::after { content:"⤢"; font-size:22px; line-height:1; position:absolute; right:10px; bottom:10px; padding:5px; color:white; border-radius:5px; background:#071421a8 }
+#sim { aspect-ratio:1519/959 }
+#sim.profile img { transform:scale(1.68) }
+#sim.boundary img { transform:scale(2.24) translate(10%,-11%) }
+#photo.boundary img { transform:var(--boundary-focus) }
+figcaption { padding:.75em 0; line-height:1.48; font-size:14px }
+dl { border-block:1px solid var(--rule); padding:1.1em 0; margin-top:.5em; display:grid; grid-template-columns:repeat(4,1fr) }
+dl div { padding:0 1.1em; border-left:1px solid var(--rule) }
+dl div:first-child { border:none; padding-left:0 }
+dt { font-size:11px }
+dd { font:600 clamp(18px,1.5vw,24px)/1.5 "Segoe UI",system-ui,sans-serif; font-variant-numeric:tabular-nums }
+.note { font-size:14px; margin-top:1.15em; max-width:100ch }
+.note strong { color:var(--ink); font-weight:600 }
+dialog { padding:0; color:inherit; max-width:97vw; max-height:96vh; border:1px solid var(--rule); border-radius:8px; background:#121a20 }
+dialog::backdrop { background:#040708e8 }
+dialog .row { padding:.65em 1em }
+dialog img { max-height:83vh; max-width:95vw; width:auto; display:block }
+#lightbox { position:relative }
+.pin { border-radius:50%; background:#102328; color:#fff; padding:0; border:2px solid #fff; font-weight:700; width:clamp(24px,3vw,40px); aspect-ratio:1; position:absolute; transform:translate(-50%,-50%) }
+.pin[aria-current=true] { background:var(--mint); color:#061d15; border-color:#143d2f }
+.pin:hover { color:#071c16; background:white; border-color:var(--mint) }
+.foot { font-size:11px; margin-top:1.5em }
+@media(max-width:1170px) {
+  nav { grid-template-columns:repeat(3,1fr) }
+  nav button { border:1px solid var(--rule) }
+  .bar { font-size:11px }
+  .bar span { display:none }
+  #photos button { padding:4px 6px }
+}
+@media(max-width:800px) {
+  .compare { grid-template-columns:1fr; gap:4px }
+  .views { gap:6px }
+  .views button { padding:.38em .7em }
+  dl { grid-template-columns:1fr 1fr; gap:1em 0 }
+  dl div:nth-child(odd) { border:0; padding-left:0 }
+  .media, #sim { max-height:72vh }
+}
+@media(max-width:560px) { nav { grid-template-columns:1fr 1fr } header { padding-top:1em } nav button { padding:.7em } }
+</style>
+<main>
+  <header>
+    <div><div class="kicker">Club Circuit &nbsp;/&nbsp; Track study</div><h1>Nor-Cal Hobbies CCW</h1></div>
+    <button id="course">Course map &nbsp; ↗</button>
+  </header>
+  <nav aria-label="CCW racing order"></nav>
+  <div class="row">
+    <div aria-live="polite"><h2 id="section"></h2><span id="where"></span></div>
+    <div class="views" role="group" aria-label="Unreal camera"></div>
+  </div>
+  <div class="compare">
+    <figure>
+      <div class="bar">Trackside <div id="photos" role="group" aria-label="Reference photo"></div></div>
+      <button id="photo" class="media" aria-label="Enlarge original photo"><img alt=""></button>
+      <figcaption id="reference"></figcaption>
+    </figure>
+    <figure>
+      <div class="bar">Unreal Engine <span id="shot"></span></div>
+      <button id="sim" class="media" aria-label="Enlarge Unreal capture"><img alt=""></button>
+      <figcaption id="comparison"></figcaption>
+    </figure>
+  </div>
+  <dl aria-label="Preset geometry"></dl>
+  <p class="note"><strong>Scale.</strong> The tabletop, drops and return bump are estimates from the trackside photos,
+    4 ft and 8 ft rails and the 91 × 43.5 ft floor. Widths follow the inside faces of the dividers and perimeter walls.
+    All three doubles retain their takeoff profiles and practice starts.</p>
+  <div class="foot">← / → &nbsp; Change section &nbsp; · &nbsp; Click an image for full size &nbsp; · &nbsp; Esc to close</div>
+</main>
+<dialog aria-labelledby="zoomtitle">
+  <div class="row"><span id="zoomtitle"></span><button id="close" aria-label="Close image">Close &nbsp; ×</button></div>
+  <div id="lightbox"><img alt=""><div id="pins"></div></div>
+</dialog>
+<script>
+const captures = "../Saved/Jump62/";
+const photos = "../../norcal%20images/iCloud%20Photos/";
+const sections = [
+  {
+    id:"table", title:"Corner tabletop", area:"Left infield · Exit of the wall-ride hairpin",
+    at:[12.34,13.2], photos:[4794,4790,4795,4789],
+    reference:"Trace the white divider from the straight up the right edge of the ramp to the tape. The green marker sits on the far left corner of the deck.",
+    comparison:"The approach rail and the raised guard share one straight line. The carpet stays the full width of the deck from the foot of the ramp to the tape.",
+    specs:{"Turn":"90° right","Ramp and deck":"8.05 ft","Exit width":"7.67 ft","Height":"7 in"}
+  },
+  {
+    id:"outbound", title:"Outbound double", area:"Left infield · Traveling to the right",
+    at:[27,12.5], photos:[4793,4792,4791],
+    reference:"Look at the farther of the two parallel lanes. The higher takeoff has a white stripe across its lip. The landing is to its right.",
+    comparison:"The takeoff keeps its 3° heading. The lane widens between the straight back rail and angled divider, so the landing flares to meet them both.",
+    specs:{"Entry / exit width":"7.70 / 8.54 ft","Takeoff":"12 in","Peak gap":"7 ft","Landing":"10 in"}
+  },
+  {
+    id:"return", title:"Return double", area:"Left infield · Traveling to the left",
+    at:[30.75,20.7], photos:[4792,4793,4791],
+    reference:"The nearer pair runs right to left. The white tape in the foreground crosses the low, rounded bump. The taller blue-sided takeoff is to the right.",
+    comparison:"The speed bump stretches 3 ft on either side of the tape. Its crown rises 1.43 cm above the white boundary. Both the takeoff and bump meet the angled rails.",
+    specs:{"Lane width":"7.43 ft","Bump length":"6 ft","Peak gap":"4.5 ft","Bump height":"4.5 in"}
+  },
+  {
+    id:"white", title:"White-taped drop", area:"Front straight · First lip",
+    at:[51,38.7], photos:[4784],
+    reference:"In the left half, just above the freezer, the farther white tape marks a dark vertical edge. The nearer red strip belongs to the second drop.",
+    comparison:"The straight approach ends at the tape and drops directly to the floor. There is 12.25 ft of flat carpet before the next approach.",
+    specs:{"Lip width":"8.94 ft","Run":"4.75 ft","Rise":"4.5 in","Incline":"4.51°"}
+  },
+  {
+    id:"red", title:"Red-faced drop", area:"Front straight · Second lip",
+    at:[67.75,38.7], photos:[4784,4785,4786,4796],
+    reference:"The red strip beneath the near edge distinguishes the second lip. The exit feeds a flat run toward the right chicane.",
+    comparison:"A separate wedge carries the red face under white tape. The face is vertical and the carpet resumes at floor level immediately beyond it.",
+    specs:{"Width":"8.94 ft","Run":"4.5 ft","Rise":"4.75 in","Incline":"5.03°"}
+  },
+  {
+    id:"far", title:"Far-right double", area:"Right infield · Beyond the triangular island",
+    at:[66,12.1], photos:[4787,4796,4785,4788],
+    reference:"Look beyond the island to the last pair of ramps. The shorter left ramp launches toward the longer right landing.",
+    comparison:"The original 10 ft approach and rightward takeoff lead into the turn back onto the long straight.",
+    specs:{"Width":"7.82 ft","Takeoff":"12 in","Peak gap":"7 ft","Landing":"10 in"}
+  }
+];
+const views = {detail:"Detail",overhead:"Overhead",profile:"Side profile",stand:"Driver’s stand"};
+const extras = {straight:"Both drops",approach:"Approach",boundary:"Boundary"};
+const focus = {4792:"scale(3.85) translate(5%,3%)",4793:"scale(2.71) translate(-18%,-11%)",
+  4791:"scale(5) translate(21%,3%)"};
+const $ = selector => document.querySelector(selector);
+const number = n => String(n+1).padStart(2,"0");
+let current = 0, view = "detail";
+function button(parent, title, action) {
+  const b = document.createElement("button");
+  b.textContent = title;
+  b.onclick = action;
+  $(parent).append(b);
+  return b;
+}
+function image(element, src, alt) {
+  element.alt = alt;
+  element.src = src;
+}
+function choosePhoto(id) {
+  image($("#photo img"), photos+"IMG_"+id+".JPEG", "IMG_"+id+" · "+sections[current].title);
+  $("#photo").style.setProperty("--boundary-focus",focus[id] || "none");
+  for (const b of $("#photos").children) b.setAttribute("aria-pressed", b.textContent === "IMG_"+id);
+}
+function chooseView(key) {
+  view = key;
+  const section = sections[current];
+  const options = {...views};
+  if (["white","red"].includes(section.id)) options.straight = extras.straight;
+  if (section.id === "table") options.approach = extras.approach;
+  if (section.id === "return") options.boundary = extras.boundary;
+  if (!Object.hasOwn(options,key)) view = key = "detail";
+  for (const b of $(".views").children) {
+    b.hidden = !options[b.dataset.view];
+    b.setAttribute("aria-pressed", b.dataset.view === key);
+  }
+  const caption = section.title+" · "+options[key];
+  $("#shot").textContent = key === "profile" ? "Equal scale · Side profile" :
+    key === "stand" ? "Test jump · Saved approach" : "Fresh preset · "+options[key];
+  $("#sim").classList.toggle("profile", key === "profile");
+  for (const id of ["#photo","#sim"]) $(id).classList.toggle("boundary", key === "boundary");
+  const file = key === "straight" ? "straight" : section.id+"-"+(key === "boundary" ? "detail" : key);
+  image($("#sim img"), captures+file+".png", caption);
+  $("#comparison").textContent = key === "straight"
+    ? "Both lips face the camera. The white-taped edge is beyond the car. The red strip marks the second lip, 16.75 ft farther along the straight."
+    : section.comparison;
+  history.replaceState(null,"","#"+section.id+"/"+key);
+}
+function select(i) {
+  current = (i+sections.length)%sections.length;
+  const s = sections[current];
+  [...$("nav").children].forEach((b,j) => b.setAttribute("aria-current", current === j));
+  $("#section").textContent = s.title;
+  $("#where").textContent = s.area;
+  $("#reference").textContent = s.reference;
+  $("dl").replaceChildren();
+  for (const [label,value] of Object.entries(s.specs)) {
+    const line = document.createElement("div");
+    const name = document.createElement("dt"), spec = document.createElement("dd");
+    name.textContent = label;
+    spec.textContent = value;
+    line.append(name,spec);
+    $("dl").append(line);
+  }
+  $("#photos").replaceChildren();
+  for (const id of s.photos) button("#photos","IMG_"+id,()=>choosePhoto(id));
+  choosePhoto(s.photos[0]);
+  chooseView(view);
+}
+function enlarge(src, title, isMap=false) {
+  $("#pins").replaceChildren();
+  $("#zoomtitle").textContent = title;
+  const img = $("#lightbox img");
+  img.onload = () => {
+    if (!isMap) return;
+    // The editor centers the flat floor and wall ride together in Fit view.
+    const ratio = img.naturalWidth/img.naturalHeight;
+    const span = Math.max((91+7.25)*1.12,43.5*1.38*ratio);
+    sections.forEach((s,i)=>{
+      const pin = button("#pins",i+1,()=>{ select(i); $("dialog").close(); });
+      pin.className = "pin";
+      pin.setAttribute("aria-current", current === i);
+      pin.setAttribute("aria-label",s.title);
+      pin.title = s.title;
+      pin.style.left = 50+100*(s.at[0]-45.5+7.25/2)/span+"%";
+      pin.style.top = 50+100*(s.at[1]-21.75)*ratio/span+"%";
+    });
+  };
+  image(img,src,title);
+  $("dialog").showModal();
+}
+sections.forEach((s,i)=>{
+  const b = button("nav",s.title,()=>select(i));
+  const n = document.createElement("b");
+  n.textContent = number(i);
+  b.prepend(n);
+});
+for (const [key,label] of Object.entries({...views,...extras}))
+  button(".views", label, ()=>chooseView(key)).dataset.view = key;
+for (const id of ["#photo","#sim"]) {
+  $(id).onclick = () => {
+    const img = $(id+" img");
+    enlarge(img.src,img.alt);
+  };
+}
+$("#course").onclick = () => enlarge(captures+"course.png","CCW racing order · Select a section",true);
+$("#close").onclick = () => $("dialog").close();
+$("dialog").onclick = e => { if (e.target === $("dialog")) $("dialog").close(); };
+document.addEventListener("keydown", e => {
+  if ($("dialog").open || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === "ArrowRight") select(current+1);
+  if (e.key === "ArrowLeft") select(current-1);
+});
+const [sectionId, requestedView] = location.hash.slice(1).split("/");
+view = requestedView || (!sectionId || sectionId === "table" ? "approach" : "detail");
+select(Math.max(0,sections.findIndex(s => s.id === sectionId)));
+</script>
+</html>

@@ -209,6 +209,12 @@ namespace
     template<typename Predicate>
     bool AnyRail(const FCarpetLayout& Layout, FVector2D P, double Range, Predicate Matches)
     {
+        // Use the same end caps as the physical guard. At the toe the cap
+        // seals the last millimeter up to the floor divider's centerline.
+        if (Layout.AnyInsideRail([&](FVector2D A, FVector2D B) {
+            const auto Cap = (B-A).GetSafeNormal()*CarpetRail::EndPadding;
+            return Matches(A-Cap,B+Cap);
+        })) return true;
         for (const auto& Piece : Layout.Barriers)
         {
             if (Piece.IsDot()) continue;
@@ -272,7 +278,7 @@ double FPracticeCourse::NearestKey(FVector2D P) const
     const auto& Path = Lane.Paths[0];
     double Distance;
     const double Key = Path.NearestKey(P,Distance);
-    if (Layout.Barriers.IsEmpty()) return Key;
+    if (Layout.Barriers.IsEmpty() && Layout.Jumps.IsEmpty()) return Key;
     const int32 End = FMath::Clamp(Algo::UpperBound(Path.Keys,Key),1,Path.Points.Num()-1);
     const auto Closest = FMath::ClosestPointOnSegment2D(P,Path.Points[End-1],Path.Points[End]);
     if (!CrossesRail(P,Closest)) return Key;

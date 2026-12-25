@@ -19,9 +19,21 @@ FVector2D FCarpetBarrier::LocalPoint(double Fraction) const
     return FVector2D(FMath::Sin(Angle), (bMirror ? -1 : 1) * (1 - FMath::Cos(Angle))) * CarpetRail::Radius;
 }
 
+FVector2D FCarpetBarrier::Point(double Fraction) const
+{
+    const auto& Path = Mount.ProjectedRail;
+    if (Path.IsEmpty()) return Position + LocalPoint(Fraction).GetRotated(Yaw);
+    if (!IsBend())
+        return FMath::Lerp(Position, Fraction < .5 ? Path[0] : Path.Last(), FMath::Abs(2*Fraction-1));
+    const double T = FMath::Clamp(Fraction,0.,1.)*(Path.Num()-1);
+    const int32 I = FMath::Min(FMath::FloorToInt(T), Path.Num()-2);
+    return FMath::Lerp(Path[I], Path[I+1], T-I);
+}
+
 TArray<FVector2D> FCarpetBarrier::Points() const
 {
     if (IsDot()) return {Position};
+    if (!Mount.ProjectedRail.IsEmpty()) return Mount.ProjectedRail;
     const int32 Steps = IsBend() ? FMath::RoundToInt(FMath::Abs(Turn()) / 5) : 1;
     TArray<FVector2D> Result;
     Result.Reserve(Steps + 1);
@@ -31,8 +43,6 @@ TArray<FVector2D> FCarpetBarrier::Points() const
 
 namespace CarpetRail
 {
-    constexpr double EndPadding = .1;
-
     FRectangle Segment(FVector2D A, FVector2D B, double Thickness)
     {
         // Match the 1 mm extension of each cube end that seals the bend chords.
@@ -76,6 +86,12 @@ namespace CarpetRail
             if (FMath::Abs((Center - Other.Center) | Axis) >= Project(Axis) + Other.Project(Axis) - 1.e-8)
                 return false;
         return true;
+    }
+
+    bool FRectangle::IntersectsSegment(FVector2D A, FVector2D B) const
+    {
+        double Near, Far;
+        return Clip(A, B-A, Near, Far) && Near < 1 && Far > 0;
     }
 
     bool FRectangle::Clip(FVector2D Origin, FVector2D Axis, double& Near, double& Far) const
@@ -200,6 +216,17 @@ namespace CarpetRail
             return true;
         }
         return false;
+    }
+
+    bool Conflicts(const FCarpetBarrier& A, const FCarpetBarrier& B)
+    {
+        const FShape First(A), Second(B);
+        if (A.IsDot()) return Second.Distance(A.Position) < DotRadius;
+        if (B.IsDot()) return First.Distance(B.Position) < DotRadius;
+        auto Joined = [](const FCarpetBarrier& From, const FCarpetBarrier& To) {
+            return Connected((From.Point(1)-To.Point(0)).Size()) && JointContact(From,To);
+        };
+        return Overlap(First, Second, Joined(A,B), Joined(B,A));
     }
 
     void FValidation::Validate(const TArray<FCarpetBarrier>& Pieces, int32 LeftCount,

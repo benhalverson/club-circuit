@@ -97,6 +97,8 @@ bool FCarpetSketch::RemoveCenter(int32 Index, TArrayView<FCarpetJump> Jumps)
 
 bool FCarpetBarrier::IsValid() const
 {
+    if (IsMounted() && (Mount.Surface < 0 || Mount.UV.ContainsNaN() || Mount.UV.GetMin() < 0 ||
+        Mount.UV.GetMax() > 1 || !FMath::IsFinite(Mount.RelativeYaw))) return false;
     return Id.IsValid() && Type() >= EBarrierKind::FourFeet && Type() <= EBarrierKind::Dot &&
         !Position.ContainsNaN() && FMath::IsFinite(Yaw);
 }
@@ -129,14 +131,29 @@ bool FCarpetLayout::IsReadable() const
     for (const auto& B : Barriers)
     {
         if (!B.IsValid() || BarrierIds.Contains(B.Id)) return false;
+        if (B.IsMounted())
+        {
+            const auto* Owner = Jumps.FindByPredicate([&](const auto& Jump) { return Jump.Id == B.Mount.JumpId; });
+            if (Version < 7 || !Owner || B.Mount.Surface >= Owner->SurfaceCount()) return false;
+        }
         BarrierIds.Add(B.Id);
     }
     for (const auto& J : Jumps)
     {
+        if (Version < 7 && J.Type != ECarpetJumpType::Double) return false;
         if (!J.Id.IsValid() || BarrierIds.Contains(J.Id) || J.Position.ContainsNaN() || !FMath::IsFinite(J.Yaw) ||
-            !FJumpGeometry::ProfileError(J).IsEmpty() || J.Approach.Local.ContainsNaN() ||
+            J.Approach.Local.ContainsNaN() ||
             !FMath::IsFinite(J.Approach.RelativeYaw) || !FMath::IsFinite(J.Attachment.Key) ||
             !FMath::IsFinite(J.Attachment.RelativeYaw)) return false;
+        // FittedSides is transient. The inside rail may end beyond the nominal
+        // deck, so validate it against the saved floor rails on both read and write.
+        if (J.Type == ECarpetJumpType::CornerTabletop && J.bFillLane && J.Corner.bInsideRail)
+        {
+            auto Fitted = J;
+            FJumpGeometry::FitToRails(Fitted, Barriers, Room);
+            if (!FJumpGeometry::ProfileError(Fitted).IsEmpty()) return false;
+        }
+        else if (!FJumpGeometry::ProfileError(J).IsEmpty()) return false;
         BarrierIds.Add(J.Id);
     }
     for (const auto& P : Sketch.Center) if (P.ContainsNaN()) return false;
@@ -151,6 +168,23 @@ bool FCarpetLayout::IsReadable() const
         }
     }
     return true;
+}
+
+bool FCarpetJump::InsideRailSegment(FVector2D& Start, FVector2D& End) const
+{
+    if (Type != ECarpetJumpType::CornerTabletop || !Corner.bInsideRail) return false;
+    const double Side = Corner.Side() * (Corner.EntryWidth * (EntryInsideFraction() - .5) - Corner.RailInset);
+    Start = World({Corner.RailStart - Corner.EntryLength, Side});
+    End = World({Corner.RailExtension, Side});
+    return true;
+}
+
+bool FCarpetLayout::AnyInsideRail(TFunctionRef<bool(FVector2D, FVector2D)> Matches) const
+{
+    FVector2D A, B;
+    for (const auto& Jump : Jumps)
+        if (Jump.InsideRailSegment(A,B) && Matches(A,B)) return true;
+    return false;
 }
 
 FCarpetSketch FCarpetJump::Spawn() const
@@ -238,7 +272,17 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     Arc({8.15, 31.8}, 4.05, 180, 0, 6);
     Point({12.2, 28});
     Point({12.2, 19});
+    const int32 CornerStart = S.Center.Num();
     Arc({16.65, 16.5}, 4.45, 180, 270, 4);
+    // The outside divider wraps the square deck. Keep the racing line and
+    // the shared inside divider unchanged when refitting the editable rails.
+    const FVector2D Outside[] = {{8.65,11.5}, {9.1,9.2}, {11.4,8.55}};
+    for (int32 I = 1; I <= 3; ++I)
+    {
+        const int32 Key = CornerStart+I;
+        const auto Delta = Outside[I-1]*CmPerFoot - Layout.Room*.5 - S.Center[Key];
+        S.Left[Key].Local = Delta.GetRotated(90.-22.5*I);
+    }
     Point({20, 12.12});
     Point({34, 12.9});
     Arc({37.7, 17.15}, 4.12, -87, 95, 6);
@@ -318,18 +362,17 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     };
 
     // Back straight, left switchback and the divider between the two jumps.
-    const auto Back = Bend({8.15, 9}, -90, false);
+    constexpr double OuterX = 8.15;
+    const auto Back = Bend({OuterX, 9}, -90, false);
     Dot(Run(Back, 0, 68));
-    Dot(Run({8.15, 9}, 90, 24));
-    Dot({9.35, 8.73});
+    Dot(Run({OuterX, 9}, 90, 24));
     Dot({44, 8.65});
-    const auto Middle = Bend({16, 16.9}, -90, false);
+    // IMG_4794/4795: the long straight terminates at the foot of the
+    // entry. The same white rail continues up to the tape without turning.
+    const FVector2D DividerToe(16.2, 18.4);
+    Dot(Run(DividerToe, 90, 20));
+    const FVector2D Middle(16 + CarpetRail::Radius/CmPerFoot, 16.9 - CarpetRail::Radius/CmPerFoot);
     Dot(Run(Middle, 3, 20));
-    // Two opposing 45° pieces finish the last 1.5 ft of the long divider.
-    const auto Tip = Run({16, 16.9}, 90, 20);
-    const auto Joint = Bend(Tip, 60, false, EBarrierKind::Bend45);
-    Dot(Bend(Joint, 105, true, EBarrierKind::Bend45));
-    Dot({16.95, 16.65});
     Run({22.1, 23.95}, 3, 24);
     Dot({23.1, 24.7});
     Dot({45.25, 24.4});
@@ -369,12 +412,41 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     Dot(ShortRail);
     Dot(Run(ShortRail, 90, 4));
 
+    // The entry spans from the outside rail's inner face to the far edge
+    // of the raised rail. The original outbound pose is on the level deck.
+    const double HalfRail = CarpetRail::Width * .5 / CmPerFoot;
+    const double CrestY = 15.6;
+    const double CenterX = (OuterX + DividerToe.X)*.5 + HalfRail;
+    auto& Table = Layout.Jumps.AddDefaulted_GetRef();
+    Table.Type = ECarpetJumpType::CornerTabletop;
+    Table.Position = Floor({CenterX, CrestY});
+    Table.Yaw = -90;
+    Table.Corner.DeckWidth = 6.*CmPerFoot;
+    Table.Corner.DeckLength = 6.*CmPerFoot;
+    Table.Corner.Height = 7*2.54;
+    Table.Corner.EntryWidth = Table.Corner.DeckWidth;
+    Table.Corner.EntryLength = (DividerToe.Y-CrestY)*CmPerFoot - CarpetRail::EndPadding;
+    Table.Corner.ExitWidth = Table.Corner.DeckLength;
+    // Leave a flat strip before the angled toe of the four-foot takeoff.
+    Table.Corner.ExitLength = 2.5*CmPerFoot;
+    Table.Corner.EntryCurvature = .25;
+    Table.Corner.ExitCurvature = .4;
+    Table.Corner.RailInset = CarpetRail::Width*.5;
+    Table.Corner.RailExtension = 0;
+    Table.Approach.bSet = true;
+    Table.Approach.Local = (Floor({11.4,24.15})-Table.Position).GetRotated(-Table.Yaw);
+    Table.bFillLane = true;
+    FJumpGeometry::FitToRails(Table,Layout.Barriers,Layout.Room);
+    Dot({9.2, 9.05});
+    FJumpGeometry(Table).Mount(Layout.Barriers.Last(), Table.Id);
+
     // Lip, direction and lip-to-crest gap follow the CCW racing line.
     auto Double = [&](FVector2D Lip, double Yaw, double Gap, double RunUp) -> FJumpProfile& {
         auto& Jump = Layout.Jumps.AddDefaulted_GetRef();
         Jump.Position = Floor(Lip);
         Jump.Yaw = Yaw;
         Jump.Width = 6 * CmPerFoot;
+        Jump.bFillLane = true;
         Jump.Profile.Gap = Gap * CmPerFoot;
         Jump.Approach.bSet = true;
         Jump.Approach.Local = {-RunUp * CmPerFoot, 0};
@@ -385,9 +457,32 @@ FCarpetLayout FCarpetLayout::NorCalCCW()
     Return.TakeoffLength = 3 * CmPerFoot;
     Return.TakeoffHeight = .65 * CmPerFoot;
     Return.LipDegrees = 21;
-    Return.LandingHeight = .55 * CmPerFoot;
+    // IMG_4792–4793. The long speed bump rises only 1.43 cm above
+    // the 10 cm boundary. Keep the tape centered on the original crest.
+    Return.LandingHeight = 4.5 * 2.54;
+    Return.bRoundedLanding = true;
     Return.LandingLength = 3 * CmPerFoot;
+    Return.FrontDegrees = FMath::RadiansToDegrees(FMath::Atan2(Return.LandingHeight, Return.LandingLength));
+
+    // IMG_4784–4786. Use the 4 ft freestanding rail and the 8 ft rail
+    // before the hairpin as scale references. Each lip has its own run.
+    auto Drop = [&](double X, double RunFeet, double RiseInches, bool bRed) {
+        auto& Jump = Layout.Jumps.AddDefaulted_GetRef();
+        Jump.Type = ECarpetJumpType::DropOff;
+        Jump.bFillLane = true;
+        Jump.Position = Floor({X, 38.7});
+        Jump.Drop.Width = (bRed ? 7.5 : 7.15)*CmPerFoot;
+        Jump.Drop.Length = RunFeet*CmPerFoot;
+        Jump.Drop.Rise = RiseInches*2.54;
+        Jump.Drop.bRedFace = bRed;
+        Jump.Approach.bSet = true;
+        Jump.Approach.Local = {-(RunFeet+3.5)*CmPerFoot, 0};
+    };
+    Drop(51, 4.75, 4.5, false);
+    Drop(67.75, 4.5, 4.75, true);
     Double({62.5, 12.1}, 0, 7, 10);
+    for (int32 I = 1; I < Layout.Jumps.Num(); ++I)
+        FJumpGeometry::FitToRails(Layout.Jumps[I],Layout.Barriers,Layout.Room);
     return Layout;
 }
 

@@ -2,14 +2,15 @@
 #include "CarpetOverlay.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Misc/SecureHash.h"
+#include "ProceduralMeshComponent.h"
 
 namespace
 {
     FString Signature(const TArray<FCarpetBarrier>& Items)
     {
         FString S;
-        for (const auto& B : Items) S += FString::Printf(TEXT("%s/%d/%.6f/%.6f/%.6f/%d;"),
-            *B.Id.ToString(), int32(B.Type()), B.Position.X, B.Position.Y, B.Yaw, B.bMirror);
+        for (const auto& B : Items) S += FString::Printf(TEXT("%s/%d/%.6f/%.6f/%.6f/%d/%s;"),
+            *B.Id.ToString(), int32(B.Type()), B.Position.X, B.Position.Y, B.Yaw, B.bMirror, *B.Mount.JumpId.ToString());
         return S;
     }
 }
@@ -27,7 +28,7 @@ void ACarpetEditor::UpdateEdgeSignature()
     EdgeFingerprint = FMD5::HashAnsiString(*S);
 }
 
-void ACarpetEditor::RebuildBarriers()
+void ACarpetEditor::RebuildBarriers(bool bSurfaceChanged)
 {
     DriveCheck.Validate(Layout);
     if (!BuiltRoom.Equals(Layout.Room))
@@ -55,12 +56,29 @@ void ACarpetEditor::RebuildBarriers()
         }
     }
     const FString Key = Signature(Layout.Barriers);
-    if (Key == BuiltBarriers) return;
+    if (!bSurfaceChanged && Key == BuiltBarriers) return;
     BuiltBarriers = Key;
     Rails->ClearInstances(); Dots->ClearInstances();
+    TArray<FTransform> Raised;
+    TMap<FGuid, FJumpGeometry> Surfaces;
+    for (const auto& J : Layout.Jumps)
+    {
+        const auto& Shape = Surfaces.Emplace(J.Id, FJumpGeometry(J));
+        if (!Shape.InsideRail.IsEmpty())
+            Shape.AppendRail(Shape.InsideRail[0], Shape.InsideRail.Last(), Raised);
+    }
     for (const auto& B : Layout.Barriers)
     {
-        if (B.IsDot())
+        if (const auto* G = Surfaces.Find(B.Mount.JumpId))
+        {
+            if (B.IsDot()) Dots->AddInstance(G->DotTransform(B.Position));
+            else
+            {
+                const auto Points = B.Points();
+                for (int32 I = 1; I < Points.Num(); ++I) G->AppendRail(Points[I-1], Points[I], Raised);
+            }
+        }
+        else if (B.IsDot())
         {
             constexpr double Diameter = 2 * CarpetRail::DotRadius, Height = CarpetRail::DotHeight;
             Dots->AddInstance(FTransform(FRotator::ZeroRotator, FVector(B.Position, Height * .5),
@@ -72,11 +90,14 @@ void ACarpetEditor::RebuildBarriers()
             for (const auto& Box : Shape.Boxes) Rails->AddInstance(Box.Transform(CarpetRail::Width));
         }
     }
+    Rails->AddInstances(Raised, false, false, false);
 }
 
 void ACarpetEditor::BarrierChanged()
 {
     if (Preview) ValidatePreview();
+    else if (Layout.Jumps.ContainsByPredicate([](const FCarpetJump& J) { return J.bFillLane; }))
+        RebuildJumps();
     else
     {
         RebuildBarriers();
@@ -88,6 +109,7 @@ int32 ACarpetEditor::PlaceBarrier(int32 Kind, FVector2D Position, double Yaw, bo
 {
     FCarpetBarrier Piece;
     if (Stand || !Piece.Configure(Kind, Position, Yaw, bMirror) || (Preview && Piece.IsDot())) return INDEX_NONE;
+    if (!Preview) FJumpGeometry::Attach(Piece, Layout.Jumps);
     BeginEdit();
     const int32 Index = Preview ? InsertRail(Piece) : Layout.Barriers.Add(Piece);
     BarrierChanged();
@@ -99,6 +121,7 @@ bool ACarpetEditor::EditBarrier(int32 Index, int32 Kind, FVector2D Position, dou
     if (Stand || !Pieces().IsValidIndex(Index)) return false;
     auto Updated = Pieces()[Index];
     if (!Updated.Configure(Kind, Position, Yaw, bMirror) || Updated.IsDot() != Pieces()[Index].IsDot()) return false;
+    if (!Preview) FJumpGeometry::Attach(Updated, Layout.Jumps);
     BeginEdit();
     Pieces()[Index] = Updated;
     BarrierChanged();
@@ -119,6 +142,7 @@ void ACarpetEditor::MoveBarrier(int32 Index, FVector2D Position, bool bBeginDrag
     if (bBeginDrag) BeginEdit();
     auto& Piece = Pieces()[Index];
     Piece.Position = Position;
+    if (!Preview) FJumpGeometry::Attach(Piece, Layout.Jumps);
     if (Preview)
     {
         const auto Run = CarpetRail::FRun::ForSide(Index < Preview->LeftCount, Preview->LeftCount, Preview->Rails.Num(), Layout.Sketch.bClosed);
@@ -198,20 +222,31 @@ int32 ACarpetEditor::InsertRail(const FCarpetBarrier& Piece)
 
 void ACarpetEditor::ValidatePreview()
 {
-    Preview->Validation.Validate(Preview->Rails, Preview->LeftCount, Layout, Geometry);
-    for (const auto& Jump : Layout.Jumps)
+    // Fit and validate against the proposed rails. The installed jump mesh
+    // stays untouched until Apply, including during preview undo and cancel.
+    auto& Candidate = Preview->Candidate;
+    Candidate = Layout;
+    Candidate.Barriers.RemoveAll([](const FCarpetBarrier& B) { return !B.IsDot() && !B.IsMounted(); });
+    const int32 Kept = Candidate.Barriers.Num();
+    Candidate.Barriers.Append(Preview->Rails);
+    for (auto& Jump : Candidate.Jumps)
+        FJumpGeometry::FitToRails(Jump,Preview->Rails,Layout.Room);
+    FJumpGeometry::ResolveMounts(Candidate);
+    auto& V = Preview->Validation;
+    V.Validate(Preview->Rails, Preview->LeftCount, Candidate, Geometry);
+    auto& Check = Preview->JumpCheck;
+    Check.Validate(Candidate, Geometry);
+    for (const int32 K : Check.Barriers)
     {
-        const FJumpGeometry G(Jump);
-        for (int32 I = 0; I < Preview->Rails.Num(); ++I)
-        {
-            const CarpetRail::FShape Shape(Preview->Rails[I]);
-            if (G.Hits(Shape))
-            {
-                ++Preview->Validation.RampHits;
-                Preview->Validation.Invalid.Add(I);
-                Preview->Validation.Conflicts.Add({I, Preview->Rails[I].Position});
-            }
-        }
+        const int32 I = K < Kept ? INDEX_NONE : K-Kept;
+        if (I != INDEX_NONE) V.Invalid.Add(I);
+        ++V.RampHits;
+        V.Conflicts.Add({I,Candidate.Barriers[K].Position});
+    }
+    if (Check.Barriers.IsEmpty()) for (const int32 K : Check.Invalid)
+    {
+        ++V.RampHits;
+        V.Conflicts.Add({INDEX_NONE,Candidate.Jumps[K].Position});
     }
     Preview->ConflictIndex = INDEX_NONE;
 }
@@ -224,6 +259,13 @@ void ACarpetEditor::PreviewRails()
     Preview->SavedZoom = Zoom;
     if (Overlay) Overlay->SelectRails();
     Rails->SetVisibility(false);
+    if (Layout.Jumps.ContainsByPredicate([](const FCarpetJump& J) { return J.bFillLane; }))
+    {
+        Ramps->SetVisibility(false);
+        JumpTape->SetVisibility(false);
+        RedFaces->SetVisibility(false);
+        Dots->SetVisibility(false);
+    }
     CarpetRail::Fit(Geometry.Paths[1].Points, -CarpetRail::Width * .5, Layout.Sketch.bClosed, Preview->Rails);
     Preview->LeftCount = Preview->Rails.Num();
     CarpetRail::Fit(Geometry.Paths[2].Points, CarpetRail::Width * .5, Layout.Sketch.bClosed, Preview->Rails);
@@ -263,6 +305,10 @@ void ACarpetEditor::NextConflict()
 void ACarpetEditor::FinishPreview()
 {
     Rails->SetVisibility(true);
+    Ramps->SetVisibility(true);
+    JumpTape->SetVisibility(true);
+    RedFaces->SetVisibility(true);
+    Dots->SetVisibility(true);
     Pan = Preview->SavedPan;
     Zoom = Preview->SavedZoom;
     Preview.Reset();
@@ -284,11 +330,10 @@ void ACarpetEditor::ApplyRails()
     if (!Preview || Stand) return;
     ValidatePreview();
     if (!CanApplyRails()) return;
-    auto Replacement = MoveTemp(Preview->Rails);
+    auto Replacement = MoveTemp(Preview->Candidate.Barriers);
     FinishPreview();
     BeginEdit();
-    Layout.Barriers.RemoveAll([](const FCarpetBarrier& B) { return !B.IsDot(); });
-    Layout.Barriers.Append(MoveTemp(Replacement));
+    Layout.Barriers = MoveTemp(Replacement);
     Layout.FittedEdges = EdgeSignature();
     BarrierChanged();
 }
@@ -301,18 +346,22 @@ TOptional<double> ACarpetEditor::RailClearance(FVector2D Position) const
     const auto Mid = (Section->Left + Section->Right) * .5;
     const auto Axis = (Section->Right - Section->Left).GetSafeNormal();
     double Negative = DBL_MAX, Positive = DBL_MAX;
-    for (const auto& B : Pieces())
+    auto Measure = [&](const CarpetRail::FRectangle& Box) {
+        double Near, Far;
+        if (!Box.Clip(Mid, Axis, Near, Far)) return false;
+        if (Near <= 0 && Far >= 0) return true;
+        if (Far < 0) Negative = FMath::Min(Negative, -Far);
+        else Positive = FMath::Min(Positive, Near);
+        return false;
+    };
+    const auto& Course = Preview ? Preview->Candidate : Layout;
+    if (Course.AnyInsideRail([&](FVector2D A, FVector2D B) { return Measure(CarpetRail::Segment(A,B)); }))
+        return 0.;
+    for (const auto& B : Course.Barriers)
     {
         if (B.IsDot()) continue;
         const CarpetRail::FShape Shape(B);
-        for (const auto& Box : Shape.Boxes)
-        {
-            double Near, Far;
-            if (!Box.Clip(Mid, Axis, Near, Far)) continue;
-            if (Near <= 0 && Far >= 0) return 0.;
-            if (Far < 0) Negative = FMath::Min(Negative, -Far);
-            else Positive = FMath::Min(Positive, Near);
-        }
+        if (Shape.Boxes.ContainsByPredicate(Measure)) return 0.;
     }
     if (Negative == DBL_MAX || Positive == DBL_MAX) return {};
     return Negative + Positive;

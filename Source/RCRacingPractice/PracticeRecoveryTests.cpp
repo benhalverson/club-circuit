@@ -79,6 +79,21 @@ bool FPracticeRecoveryTest::RunTest(const FString& Parameters)
             Saved->Recoveries.Num()==1 && Saved->Recoveries[0].To.Equals(Path.Points[0],.01) &&
             Saved->Recoveries[0].At==N*.02 && Saved->Recoveries[0].Delay==3. && Saved->Laps.Num()==1);
     }
+    // A car brushing the inside face can have its center inside the collision
+    // box. The closest clear strip is across the guard, on the wrong side.
+    S.bReverseLoop = false;
+    const auto StraightLoop = FTimingLoop::Resolve(S,Lane);
+    if (!TestTrue(TEXT("Demo straight has a timing loop"), StraightLoop.IsSet())) return false;
+    auto& Table = Layout.Jumps.AddDefaulted_GetRef();
+    Table.Type = ECarpetJumpType::CornerTabletop;
+    Table.Position = {-150,450};
+    Table.Yaw = 180;
+    const auto Contact = Table.World({-60,Table.Corner.EntryWidth*.5 - Table.Corner.RailInset - 1.});
+    const auto Recovered = PracticeRecovery::FindPose(Layout,Lane,*StraightLoop,Contact);
+    TestTrue(TEXT("Marshal from inside the guard stays on the approach side"),
+        Recovered && !Course.CrossesRail(Contact,Recovered->Start) &&
+        FJumpValidation::PoseError(Layout,*Recovered).IsEmpty());
+
     auto NorCal = FCarpetLayout::NorCalCCW();
     Lane.Build(NorCal, NewObject<USplineComponent>(), NewObject<USplineComponent>(), NewObject<USplineComponent>());
     NorCal.Sketch.bTimingLoop = true;

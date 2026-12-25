@@ -45,8 +45,7 @@ namespace
                 UE_LOG(LogTemp, Display, TEXT("B74 PROFILE viewport %dx%d"), Size.X, Size.Y);
                 if (Size != FIntPoint(2560, 1440)) return Fail(TEXT("Wrong viewport size"));
             }
-            // Inspect before accelerating. Holding S would engage reverse on
-            // the original test map as well as brake on the newer layout.
+            // Inspect before accelerating. Pressing brake at rest backs up.
             if (Frame == 120 || Frame == 520) Input(TEXT("Input.+key I"));
             if (Frame == 123 || Frame == 523) Input(TEXT("Input.-key I"));
             if (Frame > 530 && Frame <= 1300)

@@ -16,9 +16,12 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& Args);
+    FVector2D EditorMargins() const;
     void SetDriving(bool bDriving);
     void ShowSummary();
     void SelectRails(int32 Index = INDEX_NONE);
+    bool OpenJumpProfile(int32 Index);
+    void CancelJumpProfile();
     void ResetSelection(bool bResetTool = false);
     virtual bool SupportsKeyboardFocus() const override { return true; }
     virtual FReply OnKeyChar(const FGeometry&, const FCharacterEvent&) override;
@@ -36,12 +39,17 @@ private:
     friend class FCarpetInteractionTest;
     friend class FPracticeReportTest;
     friend class FCarpetJumpTest;
+    friend class FJumpEditorTest;
     enum class EBarrierMode { None, Rails, Dots };
     enum class EDialog { None, New, Open, Copy, Discard, Help, Profile, Summary };
     enum class EDrag { None, Pan, Handle, Heading, Approach, Section };
     TSharedRef<SWidget> Button(FString Label, TFunction<void()> Action,
         TAttribute<bool> Enabled = true, TAttribute<FSlateColor> Tint = FSlateColor(FLinearColor::White));
     void Show(EDialog Mode);
+    float DialogScale() const;
+    float DialogHeight() const;
+    TSharedPtr<SWidget> TopBar, BottomBar;
+    TSharedPtr<SVerticalBox> DialogActions;
     void RunHistory(FString First = {});
     void ShowReports(FString First, FString Second = {});
     void LapRangeEditor();
@@ -63,6 +71,8 @@ private:
     bool bSectors = false;
     bool bSection = false;
     bool bJumps = false;
+    ECarpetJumpType JumpKind = ECarpetJumpType::Double;
+    bool bRightCorner = true;
     bool bSettingApproach = false;
     int32 JumpAt(FVector2D P) const;
     bool JumpSelected() const;
@@ -71,6 +81,7 @@ private:
     FCarpetJump Draft;
     FJumpValidation DraftCheck;
     void RefreshDraft();
+    void CommitProfileValue(double& Value, double Unit, double Number);
     EBarrierMode BarrierMode = EBarrierMode::None;
     EBarrierKind PieceKind = EBarrierKind::FourFeet;
     bool EditingBarriers() const { return BarrierMode != EBarrierMode::None; }
