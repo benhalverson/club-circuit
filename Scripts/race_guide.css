@@ -1,0 +1,36 @@
+@page{size:letter landscape;margin:0}
+*{box-sizing:border-box}body{margin:0;color:#132e40;background:white;font:14px Lato,Arial,sans-serif;font-variant-numeric:tabular-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+article{width:11in;height:8.5in;position:relative;padding:26px 33px 21px;break-after:page}article:last-child{break-after:auto}
+header,footer,.title,.row,.stats{display:flex;align-items:center;justify-content:space-between}
+header{border-bottom:2px solid #193649;padding-bottom:13px}
+.kicker,.stats,.caption,.legend,.sub,.pageno{color:#486074;letter-spacing:.85px;text-transform:uppercase;font-size:11px;font-weight:800}
+em{font-style:normal;color:#00725d}h1{font-weight:900;letter-spacing:-1.25px;margin:4px 0 0;font-size:36px;line-height:1.15}strong{color:#00725d;border-left:1.5px solid #aeccc8;padding-left:15px;margin-left:5px}
+.stats div{padding:2px 22px;border-left:1px solid #c6d4d8}.stats div:last-child{padding-right:1px}
+.stats b{display:block;color:#152f41;font-size:25px;text-transform:none;letter-spacing:-.65px;line-height:1.5;font-weight:900}
+.stats div:first-child b{color:#00735f}
+main{display:grid;grid-template-columns:639px 1fr;gap:25px;padding-top:17px}aside{border-left:1px solid #cad6d9;padding-left:22px}
+.title{margin-bottom:9px}h2{font-weight:900;font-size:18px;letter-spacing:-.26px;margin:0}
+.legend{display:flex;gap:14px;align-items:center;font-size:10px}.legend span:before{content:"";display:inline-block;width:16px;height:4px;background:#007d69;vertical-align:middle;border-radius:2px;margin-right:5px}.legend span:nth-child(2):before{background:#dd4b1c}.legend span:nth-child(3):before{background:#55687e}
+svg{display:block;width:100%}.note,.caption,footer{font-size:11.5px;color:#465f70}.caption{text-transform:none;letter-spacing:0;font-weight:600}.note{padding-top:4px}.second{margin-top:17px}
+.entries{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 12px}
+.ramp{border:1px solid #cee0df;border-radius:7px;padding:8px 11px;font-size:12px;color:#425a6d}.name{font-weight:800;font-size:13px;color:#152f41;display:flex;align-items:center;margin-bottom:5px}
+i{background:#142f43;color:white;width:19px;height:19px;line-height:19px;font-weight:800;text-align:center;border-radius:50%;margin-right:7px;font-style:normal;font-size:11px}.ramp span{float:right;line-height:23px;font-weight:700}.ramp b{font-size:17px;font-weight:900;color:#0b6658}
+.tip{margin-top:14px;background:#ebf5f3;padding:11px 14px;border-left:3px solid #167967;font-size:13px;line-height:1.44}.tip b{color:#006752}
+.row{font-size:13px;border-bottom:1px solid #dce5e7;padding:5px 0;line-height:15px}
+.row span{color:#475e6f}.row b{font-weight:800}.sub{color:#007460;margin-top:11px;padding-bottom:4px;font-weight:900}
+.title.set{margin:14px 0 3px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td,th{padding:5px 0;text-align:right;border-bottom:1px solid #d5e1e3;font-weight:700}
+th,td:first-child{color:#475e6f}th:first-child,td:first-child{text-align:left}
+footer{position:absolute;bottom:21px;left:33px;right:33px;border-top:1.5px solid #284455;padding-top:10px;line-height:1.5}
+.pageno{color:#006b59;font-weight:900}
+.setup-page main{grid-template-columns:1fr 1fr;gap:30px}
+.setup-page table{margin:8px 0}.setup-page th,.setup-page td{font-size:13px;line-height:16px;padding:5px 3px}
+.setup-page th{color:#00725d;font-size:12px}.setup-page td+td,.setup-page th+th{width:23%}
+.setup-page .note{line-height:1.4;font-size:12px;margin:4px 0 8px}
+.setup-page .tip{font-size:12.5px;margin-top:12px}.setup-page h3{margin:0;font-size:12px}
+.setup-page .set{margin-top:15px}.setup-page a{color:#12665a}
+.pillsets,.blocks,.hat{display:flex;gap:4px;justify-content:space-between;text-align:center}
+.pillsets>div{padding:6px 5px;font-size:13px;color:#04715e}.blocks{margin-top:5px}
+.block{width:51px;color:#163345}.block small{font-size:11px;font-weight:800}.grid{width:48px;height:48px;margin:4px auto;background:#eef5f5;border:1px solid #dae5e7;border-radius:5px}
+.hat{margin-top:9px}.hat>div{padding:6px 4px;flex:1;border:1px solid #cadadc;border-radius:5px}.hat small{display:block;margin-bottom:3px}.hat b{font-size:14px;color:#006954}

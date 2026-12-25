@@ -257,10 +257,10 @@ void UB74BoardSave::CapturePower(const B74::Setup& Setup)
             Power.Add(Field.Key,Field.SerializedValue());
 }
 
-bool SaveB74Setup(const B74::Setup& Setup,const FChassisNotesSource& Source)
+UB74BoardSave* UB74BoardSave::FromSetup(const B74::Setup& Setup,const FChassisNotesSource& Source)
 {
     B74::Reading Reading;
-    if (!UseSlot() || !B74::Settle(Setup,Reading)) return false;
+    if (!B74::Settle(Setup,Reading)) return nullptr;
     auto* Data=NewObject<UB74BoardSave>();
     Data->Version=UB74BoardSave::CurrentVersion;
     Data->Source=Source;
@@ -279,5 +279,12 @@ bool SaveB74Setup(const B74::Setup& Setup,const FChassisNotesSource& Source)
         Data->Collars.Add(A.collar);
         Data->Links.Add(A.length);
     }
-    return UGameplayStatics::SaveGameToSlot(Data,Slot(),0);
+    return Data;
+}
+
+bool SaveB74Setup(const B74::Setup& Setup,const FChassisNotesSource& Source)
+{
+    if (!UseSlot()) return false;
+    auto* Data=UB74BoardSave::FromSetup(Setup,Source);
+    return Data && UGameplayStatics::SaveGameToSlot(Data,Slot(),0);
 }

@@ -189,6 +189,73 @@ From the layout editor, **Save Setup** stores the complete setup in `B74Board.sa
 
 The Fusion pivots, shock motion ratios, tire inclination and a force balance at the current mass and center of mass determine the static pose. The 0.8 N/mm reference wheel rate and 9 mm droop / 7 mm bump are from the simulation assets. Collar limits (−2 to +3 mm), link range (±3 mm), spring free seats, tire profile and mass distribution are provisional. The default suspension retains the existing Chaos damping and roll bars. Run `Tests/b74_board.cpp` with C++17 and `Tests/b74_board.py` with `-CarpetTest -BoardFixture`, then add `-BoardReopen` in a fresh process. The fixture uses a separate slot.
 
+### Find a setup and racing line on Nor-Cal CCW
+
+Start with **Setup board → Save Setup** and exit the running project. In Windows PowerShell from the project directory, run
+
+```powershell
+.\Optimize-B74.ps1 -Build -Motor Both -Budget 120 -Repeats 5
+```
+
+The launcher uses the UE 5.9 editor and its bundled Python. Use `-Editor` to change the default `E:\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe`. Build after changing C++. Each invocation prints a new folder under `Saved\Racing`. It reads the real `Saved\SaveGames\B74Board.sav`, loads the **fresh Nor-Cal Hobbies CCW** preset in memory and leaves the saved board, layouts and practice history in place. The search runs one standalone Unreal process without graphics. The lap times are simulation time.
+
+`-Motor Both` runs two separate studies in sequence with the full budget and repeat count for each. Choose `-Motor 17.5` or `-Motor 13.5` for one class. Omit the option to use the saved wind. The selected motor is fixed for every candidate and control in that study. Both classes retain the saved motor constants, timing and battery voltage. The simulator scales the torque curve and RPM limit by wind. The two selections model the same motor family.
+
+Every timed board has glued front sidewalls, unglued rears, a fitted front bar and **0° boost and 0° turbo**. The saved-board control uses these same conditions. If the saved front bar is missing or marked `?`, the control uses 1.7 mm, the model's reference diameter. The script records the specified Hobbywing XeRun XR10 Pro G3X Stock Spec when the saved Hobbywing model is unknown. It leaves mechanical motor timing alone. Use the [Hobbywing manual](https://www.hobbywing.com/en/uploads/file/20241106/c7d3c7445c6c46a653755be1f5e0b710.pdf) to check zero timing on the physical ESC. Item 4A and item 5A should both be 0°, with a slow red blink at neutral. App punch and response values do not translate directly to Hobbywing rate numbers.
+
+Open `report.html` in that folder. Compare the actual paths, scrub the lap or jump to a sector or ramp entry. The setup table distinguishes the changes to make on F3 from the resulting settled measurements. Double-click **Drive.cmd** beside the report to drive the selected setup with its measured line in Unreal. The equivalent PowerShell command uses the printed folder name.
+
+```powershell
+$winner = '.\Saved\Racing\<session>\winner.json'
+.\Optimize-B74.ps1 -Practice $winner
+```
+
+Drive normally. Cyan follows the recorded buggy, including its jump arcs. Red marks brake requests above 5%. Ending the run removes the guide. The drive uses a copy of the selected board and any saved Flysky calibration in a separate `Saved\Racing\Practice\<session>\Saved` directory. Changes and run reports in that window stay there. Close it before starting another search.
+
+Use a linear Flysky simulator profile for the closest match. The test driver applies the board's endpoints once. Live USB input already includes transmitter settings, and the sim normalizes the recorded calibration range. With a [full-travel calibration](Docs/B74/Flysky.md), set the transmitter endpoints **after** calibration. Recalibrating with reduced travel maps that endpoint back to 100%. Press **N** and check the steering and trigger readings at full travel against the report. Release the controls before pressing **U**. Keyboard and Xbox use a different ground throttle curve.
+
+To refine a result, run `.\Optimize-B74.ps1 -Resume $winner -Budget 30 -Repeats 5` with the same saved board and preset. A `checkpoint.json` from an interrupted search works too. This starts a new search seeded with the previous targets and setup. It retimes the starting point. The default random seed is 74. Use `-Seed` to explore other adjustments.
+
+Refinement tests the saved car against the faster line, checks speed and gearing, varies trigger timing in flight and tries reverting individual setup changes. A more forgiving control path lets both boards attempt the same targets if the quicker path is too tight. When the fastest line lacks a complete control group, the report links to a separate setup comparison if one qualified. To try that combination, pass its `comparison\winner.json` to `-Practice`. Its setup and racing line can both differ from the overall winner.
+
+For the longer hardware sweep use `-Budget 450` or more per motor. Check `setup-tests.csv` for the actual trials, rejected fits, target hashes and settled wheel-center spacing. The search includes nine front bar diameters from 1.3 to 2.1 mm, all 36 combinations of 4.5–7 mm hexes in 0.5 mm steps, all 16 front and rear axle height pairs, A/B front and C/D rear arm inserts and four ESC controls. A hex value applies to both wheels on that axle. Axle insert changes request a corresponding ride-height correction. Check the resulting camber and toe. The pill coordinates are board settings. The simulation uses a provisional 0.5 mm step. Check the [B74.2C kit manual](https://img2.associatedelectrics.com/pdf/cars_and_trucks/RC10B74.2/CE_Team/90044_RC10B742C_CE_Kit_Manual_1_17_2025.pdf#page=26) before transferring an insert orientation to the car.
+
+For a three-page **TrackGuide** with both racing lines, ramp entries and setup diagrams, use the two successful study folders printed by the launcher. The guide checks the measured lines and requires both studies to use the same saved board, the fresh preset and the stock XR10 Pro G3X. Substitute the two session IDs below.
+
+```powershell
+$python = 'E:\UE_5.9\Engine\Binaries\ThirdParty\Python3\3.13\Win64\python.exe'
+& $python -B .\Scripts\race_guide.py '.\Saved\Racing\<session-13.5>' '.\Saved\Racing\<session-17.5>' --output .\Saved\Racing\TrackGuide.html
+```
+
+Open the new HTML file in a browser and print to PDF using Letter paper, landscape orientation and no headers or footers. Choose a new output name when updating the guide. The timed lap drawn on each page is the actual run closest to the group median.
+
+To test the airborne controls separately, close the guided drive and run
+
+```powershell
+.\Optimize-B74.ps1 -AirCheck $winner -Repeats 2
+```
+
+This runs 54 unscored jump tests per motor. Each double gets the same approach for left, center and right steering crossed with coast, full throttle and full brake. The command changes on the controller update after all wheel contacts disappear. The script checks that the approach and lift-off samples match and the driver holds the requested input until first tire contact. It reports angles at 200 ms and compares every airborne sample.
+
+Open `air-controls.html` in the printed session folder. Choose a jump and repeat, then compare trigger inputs or select steering at a fixed trigger position. Scrub through pitch, roll, heading, the two front-wheel angles and wheel speed. The viewer links to `air-controls.csv` and the individual `flight-*.csv` files. The existing model applies the reaction from a change in unloaded wheel speed about the pitch axis. Turning the front wheels in these tests gave no measurable airborne change in chassis roll or heading. A steered tire can produce a lateral force after contact.
+
+#### What the lap times measure
+
+- The [trial-and-reward idea](https://www.youtube.com/watch?v=1AGVABna3xQ) is implemented as a seeded search. The driver follows a smooth line, regulates speed and adjusts pitch with the trigger in flight. Progress guides recovery until the first clean lap. Quicker clean laps guide subsequent trials.
+- For an exact course match, `Scripts/norcal_ccw.json` supplies a previously trained reference for each motor. Each row contains world X, world Y and target horizontal speed in cm and cm/s. The optimizer tries changes on either side of each targeted corner and tests earlier and later braking. It combines promising changes from different sectors and drives another full lap to evaluate them. The initial targets came from Unreal trials guided by the Friday Expert 13.5 4WD A Main and Q2 recordings. Visible landmarks informed apex choices, landing direction and the diagonal after the drops. LiveTime supplies the official race times. Counting frames estimates intermediate splits. The 17.5T study uses the same footage as a line reference. Only the Unreal practice clock scores simulated laps. On unrecognized geometry the planner generates new targets from the course, with separate flat and bank options.
+- Other board changes include the pinion, shock and diff oils, shock mounts, rear link holes, steering rack holes, front inner spacers, toe trim, battery position, ride height, camber, rear tread, inserts, center drive, slipper adjustment and transmitter endpoints. Toe trim is an input. Check the resulting toe-in on the settled board. The board solver sets collars and links on both sides. The optimizer rejects invalid fits and checks the setup applied to every timed buggy. It leaves the carpet, grip coefficients, motor constants, battery voltage and practice clock intact.
+- The simulation uses a fixed 120 Hz game clock and the project's 240 Hz physics substeps. The timing loop is at (46, 4) ft on the main straight. Four splits make five sectors. The practice clock and separate gate replay check validation times. A missed split, course interruption, rollover, stall or barrier overlap disqualifies a trial. The optimizer also checks all six jumps in order and requires a clear gap and first wheel contact over the landing ramp on each double. The swept tire envelope must also have positive clearance between recorded physics samples. An inconclusive clearance bound excludes the lap from recommendations. A lap that passed the practice clock but failed an optimizer check keeps its time and `practice_valid` flag in `trials.jsonl`.
+- The budget covers training attempts. Use at least 7 per class for the additional shared-line comparison and a larger budget to explore new corners and hardware. Each validation repeat starts a fresh car and requires a clean warm-up followed immediately by a timed lap. Five repeats use the nominal start and paired perturbations of ±1.5 and ±3 cm, ±0.25° and ±0.5° yaw, and ±0.8% and ±1.6% steering response. Every contender faces the same variants. The original is the script's initial pace on the saved board. **Line only** uses the selected targets on that board. A setup-only delta requires clean runs on both boards.
+- Only complete validation groups can win. When both groups finish, a challenger must win a majority of pairs. Its median advantage and median paired gain must each reach the larger of 0.010 s and the median absolute deviation of the paired gains. A resumed or supplied reference stays in place unless another eligible combination also beats it on that test. Among those improvements the lowest median wins. This is the best tested combination within the search budget. Track dimensions, tire response and unmeasured hardware limit transfer to a physical buggy.
+
+`line.csv` is the simulated validation lap nearest the winning median. It contains Unreal coordinates in cm, horizontal speed and target in m/s, steering and trigger fractions, ESC outputs, body and front-wheel angles, and wheel contact bits (FL, FR, RL, RR from low to high). `targets.csv` lists the requested X, Y and speed in cm and cm/s. Inertia, steering response and flight make the driven path differ from these targets. `baseline.csv` uses the same start variant when the original finishes all repeats. If the line-only control differs from the original and passes every repeat, `matched.csv` captures that same variant. The validation folder keeps the warm-up and flying traces separately.
+
+The wheel traces also include angular speeds, loads, bar forces and the projected tire envelope. The `landing_mask` stores four bits per jump in track order. For zero-based jump index `j`, `(landing_mask >> (4*j)) & 15` identifies tires whose contact points are within that landing ramp. A double needs a tire inside the landing footprint on the first contact sample with the chassis over the ramp. Bouncing onto it later fails the test.
+
+`B74Board.sav` is a separately exported and reloaded board. `winner.json` records the policy, settings, measurements and jump checks. The launcher checks the recorded targets before resuming and the measured line before driving. Keep the session files together in their original directory. `track.json`, `trials.jsonl`, `summary.json` and `validation\` retain the evidence, including failures. No setup is exported if every validation group fails.
+
+Run the offline checks with `python -B -m unittest discover -s Tests -p "test_race*.py"`. A short Unreal smoke run is `.\Optimize-B74.ps1 -Build -Budget 2 -Repeats 2`.
+
 ### Load from ChassisNotes
 
 1. Open **Setup board → Load from ChassisNotes** and choose **Sign in with a passkey**. Approve the prompt for the site shown on the board. The embedded ChassisNotes page handles authentication. An active browser session opens your garage automatically. Choose **Sign out** to end it.
