@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>In the air • Nor-Cal CCW</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#152f3c;background:#f0f3f3;font:16px/1.5 system-ui,sans-serif}main,nav{width:min(100% - 30px,1080px);margin:auto}header{background:#102c39;color:#fafafa;padding:21px 0}nav,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}a{color:inherit;text-underline-offset:4px}nav a{color:#9fe4de}h1{font-size:clamp(34px,4.5vw,56px);line-height:1.06;letter-spacing:-.04em;margin:30px 0 0}p{max-width:76ch}article,section{background:white;border-radius:14px;border:1px solid #d3dfdf;margin:22px auto;padding:clamp(13px,2vw,28px)}h2{margin:0;font-size:22px;letter-spacing:-.02em}label{font-weight:600;font-size:14px}select{font:inherit;font-weight:600;color:inherit;padding:9px;background:#f6f9fa;border:1px solid #bfd0d0;border-radius:8px}svg{display:block;width:100%;margin:10px 0 4px}summary{cursor:pointer}table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}th,td{border-bottom:1px solid #dae4e5;padding:9px 10px;white-space:nowrap}th:first-child,td:first-child{text-align:left;padding-left:2px}th{font-size:13px;color:#496373}.teal{color:#00776b}.red{color:#bc4118}.sub{color:#516a77;font-size:14px}.tray{overflow-x:auto}.readings{display:flex;flex-wrap:wrap;gap:10px 24px;margin:4px 0 15px;font-variant-numeric:tabular-nums;font-weight:700}.plot{width:100%;overflow:auto}input{accent-color:#00776b;width:100%;display:block}footer{padding:0 0 30px}#note{min-height:2em;font-size:14px}strong{font-weight:720}@media print{header,input,footer{display:none}section,article{break-inside:avoid;padding:8px;margin:10px 0}body{font-size:12px}h1{font-size:24px}svg{max-height:220px}}
+</style>
+<style>
+.line>*{max-width:100%}nav{letter-spacing:.06em}select{max-width:100%}
+#trace-access{display:flex;gap:.9rem;flex-wrap:wrap}#summary{font-variant-numeric:tabular-nums}
+@media(max-width:540px){.plot svg{min-width:600px}.line label{display:grid;gap:3px;width:100%}}
+</style>
+<header><nav><strong>CLUB CIRCUIT　/　NOR-CAL CCW</strong><a href="air-controls.csv" download>Measurements ↓</a></nav></header>
+<main>
+<h1>What changes in flight?</h1>
+<p id="summary"></p>
+<article>
+  <div class="line"><h2>From launch to touchdown</h2>
+    <select id="jump" aria-label="Motor, jump and repeat"></select>
+  </div>
+  <p class="sub">Each line ends at first tire contact. The dashed line marks the selected time. Positive pitch means nose up.</p>
+  <div class="line">
+    <label>Compare <select id="mode">
+      <option value="t">Trigger inputs</option>
+      <option value="0">Steering at coast</option>
+      <option value="1">Steering at full throttle</option>
+      <option value="-1">Steering at full brake</option>
+    </select></label>
+    <label>Trace <select id="field">
+      <option value="1">Nose pitch</option>
+      <option value="2">Roll</option>
+      <option value="3">Heading</option>
+      <option value="4">Left front wheel</option>
+      <option value="5">Right front wheel</option>
+      <option value="6">Mean wheel speed</option>
+    </select></label>
+  </div>
+  <div class="plot"><svg id="plot" viewBox="0 0 840 285" role="img" aria-label="Airborne telemetry over time"></svg></div>
+  <label>Time in flight <output id="stamp" for="cursor"></output><input id="cursor" type="range" min="0" max="600" value="200"></label>
+  <div class="readings" id="legend"></div>
+  <p id="note"></p>
+  <div id="trace-access" class="sub"></div>
+</article>
+<section>
+  <h2>Pitch at 0.20 seconds</h2>
+  <p>Each row compares three runs with the steering centered. Times start when the last tire lifts off. The driver holds each input from the next controller update until touchdown.</p>
+  <div class="tray"><table><thead><tr>
+    <th>Motor · Jump · Repeat</th><th>Coast</th><th>Full throttle</th><th>Full brake</th><th>Throttle vs coast</th><th>Brake vs coast</th>
+  </tr></thead><tbody id="rows"></tbody></table></div>
+  <p class="sub">Each launch uses the same guide, setup and start within a group. Every double gets nine combinations of trigger and steering. The simulator compares chassis motion while all wheels are clear. Lateral tire forces can return on contact.</p>
+  <details><summary>How to interpret the controls</summary>
+    <p>Increasing unloaded wheel speed produces a reaction about the buggy’s left-to-right axis. Braking slows the wheels and reverses the reaction. The effect depends on wheel speed at launch. Steering changes both front wheel angles. Select steering at a fixed trigger setting to compare the measured chassis response.</p>
+    <p>The tests use the simulation’s existing physics. The pitch and steering measurements describe this buggy in the simulator. No physical buggy was instrumented for these runs.</p>
+  </details>
+</section>
+<footer class="line"><a href="air-source.json">Test setup and line</a><a href="air-controls.csv" download>Download all measurements</a></footer>
+</main>
+<script>
+"use strict";
+const sessions = __SESSIONS__;
+const $ = id => document.getElementById(id);
+const degrees = n => (n > 0 ? "+" : "") + n.toFixed(2) + "°";
+const palette = ["#52658b", "#00776b", "#bc4118"];
+const labels = {0: "Center", 1: "Right", "-1": "Left"};
+const measurements = sessions.flatMap(s => s.measurements);
+const peak = key => Math.max(...measurements.map(r => Math.abs(r[key])));
+const rotation = Math.max(...["pitch","roll","yaw"].map(axis => peak("max_steer_delta_"+axis+"_deg")));
+const movement = peak("max_steer_delta_cm");
+const duration = peak("airtime_vs_center_s");
+const strong = (name,value) => {
+  const span = document.createElement("strong");
+  span.textContent = name + " " + value;
+  return span;
+};
+$("summary").append("Across " + measurements.length + " flights, the largest change from steering alone was ",
+  strong("", rotation.toFixed(6) + "°"), " in pitch, roll or heading, ",
+  strong("", movement.toFixed(6) + " cm"), " in position and ",
+  strong("", (duration*1000).toFixed(3) + " ms"), " in airtime.");
+sessions.forEach(({measurements: rows}, index) => {
+  const r = rows[0], name = r.motor+"T · Jump "+r.jump+" · Run "+r.repeat;
+  $("jump").add(new Option(name, index));
+  const row = $("rows").insertRow();
+  row.insertCell().textContent = name;
+  [r.pitch_deg, rows[3].pitch_deg, rows[6].pitch_deg, rows[3].pitch_vs_coast_deg, rows[6].pitch_vs_coast_deg]
+    .forEach((n,i) => {
+      const cell = row.insertCell();
+      cell.textContent = degrees(n);
+      cell.className = i === 3 ? "teal" : i === 4 ? "red" : "";
+    });
+});
+function update(){
+  const {measurements, traces} = sessions[+$("jump").value];
+  const mode = $("mode").value, f = +$("field").value;
+  const selection = measurements.filter(r => mode === "t" ? r.steering === 0 : r.trigger === +mode);
+  const data = selection.map(r => traces[r.trigger + "," + r.steering]);
+  const times = data.map(a => a.at(-1)[0]);
+  const last = 100 * Math.ceil(Math.max(...times)/100);
+  $("cursor").max = last;
+  const t = +$("cursor").value;
+  $("stamp").textContent = t + " ms";
+  const values = data.flat().map(r => r[f]);
+  let lo = Math.min(...values), hi = Math.max(...values);
+  const span = Math.max(4,hi-lo);
+  const step = [1,2,5,10,20,50,100,200,500,1000].find(s => s*9 >= span) || Math.ceil(span/8);
+  lo = step*Math.floor((lo-.04*span)/step);
+  hi = step*Math.ceil((hi+.04*span)/step);
+  const x = q => 62 + q*(750/last), y = q => 250 - (q-lo)*228/(hi-lo);
+  const text = (x,y,n,a="middle") => '<text x="'+x+'" y="'+y+'" font-size="15" text-anchor="'+a+'" fill="#516a77">'+n+'</text>';
+  let svg = "";
+  for(let n=lo;n<=hi;n+=step){
+    svg += '<path d="M62 '+y(n)+'H812" stroke="'+(n ? "#dce6e8" : "#9eb5b8")+'"/>'+text(50,y(n)+5,n,"end");
+  }
+  for(let n=0;n<=last;n+=100) svg += text(x(n),276,n+(n===last ? " ms" : ""));
+  svg += '<path d="M'+x(t)+' 10V254" stroke="#334f5a" stroke-dasharray="5 4"/>';
+  $("legend").replaceChildren();
+  $("trace-access").replaceChildren();
+  data.forEach((a,i) => {
+    const r = selection[i];
+    const label = mode === "t" ? ["Coast","Throttle","Brake"][i] : labels[r.steering];
+    const active = t < times[i];
+    const p = a.slice(0,-1).reduce((b,r) => Math.abs(r[0]-t) < Math.abs(b[0]-t) ? r : b);
+    const value = f === 6 ? p[f].toFixed(1)+" rad/s" : degrees(p[f]);
+    svg += '<polyline fill="none" stroke="'+palette[i]+'" stroke-width="'+(3.5-i*.7)+'" points="'+a.map(r => x(r[0])+","+y(r[f])).join(" ")+'"/>';
+    if(active) svg += '<circle cx="'+x(p[0])+'" cy="'+y(p[f])+'" r="5" fill="'+palette[i]+'"/>';
+    const entry = document.createElement("span");
+    entry.style.color = palette[i];
+    entry.textContent = label+"　"+(active ? value : "Landed")+"　"+Math.round(times[i])+" ms flight";
+    $("legend").append(entry);
+    const link = document.createElement("a");
+    link.href = "flight-"+r.trial+".csv";
+    link.textContent = label+" trace ↓";
+    link.download = "";
+    $("trace-access").append(link);
+  });
+  $("plot").innerHTML = svg;
+  $("note").textContent = mode === "t"
+    ? "At 200 ms, throttle changed pitch by "+degrees(selection[1].pitch_vs_coast_deg)+" and brake by "+degrees(selection[2].pitch_vs_coast_deg)+" relative to coast."
+    : "At 200 ms, full-left and full-right input put the left wheel at "+degrees(selection[1].fl_deg)+" and "+degrees(selection[2].fl_deg)+". Compare the roll and heading traces at this same trigger setting.";
+}
+["jump","mode","field","cursor"].forEach(id => $(id).addEventListener("input", update));
+update();
+</script>
+</html>
