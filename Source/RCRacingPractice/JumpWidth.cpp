@@ -1,7 +1,5 @@
 #include "JumpGeometry.h"
 
-using namespace CarpetRail;
-
 namespace
 {
     // Measure the clear run from each nominal edge to the near face of a
@@ -10,7 +8,7 @@ namespace
     struct FSideFit
     {
         FVector2D Room;
-        TArray<FRectangle> Rails;
+        TArray<CarpetRail::FRectangle> Rails;
 
         FSideFit(TConstArrayView<FCarpetBarrier> Pieces, FVector2D Size) : Room(Size)
         {
@@ -18,7 +16,7 @@ namespace
             {
                 if (B.IsMounted() || B.IsDot()) continue;
                 const auto Points = B.Points();
-                for (int32 I = 1; I < Points.Num(); ++I) Rails.Add(Segment(Points[I-1],Points[I]));
+                for (int32 I = 1; I < Points.Num(); ++I) Rails.Add(CarpetRail::Segment(Points[I-1],Points[I]));
             }
         }
 
@@ -27,8 +25,8 @@ namespace
             const auto Axis = Area.U.GetSafeNormal(), Across = Area.V.GetSafeNormal();
             const double Length = Area.U.Size(), Span = Area.V.Size();
             const double Reach = FMath::Min(Span*.75, 3.*CmPerFoot);
-            const FRectangle Search{Area.Point(.5,.5),Axis,{Length*.5,Span*.5+Reach}};
-            TArray<FRectangle> Candidates;
+            const CarpetRail::FRectangle Search{Area.Point(.5,.5),Axis,{Length*.5,Span*.5+Reach}};
+            TArray<CarpetRail::FRectangle> Candidates;
             TArray<double> Stations = {0.,1.};
             if (DeckEnd < 1.) Stations.Add(DeckEnd);
             for (const auto& Box : Rails)
@@ -49,7 +47,7 @@ namespace
                 }
             }
             Stations.Sort();
-            const FRectangle Floor{{0,0},{1,0},Room*.5};
+            const CarpetRail::FRectangle Floor{{0,0},{1,0},Room*.5};
             auto Gap = [&](double Station, double Side) {
                 // Past the end of the original deck only the extension is
                 // being shaped. A rounded outside corner can cut back into
@@ -99,7 +97,7 @@ void FJumpGeometry::FitToRails(FCarpetJump& J, TConstArrayView<FCarpetBarrier> R
     // The outside of a square turn joins two orthogonal rails. Carry the
     // entry and exit widths into the deck, including the bend at the corner.
     const auto& C = J.Corner;
-    if (C.TurnDegrees != 90 || C.EntryWidth != C.DeckWidth || C.ExitWidth != C.DeckLength) return;
+    if (C.TurnDegrees != 90 || C.EntryWidth != C.DeckWidth || C.ExitWidth > C.DeckLength) return;
     J.FittedSides.SetNum(3);
     auto& Entry = J.FittedSides[0].Rows;
     auto& Corner = J.FittedSides[1].Rows;
@@ -116,7 +114,7 @@ void FJumpGeometry::FitToRails(FCarpetJump& J, TConstArrayView<FCarpetBarrier> R
         const auto Delta = Box.Center - Ramp.Point(0,1);
         const double Gap = -(Delta | Forward) - Box.Half.X;
         const double Extra = (Delta | Across) + Box.Half.Y;
-        if (Connected(FMath::Abs(Gap)) && Extra > 0 && Extra <= FMath::Min(C.EntryWidth*.75,3.*CmPerFoot) &&
+        if (CarpetRail::Connected(FMath::Abs(Gap)) && Extra > 0 && Extra <= FMath::Min(C.EntryWidth*.75,3.*CmPerFoot) &&
             (!Extension || Extra < Extension)) Extension = Extra;
     }
     const double Limit = 1. + Extension/C.EntryWidth;
@@ -125,14 +123,20 @@ void FJumpGeometry::FitToRails(FCarpetJump& J, TConstArrayView<FCarpetBarrier> R
     auto Out = Base.Surfaces[2].Area;
     Out.Origin += Across*Extension;
     Exit = Fit.Measure(Out);
-    Exit[0].Z = 1.;
+    // The exit is centered on the nominal deck. If the builder lengthens
+    // it, keep the mouth flush with both ends without changing the nominal
+    // exit width or dropping the fit on the entry side of the corner.
+    const double Shoulder = .5*(C.DeckLength-C.ExitWidth)/C.ExitWidth;
+    Exit[0].Y = FMath::Min(Exit[0].Y, -Shoulder);
+    Exit[0].Z = 1. + Shoulder;
     // Bridge to the near face of the exit divider. At a skewed end cap,
     // the first ray can touch the far corner and leave a pointed spur.
-    if (Exit.Num() > 2 && Exit[1].Z > Exit[2].Z && (Exit[2].X-Exit[1].X)*C.ExitLength < Width)
-        Exit[1].Z = FMath::Lerp(1.,Exit[2].Z,Exit[1].X/Exit[2].X);
+    if (Exit.Num() > 2 && Exit[1].Z > Exit[2].Z && (Exit[2].X-Exit[1].X)*C.ExitLength < CarpetRail::Width)
+        Exit[1].Z = FMath::Lerp(Exit[0].Z,Exit[2].Z,Exit[1].X/Exit[2].X);
     auto Deck = Base.Surfaces[1].Area;
-    Deck.U *= 1.-Exit[0].Y;
-    Corner = Fit.Measure(Deck,false,1./(1.-Exit[0].Y));
+    const double Scale = J.DeckLengthScale();
+    Deck.U *= Scale;
+    Corner = Fit.Measure(Deck,false,1./Scale);
     for (auto& Row : Corner) Row.Z = Limit;
     Corner[0].Y = Entry.Last().Y;
 }

@@ -18,6 +18,7 @@ assert "-CarpetTest" in args
 REOPEN = "-JumpSectionsReopen" in args
 PRESET = "-JumpPreset" in args
 NAME = "Nor-Cal jump sections"
+EXTENDED = "Nor-Cal extended tabletop rail"
 MOUNTS = "Jump surface collision"
 CM = 30.48
 APPROACHES = [(0, 11.4, 24.15, -90), (3, 42.75, 38.7, 0), (4, 59.75, 38.7, 0)]
@@ -54,6 +55,23 @@ def check_pose(tool, index, position):
     transform = tool.get_jump_pose(index, True)
     at, yaw = transform.translation, transform.rotation.rotator().yaw
     assert math.dist((at.x, at.y), position[:2]) < .001 and abs(yaw-position[2]) < .001, (index, at, yaw)
+
+
+def check_fitted_rail(tool):
+    # The last six inches sit on the deck extension produced by the floor rails.
+    # Rejecting this generation would also hide other layouts saved with it.
+    length = 78 * 2.54
+    if not REOPEN:
+        tool.load_nor_cal_ccw()
+        table = tool.get_corner_tabletop_profile(0)
+        assert length > table.deck_length
+        table.rail_extension = length
+        assert tool.set_corner_tabletop_profile(0, table)
+        assert tool.can_drive() and tool.save_layout(EXTENDED)
+        tool.load_demo()
+    assert tool.open_layout(library_entry(EXTENDED).get_editor_property("id")), "Lost fitted rail on load"
+    assert tool.can_drive() and abs(tool.get_corner_tabletop_profile(0).rail_extension - length) < .001
+    ue.log("J62 fitted tabletop rail survives reopening the library")
 
 
 def check_saved(tool):
@@ -537,6 +555,8 @@ def run():
     world = editor.get_game_world()
     tool = game.get_actor_of_class(world, ue.CarpetEditor)
     command("t.OverrideFPS 60")
+    if not PRESET:
+        check_fitted_rail(tool)
     check_saved(tool)
     yield from frames(12)
     collision(world, tool)

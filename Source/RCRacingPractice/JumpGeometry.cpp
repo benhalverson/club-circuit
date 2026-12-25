@@ -1,8 +1,6 @@
 #include "JumpGeometry.h"
 #include "ProceduralMeshComponent.h"
 
-using namespace CarpetRail;
-
 bool FJumpGeometry::CanDraw(const FJumpProfile& P)
 {
     for (double Length : {P.TakeoffLength, P.TakeoffHeight, P.Gap, P.LandingHeight, P.LandingLength})
@@ -47,7 +45,7 @@ FString FJumpGeometry::ProfileError(const FCarpetJump& J)
             if (!(Dimension >= 0 && Dimension <= 100000)) return TEXT("Rail distances must be nonnegative.");
         if (C.bInsideRail)
         {
-            if (C.RailStart >= C.EntryLength || C.RailInset < Width*.5 || C.RailInset > C.EntryWidth-Width*.5)
+            if (C.RailStart >= C.EntryLength || C.RailInset < CarpetRail::Width*.5 || C.RailInset > C.EntryWidth-CarpetRail::Width*.5)
                 return TEXT("Keep the inside rail on the entry ramp.");
             const FJumpGeometry G(J);
             if (!G.SupportsRail(G.InsideRail[0], G.InsideRail.Last()))
@@ -99,7 +97,7 @@ FJumpGeometry::FJumpGeometry(const FCarpetJump& J)
             auto& S = Surfaces[I];
             S.Area.Rows = J.FittedSides[I].Rows;
             if (J.Type == ECarpetJumpType::CornerTabletop && I == 1)
-                S.Area.U *= 1.-J.FittedSides[2].Rows[0].Y;
+                S.Area.U *= J.DeckLengthScale();
             Footprints.Add(S.Area);
             // Split an existing chord wherever the rail turns. Interpolate
             // height on that chord so the suspension sees the same profile.
@@ -136,7 +134,7 @@ FJumpGeometry::FJumpGeometry(const FCarpetJump& J)
         if (J.Type == ECarpetJumpType::CornerTabletop && I == 1)
         {
             const double Entry = .5*(1.-J.Corner.EntryWidth/J.Corner.DeckWidth);
-            const double Exit = .5*(1.-J.Corner.ExitWidth/J.Corner.DeckLength);
+            const double Exit = S.Area.Rows.IsEmpty() ? .5*(1.-J.Corner.ExitWidth/J.Corner.DeckLength) : 0.;
             auto Deck = [&](double X, double Y) { return FVector(S.Area.Point(X,Y), J.Corner.Height); };
             for (int32 K = 1; K <= Last; ++K) Edge(S.Vertex(K-1,0), S.Vertex(K,0));
             Edge(Deck(1,0), Deck(1,1));
@@ -176,8 +174,7 @@ void FJumpGeometry::BuildCorner(const FCarpetJump& J)
     const auto Across = FVector2D(0,C.Side()*C.DeckWidth).GetRotated(J.Yaw);
     const auto Along = FVector2D(0,-C.Side()*C.DeckLength).GetRotated(J.Yaw+C.Turn());
     const FJumpFootprint Deck{J.Position-Across*.5, Along, Across};
-    const double Limit = J.bFillLane && J.FittedSides.Num() == 3 ? J.FittedSides[0].Rows[0].Z : 1.;
-    const auto Exit = Deck.Point(.5, Limit);
+    const auto Exit = Deck.Point(.5, J.EntryInsideFraction());
     // Tangent handles stay in the level deck, even on an obtuse turn.
     const double Angle = FMath::DegreesToRadians(C.TurnDegrees);
     const double Reach = FMath::Min(C.DeckLength, C.DeckWidth)*.5 *
@@ -203,11 +200,8 @@ void FJumpGeometry::BuildCorner(const FCarpetJump& J)
         for (const auto& P : S.Chords)
             if (Sections[0].IsEmpty() || P.X > Sections[0].Last().X) Sections[0].Add(P);
     }
-    if (C.bInsideRail)
-    {
-        const double Side = C.Side()*(C.EntryWidth*(Limit-.5)-C.RailInset);
-        InsideRail = {J.World({C.RailStart-C.EntryLength,Side}), J.World({C.RailExtension,Side})};
-    }
+    FVector2D RailStart, RailEnd;
+    if (J.InsideRailSegment(RailStart, RailEnd)) InsideRail = {RailStart, RailEnd};
 }
 
 void FJumpGeometry::BuildDouble(const FCarpetJump& J)

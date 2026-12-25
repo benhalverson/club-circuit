@@ -142,9 +142,18 @@ bool FCarpetLayout::IsReadable() const
     {
         if (Version < 7 && J.Type != ECarpetJumpType::Double) return false;
         if (!J.Id.IsValid() || BarrierIds.Contains(J.Id) || J.Position.ContainsNaN() || !FMath::IsFinite(J.Yaw) ||
-            !FJumpGeometry::ProfileError(J).IsEmpty() || J.Approach.Local.ContainsNaN() ||
+            J.Approach.Local.ContainsNaN() ||
             !FMath::IsFinite(J.Approach.RelativeYaw) || !FMath::IsFinite(J.Attachment.Key) ||
             !FMath::IsFinite(J.Attachment.RelativeYaw)) return false;
+        // FittedSides is transient. The inside rail may end beyond the nominal
+        // deck, so validate it against the saved floor rails on both read and write.
+        if (J.Type == ECarpetJumpType::CornerTabletop && J.bFillLane && J.Corner.bInsideRail)
+        {
+            auto Fitted = J;
+            FJumpGeometry::FitToRails(Fitted, Barriers, Room);
+            if (!FJumpGeometry::ProfileError(Fitted).IsEmpty()) return false;
+        }
+        else if (!FJumpGeometry::ProfileError(J).IsEmpty()) return false;
         BarrierIds.Add(J.Id);
     }
     for (const auto& P : Sketch.Center) if (P.ContainsNaN()) return false;
@@ -159,6 +168,23 @@ bool FCarpetLayout::IsReadable() const
         }
     }
     return true;
+}
+
+bool FCarpetJump::InsideRailSegment(FVector2D& Start, FVector2D& End) const
+{
+    if (Type != ECarpetJumpType::CornerTabletop || !Corner.bInsideRail) return false;
+    const double Side = Corner.Side() * (Corner.EntryWidth * (EntryInsideFraction() - .5) - Corner.RailInset);
+    Start = World({Corner.RailStart - Corner.EntryLength, Side});
+    End = World({Corner.RailExtension, Side});
+    return true;
+}
+
+bool FCarpetLayout::AnyInsideRail(TFunctionRef<bool(FVector2D, FVector2D)> Matches) const
+{
+    FVector2D A, B;
+    for (const auto& Jump : Jumps)
+        if (Jump.InsideRailSegment(A,B) && Matches(A,B)) return true;
+    return false;
 }
 
 FCarpetSketch FCarpetJump::Spawn() const

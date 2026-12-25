@@ -190,14 +190,15 @@ bool FJumpEditorTest::RunTest(const FString& Parameters)
     auto Mouse = [](FVector2D At) {
         return FPointerEvent(0, At, At, {EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0, FModifierKeysState());
     };
-    auto DragGraph = [&](FVector2D At, FVector2D To) {
+    auto DragGraph = [&](FVector2D At, FVector2D To, int32 Steps = 1) {
         auto* Rows = UI.Form->GetChildren();
         for (int32 I = 0; I < Rows->Num(); ++I)
         {
             const auto Graph = Rows->GetChildAt(I);
             if (Graph->GetTag() != TEXT("JumpProfileGraph")) continue;
             Graph->OnMouseButtonDown(Side, Mouse(At));
-            Graph->OnMouseMove(Side, Mouse(To));
+            for (int32 Step = 1; Step <= Steps; ++Step)
+                Graph->OnMouseMove(Side, Mouse(FMath::Lerp(At, To, double(Step)/Steps)));
             Graph->OnMouseButtonUp(Side, Mouse(To));
             return;
         }
@@ -313,6 +314,59 @@ bool FJumpEditorTest::RunTest(const FString& Parameters)
     auto TooWide = Jumps[0].Drop;
     TooWide.Width = 270;
     TestFalse(TEXT("Filling cannot hide an overlap with the minimum width"), Tool->SetDropOffProfile(0,TooWide));
+
+    Tool->LoadNorCalCCW();
+    UI.bJumps = true;
+    UI.SlatePrepass(1.f);
+    const auto Margins = UI.EditorMargins();
+    UI.Selected = 0;
+    UI.SlatePrepass(1.f);
+    TestTrue(TEXT("Selecting a jump keeps the overhead view stable between clicks"),
+        Margins.Equals(UI.EditorMargins(),.01));
+    if (!TestTrue(TEXT("Open the fitted turn"), Tool->OpenJumpProfile(0))) return false;
+    const auto& Table = Jumps[0];
+    auto& Corner = UI.Draft.Corner;
+    UI.CommitProfileValue(Corner.RailInset, 2.54, 1.9685);
+    UI.CommitProfileValue(Corner.EntryLength, CmPerFoot, 2.79672);
+    TestTrue(TEXT("Tabbing through rounded fields preserves exact rail contact"),
+        Corner.RailInset == Table.Corner.RailInset && Corner.EntryLength == Table.Corner.EntryLength &&
+        UI.DraftCheck.Problem.IsEmpty());
+    UI.CommitProfileValue(Corner.Height, 2.54, 7.25);
+    TestTrue(TEXT("An actual edit still changes the profile"), FMath::IsNearlyEqual(Corner.Height,7.25*2.54,.00001));
+    const FJumpGeometry Shape(Table);
+    auto Local = [&](FVector2D P) { return (P - Table.Position).GetRotated(-Table.Yaw); };
+    FBox2D Bounds(ForceInit);
+    for (const auto& Area : Shape.Footprints)
+        for (const auto P : Area.Outline()) Bounds += Local(P);
+    const double Scale = FMath::Min((900*.33-36)/Bounds.GetSize().Y,230/Bounds.GetSize().X);
+    const auto Tip = Local(Shape.Path.Last()) - Bounds.GetCenter();
+    const FVector2D Hit(751.5+Tip.Y*Scale,150-Tip.X*Scale);
+    // The first move drops the square turn's automatic rail fit. The second
+    // must still rotate about the pivot the driver grabbed.
+    DragGraph(Hit, Hit + FVector2D(.2*CmPerFoot*Scale,0), 2);
+    TestTrue(TEXT("The fitted turn follows small successive movements without jumping"),
+        UI.Draft.Corner.TurnDegrees > 92. && UI.Draft.Corner.TurnDegrees < 93.);
+    Tool->CancelJumpProfile();
+    if (!Tool->OpenJumpProfile(0)) return false;
+    const double Fit = (900*.67-48)/(Corner.EntryLength+Shape.DeckTravel+Corner.ExitLength);
+    const FVector2D Peak(24+(Corner.EntryLength+Shape.DeckTravel)*Fit,150-Corner.Height*Fit*.5);
+    DragGraph(Peak, Peak+FVector2D(0,1));
+    TestTrue(TEXT("A vertical nudge keeps the exact deck length and fit"),
+        Corner.DeckLength == Table.Corner.DeckLength && !UI.Draft.FittedSides.IsEmpty());
+    Tool->CancelJumpProfile();
+    if (!Tool->OpenJumpProfile(0)) return false;
+    DragGraph(Peak, Peak+FVector2D(.2*CmPerFoot*Fit,0), 2);
+    TestTrue(TEXT("Small deck drags change the nominal length continuously and keep the exit width"),
+        Corner.DeckLength > Table.Corner.DeckLength && Corner.DeckLength < Table.Corner.DeckLength+CmPerFoot &&
+        Corner.ExitWidth == Table.Corner.ExitWidth);
+    const FJumpGeometry Longer(UI.Draft);
+    const auto& Deck = Longer.Surfaces[1].Area;
+    const auto& Exit = Longer.Surfaces[2].Area;
+    TestTrue(TEXT("The fitted profile follows the pointer and keeps a sealed deck and exit"),
+        UI.DraftCheck.Problem.IsEmpty() && !UI.Draft.FittedSides.IsEmpty() &&
+        FMath::IsNearlyEqual(Longer.DeckTravel, Shape.DeckTravel+.2*CmPerFoot, .001) &&
+        Deck.Point(0,1).Equals(Exit.Point(0,1),.001) && Deck.Point(1,1).Equals(Exit.Point(0,0),.001));
+    Tool->CancelJumpProfile();
     return true;
 }
 #endif

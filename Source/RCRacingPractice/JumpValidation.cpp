@@ -1,10 +1,8 @@
 #include "JumpGeometry.h"
 
-using namespace CarpetRail;
-
 namespace
 {
-    bool OnCarpet(const FRectangle& Box, FVector2D Room)
+    bool OnCarpet(const CarpetRail::FRectangle& Box, FVector2D Room)
     {
         const auto Extent = Box.Center.GetAbs() + Box.Bounds().GetExtent();
         return Extent.X <= Room.X*.5 && Extent.Y <= Room.Y*.5;
@@ -14,18 +12,15 @@ namespace
     {
         if (!Lane.InLane(Box.Point(.5,.5), bClosed)) return false;
         // An edge through the interior also catches bends between the corners.
-        auto Crosses = [&](FVector2D A, FVector2D B) {
-            return Box.Crosses(A, B);
-        };
         for (int32 Side : {1,2})
         {
             const auto& Path = Lane.Paths[Side].Points;
             for (int32 I = 1; I < Path.Num(); ++I)
-                if (Crosses(Path[I-1], Path[I])) return false;
+                if (Box.Crosses(Path[I-1], Path[I])) return false;
         }
         const auto& L = Lane.Paths[1].Points;
         const auto& R = Lane.Paths[2].Points;
-        return bClosed || !(Crosses(L[0],R[0]) || Crosses(L.Last(),R.Last()));
+        return bClosed || !(Box.Crosses(L[0],R[0]) || Box.Crosses(L.Last(),R.Last()));
     }
 }
 
@@ -34,7 +29,7 @@ void FJumpValidation::Validate(const FCarpetLayout& L, const FCarpetGeometry& La
     *this = FJumpValidation();
     TArray<TOptional<FJumpGeometry>> Previous;
     Previous.SetNum(L.Jumps.Num());
-    TArray<FShape> Shapes;
+    TArray<CarpetRail::FShape> Shapes;
     Shapes.Reserve(L.Barriers.Num());
     for (const auto& B : L.Barriers) Shapes.Emplace(B);
 
@@ -75,7 +70,7 @@ void FJumpValidation::Validate(const FCarpetLayout& L, const FCarpetGeometry& La
                     Barriers.Add(K);
                     Flag(TEXT("Keep the entire marker or rail on its jump."));
                 }
-                if (!G.InsideRail.IsEmpty() && Shape.Hits(Segment(G.InsideRail[0],G.InsideRail.Last())))
+                if (!G.InsideRail.IsEmpty() && Shape.Hits(CarpetRail::Segment(G.InsideRail[0],G.InsideRail.Last())))
                 {
                     Barriers.Add(K);
                     Flag(TEXT("Move the marker or rail clear of the inside rail."));
@@ -83,7 +78,7 @@ void FJumpValidation::Validate(const FCarpetLayout& L, const FCarpetGeometry& La
                 for (int32 Other = 0; Other < L.Barriers.Num(); ++Other)
                 {
                     if (Other == K || !Shape.Bounds.Intersect(Shapes[Other].Bounds)) continue;
-                    if (Conflicts(Piece, L.Barriers[Other]))
+                    if (CarpetRail::Conflicts(Piece, L.Barriers[Other]))
                     {
                         Barriers.Add(K);
                         Barriers.Add(Other);
@@ -97,7 +92,7 @@ void FJumpValidation::Validate(const FCarpetLayout& L, const FCarpetGeometry& La
                 Flag(Piece.IsDot() ? TEXT("Ramp intersects a dot.") : TEXT("Ramp intersects a rail."));
             }
         }
-        if (L.Sketch.bHasStart && G.Hits(Buggy(L.Sketch))) bStartBlocked = true;
+        if (L.Sketch.bHasStart && G.Hits(CarpetRail::Buggy(L.Sketch))) bStartBlocked = true;
     }
 }
 
@@ -107,7 +102,7 @@ FString FJumpValidation::ApproachError(const FCarpetLayout& L, int32 Index)
     return PoseError(L, L.Jumps[Index].Spawn());
 }
 
-bool FJumpValidation::InsideLane(const FRectangle& Box, const FCarpetGeometry& Lane, bool bClosed)
+bool FJumpValidation::InsideLane(const CarpetRail::FRectangle& Box, const FCarpetGeometry& Lane, bool bClosed)
 {
     const auto X = Box.Forward*Box.Half.X, Y = Box.Side()*Box.Half.Y;
     return WithinLane({Box.Center-X-Y, X*2, Y*2}, Lane, bClosed);
@@ -115,7 +110,7 @@ bool FJumpValidation::InsideLane(const FRectangle& Box, const FCarpetGeometry& L
 
 TOptional<double> FJumpValidation::StartHeight(const FCarpetLayout& L, const FCarpetSketch& Pose)
 {
-    const auto Body = Buggy(Pose);
+    const auto Body = CarpetRail::Buggy(Pose);
     double Height = 0;
     for (const auto& J : L.Jumps)
     {
@@ -124,14 +119,13 @@ TOptional<double> FJumpValidation::StartHeight(const FCarpetLayout& L, const FCa
         // A jump approach may start on a level tabletop. The whole car,
         // including both axles, must fit without straddling a slope or rail.
         if (J.Type != ECarpetJumpType::CornerTabletop || G.Surfaces.Num() != 3) return {};
-        if (!G.InsideRail.IsEmpty() && Segment(G.InsideRail[0],G.InsideRail.Last()).Intersects(Body)) return {};
+        if (!G.InsideRail.IsEmpty() && CarpetRail::Segment(G.InsideRail[0],G.InsideRail.Last()).Intersects(Body)) return {};
         const auto& Deck = G.Surfaces[1].Area;
         if (!Deck.Contains(Body.Center)) return {};
         const auto Edges = Deck.Outline();
         for (int32 K = 1; K < Edges.Num(); ++K)
         {
-            double Near, Far;
-            if (Body.Clip(Edges[K-1],Edges[K]-Edges[K-1],Near,Far) && Near < 1 && Far > 0) return {};
+            if (Body.IntersectsSegment(Edges[K-1],Edges[K])) return {};
         }
         Height = J.Corner.Height;
     }
@@ -140,11 +134,11 @@ TOptional<double> FJumpValidation::StartHeight(const FCarpetLayout& L, const FCa
 
 FString FJumpValidation::PoseError(const FCarpetLayout& L, const FCarpetSketch& Pose)
 {
-    const auto Body = Buggy(Pose);
+    const auto Body = CarpetRail::Buggy(Pose);
     if (!OnCarpet(Body, L.Room)) return TEXT("Approach crosses the perimeter.");
     for (const auto& B : L.Barriers)
     {
-        const FShape Shape(B);
+        const CarpetRail::FShape Shape(B);
         if (!Shape.Inside(L.Room)) return TEXT("Barrier outside the carpet.");
         if (Shape.Hits(Body)) return TEXT("Approach intersects a rail or dot.");
     }

@@ -23,6 +23,7 @@ namespace CarpetRail
         FTransform Transform(double Height) const;
         double Distance(FVector2D P) const;
         bool Intersects(const FRectangle& Other) const;
+        bool IntersectsSegment(FVector2D A, FVector2D B) const;
         bool Clip(FVector2D Origin, FVector2D Axis, double& Near, double& Far) const;
     };
 

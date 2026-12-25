@@ -81,6 +81,7 @@ private:
     FCarpetJump Draft;
     FJumpValidation DraftCheck;
     void RefreshDraft();
+    void CommitProfileValue(double& Value, double Unit, double Number);
     EBarrierMode BarrierMode = EBarrierMode::None;
     EBarrierKind PieceKind = EBarrierKind::FourFeet;
     bool EditingBarriers() const { return BarrierMode != EBarrierMode::None; }

@@ -1,8 +1,6 @@
 #include "JumpGeometry.h"
 #include "Algo/BinarySearch.h"
 
-using namespace CarpetRail;
-
 FVector2D FJumpFootprint::Limits(double X) const
 {
     if (Rows.IsEmpty()) return {0,1};
@@ -67,19 +65,18 @@ bool FJumpFootprint::Intersects(const FJumpFootprint& Other) const
     return true;
 }
 
-bool FJumpFootprint::Intersects(const FRectangle& Box) const
+bool FJumpFootprint::Intersects(const CarpetRail::FRectangle& Box) const
 {
     if (!Rows.IsEmpty())
     {
         const auto Loop = Outline();
         if (!FBox2D(Loop).Intersect(Box.Bounds())) return false;
         if (Contains(Box.Center)) return true;
-        FRectangle Interior = Box;
+        CarpetRail::FRectangle Interior = Box;
         Interior.Half -= FVector2D(1.e-6,1.e-6);
         for (int32 I = 1; I < Loop.Num(); ++I)
         {
-            double Near, Far;
-            if (Interior.Clip(Loop[I-1], Loop[I]-Loop[I-1], Near, Far) && Near < 1 && Far > 0) return true;
+            if (Interior.IntersectsSegment(Loop[I-1], Loop[I])) return true;
         }
         return false;
     }
@@ -87,7 +84,7 @@ bool FJumpFootprint::Intersects(const FRectangle& Box) const
     return Intersects(FJumpFootprint{Box.Center-X-Y, X*2, Y*2});
 }
 
-bool FJumpFootprint::Intersects(const FShape& Shape) const
+bool FJumpFootprint::Intersects(const CarpetRail::FShape& Shape) const
 {
     if (!Shape.Boxes.IsEmpty())
         return Shape.Boxes.ContainsByPredicate([&](const auto& Box) { return Intersects(Box); });
@@ -95,7 +92,7 @@ bool FJumpFootprint::Intersects(const FShape& Shape) const
     if (Contains(P)) return true;
     const auto Loop = Outline();
     for (int32 I = 1; I < Loop.Num(); ++I)
-        if (FVector2D::Distance(P, FMath::ClosestPointOnSegment2D(P, Loop[I-1], Loop[I])) < DotRadius)
+        if (FVector2D::Distance(P, FMath::ClosestPointOnSegment2D(P, Loop[I-1], Loop[I])) < CarpetRail::DotRadius)
             return true;
     return false;
 }
@@ -131,9 +128,8 @@ bool FJumpFootprint::Crosses(FVector2D A, FVector2D B) const
         return false;
     }
     const auto P = Coordinates(A);
-    const FRectangle Unit{{.5,.5}, {1,0}, {.5-.01/U.Size(), .5-.01/V.Size()}};
-    double Near, Far;
-    return Unit.Clip(P, Coordinates(B)-P, Near, Far) && Near < 1 && Far > 0;
+    const CarpetRail::FRectangle Unit{{.5,.5}, {1,0}, {.5-.01/U.Size(), .5-.01/V.Size()}};
+    return Unit.IntersectsSegment(P, Coordinates(B));
 }
 
 double FJumpSurface::HeightAt(double U, FVector* Normal) const
@@ -169,12 +165,12 @@ bool FJumpGeometry::Contains(FVector2D P) const
     return Footprints.ContainsByPredicate([&](const auto& Area) { return Area.Contains(P); });
 }
 
-bool FJumpGeometry::Hits(const FRectangle& Body) const
+bool FJumpGeometry::Hits(const CarpetRail::FRectangle& Body) const
 {
     return Surfaces.ContainsByPredicate([&](const auto& S) { return S.Area.Intersects(Body); });
 }
 
-bool FJumpGeometry::Hits(const FShape& Barrier) const
+bool FJumpGeometry::Hits(const CarpetRail::FShape& Barrier) const
 {
     return Surfaces.ContainsByPredicate([&](const auto& S) { return S.Area.Intersects(Barrier); });
 }

@@ -127,38 +127,53 @@ namespace
             if (Handle == EHandle::None) return FReply::Handled();
             Frozen = View;
             Travel = Shape.DeckTravel;
+            InsideAtGrab = Jump->EntryInsideFraction() - .5;
+            DeckLengthAtGrab = Jump->Corner.DeckLength;
             return FReply::Handled().CaptureMouse(AsShared());
         }
 
         void DragCorner(Point Q)
         {
             auto& C = Jump->Corner;
-            const double Inside = Jump->bFillLane && Jump->FittedSides.Num() == 3 ?
-                Jump->FittedSides[0].Rows[0].Z - .5 : .5;
             if (Handle == EHandle::Toe) C.EntryLength = FMath::Max(1., -Q.X);
             if (Handle == EHandle::Lip) C.Height = FMath::Max(1., Q.Y);
             if (Handle == EHandle::Exit) C.ExitLength = FMath::Max(1., Q.X-Travel);
             if (Handle == EHandle::Peak)
             {
-                // The unfolded length includes the turn. Invert the same path
-                // used for painting, keeping the deck width and both ramps fixed.
-                double Low = FMath::Max(1., C.ExitWidth), High = 100000;
-                for (int32 I = 0; I < 24; ++I)
+                // Use the same unfolded, fitted path as the visible profile.
+                // Do not perturb an exact length on a purely vertical drag.
+                if (FMath::IsNearlyEqual(Q.X, Travel, 1.e-6))
                 {
-                    C.DeckLength = (Low+High)*.5;
-                    if (FJumpGeometry(*Jump).DeckTravel < Q.X) Low = C.DeckLength;
-                    else High = C.DeckLength;
+                    C.DeckLength = DeckLengthAtGrab;
+                    return;
                 }
+                auto Trial = *Jump;
+                double Low = FMath::Max(1., C.ExitWidth), High = 100000;
+                Trial.Corner.DeckLength = Low;
+                if (FJumpGeometry(Trial).DeckTravel >= Q.X)
+                {
+                    C.DeckLength = Low;
+                    return;
+                }
+                for (int32 I = 0; I < 32; ++I)
+                {
+                    Trial.Corner.DeckLength = (Low+High)*.5;
+                    if (FJumpGeometry(Trial).DeckTravel < Q.X) Low = Trial.Corner.DeckLength;
+                    else High = Trial.Corner.DeckLength;
+                }
+                C.DeckLength = (Low+High)*.5;
             }
             if (Handle == EHandle::Turn)
             {
-                const double Heading = FMath::Atan2(C.Side()*Q.Y-C.DeckWidth*Inside, Q.X);
+                // Leaving 90° drops the square deck's rail fit. Keep the
+                // original pivot in the same frame as the captured pointer.
+                const double Heading = FMath::Atan2(C.Side()*Q.Y-C.DeckWidth*InsideAtGrab, Q.X);
                 const double OffsetAngle = FMath::Atan2(C.DeckLength*.5,C.ExitLength);
                 C.TurnDegrees = FMath::Clamp(FMath::RadiansToDegrees(Heading+OffsetAngle),30.,150.);
             }
             if (Handle == EHandle::RailBase || Handle == EHandle::RailEnd)
             {
-                C.RailInset = FMath::Clamp(C.EntryWidth*Inside-C.Side()*Q.Y, CarpetRail::Width*.5,
+                C.RailInset = FMath::Clamp(C.EntryWidth*InsideAtGrab-C.Side()*Q.Y, CarpetRail::Width*.5,
                     FMath::Max(CarpetRail::Width*.5,C.EntryWidth-CarpetRail::Width*.5));
                 if (Handle == EHandle::RailBase) C.RailStart = FMath::Clamp(C.EntryLength+Q.X, 0., C.EntryLength-1);
                 else C.RailExtension = FMath::Max(0., Q.X);
@@ -238,8 +253,7 @@ namespace
                     Value, FCoreStyle::GetDefaultFontStyle("Regular", 10), ESlateDrawEffect::None, FLinearColor::White);
             };
             const FLinearColor Grid(.13f,.18f,.21f);
-            const FLinearColor Mint(.24f,.92f,.62f);
-            const auto Color = Check->Problem.IsEmpty() ? Mint : FLinearColor(1,.25f,.17f);
+            const auto Color = Check->Problem.IsEmpty() ? FLinearColor(.24f,.92f,.62f) : FLinearColor(1,.25f,.17f);
             const double W = View.SideWidth;
             double Step = CmPerFoot;
             while (Step*View.Scale.X < 18) Step *= 2;
@@ -327,6 +341,8 @@ namespace
         Point Offset;
         bool bPlan = false;
         double Travel = 0;
+        double InsideAtGrab = .5;
+        double DeckLengthAtGrab = 0;
     };
 }
 
@@ -395,8 +411,10 @@ TSharedRef<SWidget> SCarpetOverlay::JumpTools()
         ResetSelection(true);
         BarrierMode = EBarrierMode::Dots;
     }) ];
+    // The footer height drives the overhead camera. Reserve the selection
+    // controls so a first click cannot move the target of the second click.
     auto Row = SNew(SHorizontalBox).Visibility_Lambda([this] {
-        return JumpSelected() ? EVisibility::Visible : EVisibility::Collapsed;
+        return JumpSelected() ? EVisibility::Visible : EVisibility::Hidden;
     });
     auto Tool = [&](TSharedRef<SWidget> Widget) { Row->AddSlot().AutoWidth().Padding(2,0).VAlign(VAlign_Center)[Widget]; };
     Tool(Button(TEXT("Profile"), [this] { Show(EDialog::Profile); }));
@@ -443,9 +461,16 @@ TSharedRef<SWidget> SCarpetOverlay::JumpTools()
 void SCarpetOverlay::RefreshDraft()
 {
     if (!Editor.IsValid()) return;
-    const auto& L = Editor->Current();
-    FJumpGeometry::FitToRails(Draft,L.Barriers,L.Room);
-    DraftCheck = Editor->CheckProfile(Selected, Draft);
+    DraftCheck = Editor->PrepareProfile(Selected, Draft);
+}
+
+void SCarpetOverlay::CommitProfileValue(double& Value, double Unit, double Number)
+{
+    // Slate commits the displayed five decimal places on focus loss. Preserve
+    // exact metric dimensions when the displayed feet or inches did not change.
+    if (FMath::IsNearlyEqual(Value/Unit, Number, .000005 + 1.e-12)) return;
+    Value = Number*Unit;
+    RefreshDraft();
 }
 
 void SCarpetOverlay::ProfileEditor()
@@ -483,8 +508,7 @@ void SCarpetOverlay::ProfileEditor()
             [ SNew(SNumericEntryBox<double>).MinDesiredValueWidth(82).MinFractionalDigits(1).MaxFractionalDigits(5)
                 .Value_Lambda([Value, Unit]() -> TOptional<double> { return *Value/Unit; })
                 .OnValueCommitted_Lambda([this, Value, Unit](double N, ETextCommit::Type) {
-                    *Value = N*Unit;
-                    RefreshDraft();
+                    CommitProfileValue(*Value, Unit, N);
                 }) ]
             + SHorizontalBox::Slot().AutoWidth().Padding(6,0).VAlign(VAlign_Center)
             [ SNew(SBox).WidthOverride(92)[ SNew(STextBlock).Text_Lambda([Value, Unit] {
@@ -562,7 +586,7 @@ void SCarpetOverlay::ProfileEditor()
         return Draft.bFillLane ? EVisibility::Visible : EVisibility::Collapsed;
     }).Text_Lambda([this] {
         if (Draft.FittedSides.IsEmpty())
-            return FText::FromString(TEXT("Rail fill needs a 90° deck with entry and exit widths matching the deck."));
+            return FText::FromString(TEXT("Rail fill needs a 90° turn with the entry as wide as the deck."));
         const auto Widths = Draft.EndWidths();
         return FText::FromString(FString::Printf(TEXT("Widths are minimums. Fitted entry %.2f ft   ·   exit %.2f ft"),
             Widths.X/CmPerFoot,Widths.Y/CmPerFoot));

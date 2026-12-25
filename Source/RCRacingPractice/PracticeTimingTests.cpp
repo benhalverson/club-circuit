@@ -250,6 +250,16 @@ bool FPracticeTimingTest::RunTest(const FString& Parameters)
     Clock.Step({.17,Floor(7.55,13.15),250.},Track,*Run);
     TestTrue(TEXT("Brushing the divider preserves the lap"), Clock.LapStart == Started && Run->Laps.IsEmpty());
     TestTrue(TEXT("A divider crossing is a cut"), Track.CrossesRail(Floor(8.13,20),Floor(8.17,20)));
+    TestTrue(TEXT("The raised tabletop guard continues the divider for timing"),
+        Track.CrossesRail(Floor(16.19,17),Floor(16.21,17)) && Track.NearBoundary(Floor(16.19,17),0.));
+    TestTrue(TEXT("The sealed joint at the ramp toe is part of the cut line"),
+        Track.CrossesRail(Floor(16.19,18.3984),Floor(16.21,18.3984)));
+    TestFalse(TEXT("Brushing the tabletop guard stays on the same side"),
+        Track.CrossesRail(Floor(16.1,17),Floor(16.19,17)));
+    NorCal.Jumps[0].Corner.bInsideRail = false;
+    TestFalse(TEXT("Removing the guard also removes its cut line"),
+        Track.CrossesRail(Floor(16.19,17),Floor(16.21,17)));
+    NorCal.Jumps[0].Corner.bInsideRail = true;
     TestTrue(TEXT("Wide exit around the green tip counts"), Track.OnCourse(Floor(13.10,38.53)));
     const FVector2D RoomFeet = NorCal.Room / CmPerFoot;
     TestTrue(TEXT("Touching the stand end wall counts"), Track.OnCourse(Floor(8.88,RoomFeet.Y-.22)));

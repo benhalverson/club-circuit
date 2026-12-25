@@ -346,18 +346,22 @@ TOptional<double> ACarpetEditor::RailClearance(FVector2D Position) const
     const auto Mid = (Section->Left + Section->Right) * .5;
     const auto Axis = (Section->Right - Section->Left).GetSafeNormal();
     double Negative = DBL_MAX, Positive = DBL_MAX;
-    for (const auto& B : Pieces())
+    auto Measure = [&](const CarpetRail::FRectangle& Box) {
+        double Near, Far;
+        if (!Box.Clip(Mid, Axis, Near, Far)) return false;
+        if (Near <= 0 && Far >= 0) return true;
+        if (Far < 0) Negative = FMath::Min(Negative, -Far);
+        else Positive = FMath::Min(Positive, Near);
+        return false;
+    };
+    const auto& Course = Preview ? Preview->Candidate : Layout;
+    if (Course.AnyInsideRail([&](FVector2D A, FVector2D B) { return Measure(CarpetRail::Segment(A,B)); }))
+        return 0.;
+    for (const auto& B : Course.Barriers)
     {
         if (B.IsDot()) continue;
         const CarpetRail::FShape Shape(B);
-        for (const auto& Box : Shape.Boxes)
-        {
-            double Near, Far;
-            if (!Box.Clip(Mid, Axis, Near, Far)) continue;
-            if (Near <= 0 && Far >= 0) return 0.;
-            if (Far < 0) Negative = FMath::Min(Negative, -Far);
-            else Positive = FMath::Min(Positive, Near);
-        }
+        if (Shape.Boxes.ContainsByPredicate(Measure)) return 0.;
     }
     if (Negative == DBL_MAX || Positive == DBL_MAX) return {};
     return Negative + Positive;

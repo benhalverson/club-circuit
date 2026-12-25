@@ -102,6 +102,12 @@ bool FNorCalJumpTest::RunTest(const FString& Parameters)
         !Raised.IsEmpty() && !Raised.ContainsByPredicate([&](const FTransform& Box) {
             return FMath::Abs((FVector2D(Box.GetTranslation())-A) ^ Forward) >= .01;
         }));
+    auto Persisted = Layout;
+    Persisted.Jumps[0].Corner.RailExtension = 78 * 2.54;
+    for (auto& Jump : Persisted.Jumps) Jump.FittedSides.Reset();
+    TestTrue(TEXT("A saved guard may extend onto the fitted part of the deck"), Persisted.IsReadable());
+    Persisted.Jumps[0].Corner.RailExtension = 100 * 2.54;
+    TestFalse(TEXT("A guard beyond the fitted deck is still invalid"), Persisted.IsReadable());
     auto Pose = Layout.Jumps[1].Spawn();
     TestEqual(TEXT("The unchanged outbound practice start sits on the level tabletop"),
         FJumpValidation::StartHeight(Layout,Pose).Get(-1.),Table.Corner.Height);
@@ -175,6 +181,34 @@ bool FJumpSurfaceTest::RunTest(const FString& Parameters)
     J.Drop.Rise = 20;
     const FJumpGeometry Wedge(J);
     TestTrue(TEXT("Calculated incline"), FMath::IsNearlyEqual(J.Drop.Incline(), 5.710593, .00001));
+    FCarpetBarrier Rail;
+    Rail.SetType(EBarrierKind::FourFeet);
+    Rail.Position = {-100.,0.};
+    if (!TestTrue(TEXT("Mount a four-foot rail along the slope"), Wedge.Mount(Rail,J.Id))) return false;
+    auto CheckLength = [&](const FJumpGeometry& Surface) {
+        Surface.Resolve(Rail);
+        auto Contact = [&](double Fraction) {
+            const auto P = Rail.Point(Fraction);
+            return FVector(P,Surface.HeightAt(P).Get(-1.));
+        };
+        TestTrue(TEXT("The physical rail keeps its catalog length"), FMath::IsNearlyEqual(
+            FVector::Distance(Contact(0),Contact(1)),4*CmPerFoot,.001));
+    };
+    CheckLength(Wedge);
+    auto Steep = J;
+    Steep.Drop.Rise = Steep.Drop.Length;
+    CheckLength(FJumpGeometry(Steep));
+    const FJumpGeometry Incline(Steep);
+    for (bool bMirror : {false,true})
+    {
+        FCarpetBarrier Bend;
+        Bend.Configure(int32(EBarrierKind::Bend135),{-100,0},0,bMirror);
+        const double Span = FVector2D::Distance(Bend.Point(0),Bend.Point(1));
+        if (!TestTrue(TEXT("Mount bend on wedge"), Incline.Mount(Bend,Steep.Id))) return false;
+        auto Tip = [&](double T) { return FVector(Bend.Point(T),Incline.HeightAt(Bend.Point(T)).Get(-1.)); };
+        TestTrue(TEXT("The bend keeps its radius when tilted"),
+            FMath::IsNearlyEqual(FVector::Distance(Tip(0), Tip(1)), Span, .001));
+    }
     TestTrue(TEXT("Constant ramp gradient"), FMath::IsNearlyEqual(Wedge.HeightAt({-150,0}).Get(-1.), 5., 1.e-5) &&
         FMath::IsNearlyEqual(Wedge.HeightAt({-50,0}).Get(-1.), 15., 1.e-5));
     TestTrue(TEXT("Vertical face and no landing"), Wedge.Surfaces.Num() == 1 &&

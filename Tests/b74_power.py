@@ -31,6 +31,9 @@ def check():
     yield from frames(15)
     command = lambda value: ue.SystemLibrary.execute_console_command(world, value)
     command("t.OverrideFPS 60")
+    # The jump lip covers (0, 0) in this layout. The separate measured
+    # straight must still spawn on its own flat floor at the same coordinates.
+    board.load_double_practice()
     assert board.open_board()
     if "-PowerReopen" in args:
         assert board.power_value("Offset mm") == "-4"

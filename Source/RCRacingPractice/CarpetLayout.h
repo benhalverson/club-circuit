@@ -76,6 +76,8 @@ struct FBarrierMount
     UPROPERTY() FVector2D UV = FVector2D::ZeroVector;
     UPROPERTY() double RelativeYaw = 0;
     UPROPERTY() bool bMirror = false;
+    // Derived from the current surface. Save only the anchor and heading.
+    TArray<FVector2D> ProjectedRail;
 };
 
 USTRUCT(BlueprintType)
@@ -102,7 +104,7 @@ public:
     double Turn() const;
     double Length() const;
     FVector2D LocalPoint(double Fraction) const;
-    FVector2D Point(double Fraction) const { return Position + LocalPoint(Fraction).GetRotated(Yaw); }
+    FVector2D Point(double Fraction) const;
     TArray<FVector2D> Points() const;
 };
 
@@ -199,6 +201,9 @@ struct FJumpSides
 {
     GENERATED_BODY()
     UPROPERTY(Transient) TArray<FVector> Rows;
+
+    double WidthAtStart() const { return Rows[0].Z - Rows[0].Y; }
+    double WidthAtEnd() const { return Rows.Last().Z - Rows.Last().Y; }
 };
 
 USTRUCT()
@@ -231,12 +236,20 @@ struct FCarpetJump
         if (Type == ECarpetJumpType::DropOff) return Drop.Width;
         return Type == ECarpetJumpType::CornerTabletop ? Corner.EntryWidth : Width;
     }
+    double EntryInsideFraction() const
+    {
+        return bFillLane && FittedSides.Num() == 3 ? FittedSides[0].Rows[0].Z : 1.;
+    }
+    double DeckLengthScale() const
+    {
+        return Corner.ExitWidth * FittedSides[2].WidthAtStart() / Corner.DeckLength;
+    }
+    bool InsideRailSegment(FVector2D& Start, FVector2D& End) const;
     FVector2D EndWidths() const
     {
         const double Exit = Type == ECarpetJumpType::CornerTabletop ? Corner.ExitWidth : EntryWidth();
         if (FittedSides.IsEmpty()) return {EntryWidth(),Exit};
-        const auto A = FittedSides[0].Rows[0], B = FittedSides.Last().Rows.Last();
-        return {EntryWidth()*(A.Z-A.Y), Exit*(B.Z-B.Y)};
+        return {EntryWidth()*FittedSides[0].WidthAtStart(), Exit*FittedSides.Last().WidthAtEnd()};
     }
     FCarpetSketch Spawn() const;
 };
@@ -261,6 +274,7 @@ struct FCarpetLayout
     UPROPERTY() bool bNorCalWallRides = false;
 
     bool IsReadable() const;
+    bool AnyInsideRail(TFunctionRef<bool(FVector2D, FVector2D)> Matches) const;
     static FCarpetLayout Demo();
     // Estimated from the photos with eight feet clear around the hairpin.
     inline static const FVector2D NorCalRoomFeet{91, 43.5};

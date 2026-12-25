@@ -617,7 +617,9 @@ bool ACarpetEditor::EndRun()
 
 bool ACarpetEditor::SpawnBuggy(const FCarpetSketch& S)
 {
-    const auto Height = FJumpValidation::StartHeight(Layout, S);
+    // The measured straight is its own level. The hidden editor layout can
+    // have a jump at the same XY, but its collision is disabled for this pass.
+    const auto Height = Straight ? TOptional<double>(0.) : FJumpValidation::StartHeight(Layout, S);
     if (!Height) return false;
     FActorSpawnParameters Spawn;
     Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;

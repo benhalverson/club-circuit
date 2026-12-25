@@ -171,8 +171,8 @@ private:
     double WorldStart = 0;
     TOptional<double> PhysicsStart;
     FString Summary, SavedRun;
-    FJumpValidation CheckProfile(int32 Index, const FCarpetJump& Draft) const;
-    bool ApplyProfile(int32 Index, const FCarpetJump& Draft);
+    FJumpValidation PrepareProfile(int32 Index, FCarpetJump& Draft) const;
+    bool ApplyProfile(int32 Index, FCarpetJump Draft);
     bool BeginDrive(const FCarpetSketch& Pose);
     bool SpawnBuggy(const FCarpetSketch& Pose);
     void PossessBuggy();

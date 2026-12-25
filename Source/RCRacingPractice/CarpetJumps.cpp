@@ -231,7 +231,7 @@ void ACarpetEditor::DeleteJump(int32 Index)
     RebuildJumps();
 }
 
-FJumpValidation ACarpetEditor::CheckProfile(int32 Index, const FCarpetJump& Draft) const
+FJumpValidation ACarpetEditor::PrepareProfile(int32 Index, FCarpetJump& Draft) const
 {
     FJumpValidation Result;
     if (!Layout.Jumps.IsValidIndex(Index) || Layout.Jumps[Index].Id != Draft.Id || Layout.Jumps[Index].Type != Draft.Type)
@@ -240,13 +240,17 @@ FJumpValidation ACarpetEditor::CheckProfile(int32 Index, const FCarpetJump& Draf
         return Result;
     }
     auto Candidate = Layout;
-    Candidate.Jumps[Index].Profile = Draft.Profile;
-    Candidate.Jumps[Index].Width = Draft.Width;
-    Candidate.Jumps[Index].Drop = Draft.Drop;
-    Candidate.Jumps[Index].Corner = Draft.Corner;
-    Candidate.Jumps[Index].bFillLane = Draft.bFillLane;
-    FJumpGeometry::FitToRails(Candidate.Jumps[Index],Candidate.Barriers,Candidate.Room);
-    Result.Problem = FJumpGeometry::ProfileError(Candidate.Jumps[Index]);
+    // Only the profile is editable here. Preserve the live pose, approach
+    // and attachment, and show exactly the fit that Apply will validate.
+    auto& Jump = Candidate.Jumps[Index];
+    Jump.Profile = Draft.Profile;
+    Jump.Width = Draft.Width;
+    Jump.Drop = Draft.Drop;
+    Jump.Corner = Draft.Corner;
+    Jump.bFillLane = Draft.bFillLane;
+    FJumpGeometry::FitToRails(Jump,Candidate.Barriers,Candidate.Room);
+    Draft = Jump;
+    Result.Problem = FJumpGeometry::ProfileError(Jump);
     if (!Result.Problem.IsEmpty()) return Result;
     FJumpGeometry::ResolveMounts(Candidate);
     Result.Validate(Candidate, Geometry);
@@ -310,15 +314,11 @@ bool ACarpetEditor::SetJumpProfile(int32 Index, const FJumpProfile& Profile, dou
     return ApplyProfile(Index, Draft);
 }
 
-bool ACarpetEditor::ApplyProfile(int32 Index, const FCarpetJump& Draft)
+bool ACarpetEditor::ApplyProfile(int32 Index, FCarpetJump Draft)
 {
-    if (Stand || Preview || !CheckProfile(Index, Draft).Problem.IsEmpty()) return false;
+    if (Stand || Preview || !PrepareProfile(Index, Draft).Problem.IsEmpty()) return false;
     BeginEdit();
-    Layout.Jumps[Index].Profile = Draft.Profile;
-    Layout.Jumps[Index].Width = Draft.Width;
-    Layout.Jumps[Index].Drop = Draft.Drop;
-    Layout.Jumps[Index].Corner = Draft.Corner;
-    Layout.Jumps[Index].bFillLane = Draft.bFillLane;
+    Layout.Jumps[Index] = MoveTemp(Draft);
     RebuildJumps();
     return true;
 }
