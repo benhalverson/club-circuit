@@ -207,6 +207,75 @@ bool FChassisNotesMountTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesMotorTest, "ClubCircuit.Carpet.ChassisNotes.Motor",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FChassisNotesMotorTest::RunTest(const FString& Parameters)
+{
+    using namespace ChassisNotes;
+    const auto Import = [](const FString& Sections) {
+        return Review({TEXT("buggy"), TEXT("Indoor"), TEXT("B74.2")}, {FSelection::ERoute::Saved, TEXT("s"), 2},
+            FString(TEXT(R"({"setup":{"id":"s","carId":"buggy","version":1,"current":false,"name":"Test","sections":)")) +
+            Sections + TEXT("}}"));
+    };
+    const auto Combined = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T"}})"));
+    const auto& Power = Combined.Working.power;
+    TestTrue(TEXT("A combined label supplies the winding without becoming the model"),
+        Combined.CanApply() && Combined.Warnings.IsEmpty() && Power.motor.make == "Team Powers" &&
+        Power.motor.model == B74::Motor{}.model && Power.motor.wind == 13.5);
+    const auto Output = B74::Powertrain{}.Step(Power, .01, 1, 0, true, 0);
+    TestTrue(TEXT("The reviewed motor drives the 13.5T curve"),
+        FMath::IsNearlyEqual(Output.rpmLimit, 24629.62963, .00001) &&
+        FMath::IsNearlyEqual(Output.peakTorque, .233333333, .000001));
+    const auto Conflict = Import(TEXT(R"({"drivetrain":{"motor":"Team Powers Actinium 13.5T"},
+        "electronics":{"motorTurns":21.5}})"));
+    const auto Warning = FString::Join(Conflict.Warnings, TEXT("\n"));
+    TestTrue(TEXT("Review flags a conflicting suffix and keeps the explicit winding"),
+        Conflict.CanApply() && Conflict.Working.power.motor.wind == 21.5 &&
+        Conflict.Working.power.motor.model == "Actinium" && Warning.Contains(TEXT("13.5T")) &&
+        Warning.Contains(TEXT("21.5T")));
+    const auto Agree = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T","motorWind":"13.50 T"}})"));
+    TestTrue(TEXT("A matching explicit value and suffix agree"),
+        Agree.CanApply() && Agree.Working.power.motor.wind == 13.5 && Agree.Warnings.IsEmpty());
+    const auto Part = Import(TEXT(R"({"electronics":{"motor":"TP-13.5T"}})"));
+    TestTrue(TEXT("A number inside a part ID is not a winding"),
+        Part.CanApply() && Part.Working.power.motor.model == "TP-13.5T" &&
+        Part.Working.power.motor.wind == B74::Motor{}.wind);
+    const auto Named = Import(TEXT(R"({"electronics":{"motorMake":"Hobbywing","motorModel":"Hobbywing V10 G4 13.5 t"},
+        "drivetrain":{"motor":"13.5T"}})"));
+    TestTrue(TEXT("Keep the manufacturer, model digits and one matching winding"),
+        Named.CanApply() && Named.Warnings.IsEmpty() && Named.Working.power.motor.model == "V10 G4" &&
+        B74Motor::Label(Named.Working.power.motor) == TEXT("Hobbywing V10 G4 13.5T"));
+    const auto Legacy = Import(TEXT(R"({"electronics":{"motor":"Team Powers 21.5 turns"}})"));
+    const auto Rows = FString::Join(Legacy.Imported, TEXT("\n"));
+    TestTrue(TEXT("Legacy units are normalized in review and retained verbatim in the source"),
+        Legacy.CanApply() && Legacy.Working.power.motor.wind == 21.5 && Rows.Contains(TEXT("21.5T")) &&
+        !Rows.Contains(TEXT("turn")) && Legacy.Source.Snapshot.Contains(TEXT("21.5 turns")));
+    const auto Duplicate = Import(TEXT(R"({"electronics":{"motorWind":"13.5T","motorTurns":13.5},
+        "drivetrain":{"motor":"Team Powers 13.50T"}})"));
+    TestTrue(TEXT("Equivalent sources do not silently fall back to stock"),
+        Duplicate.CanApply() && Duplicate.Warnings.IsEmpty() && Duplicate.Working.power.motor.wind == 13.5);
+    const auto Ambiguous = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T"},
+        "drivetrain":{"motor":"Team Powers 21.5T"}})"));
+    TestTrue(TEXT("Conflicting labels require review and leave the stock winding"),
+        !Ambiguous.Warnings.IsEmpty() && Ambiguous.Working.power.motor.wind == B74::Motor{}.wind);
+    const auto Options = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T / 21.5T"}})"));
+    TestTrue(TEXT("A label listing two choices cannot select the last one"),
+        !Options.Warnings.IsEmpty() && B74Motor::Label(Options.Working.power.motor) == TEXT("Team Powers 17.5T"));
+    const auto Compact = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T/21.5T"}})"));
+    TestTrue(TEXT("A slash between options is still ambiguous without spaces"),
+        !Compact.Warnings.IsEmpty() && B74Motor::Label(Compact.Working.power.motor) == TEXT("Team Powers 17.5T"));
+    const auto Invalid = Import(TEXT(R"({"electronics":{"motor":"Team Powers 41.5T"}})"));
+    TestTrue(TEXT("An unsupported winding is flagged and the review shows the actual fallback"),
+        Invalid.CanApply() && FString::Join(Invalid.Warnings, TEXT("\n")).Contains(TEXT("17.5T")) &&
+        B74Motor::Label(Invalid.Working.power.motor) == TEXT("Team Powers 17.5T"));
+    const auto Number = Import(TEXT(R"({"electronics":{"motor":"540"}})"));
+    TestTrue(TEXT("A numeric part number is retained as a name"),
+        Number.CanApply() && Number.Working.power.motor.model == "540" &&
+        Number.Working.power.motor.wind == B74::Motor{}.wind);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesConflictTest, "ClubCircuit.Carpet.ChassisNotes.Conflicts",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

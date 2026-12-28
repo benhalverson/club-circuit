@@ -263,6 +263,8 @@ Run the offline checks with `python -B -m unittest discover -s Tests -p "test_ra
 3. Each import starts from stock B74.2 settings. Review the imported values, stock defaults and anything left out. A spacer needs a mounting point. Shock oil in cSt needs a manufacturer's wt conversion. The board checks mechanical fit and settles the buggy before allowing **Apply working copy**.
 4. Adjust the working copy and choose **Save & Drive**. **View source** shows the original response, including notes, raw values and unmapped fields, even offline. Board save version 9 reads older saves and keeps this snapshot separate from local adjustments. The sim only reads garage records.
 
+Check the motor shown in review. ChassisNotes can supply the winding separately or at the end of a product name such as **Team Powers Actinium 13.5T**. A separate winding takes priority when the two disagree. Review flags the conflict before you apply. If the sheet lists multiple conflicting windings with equal priority, review shows the stock 17.5T and a warning. Part numbers such as `TP-135` stay in the model.
+
 The editor and game default to `https://chassisnotes.com`. For local development, launch with `-ChassisNotesLocal` to use the existing `rc-mech` worker (`pnpm worker:dev`) at `http://localhost:8787`. Board fixtures default to localhost. Shipping always uses production. Use a passkey registered for the selected site in **ChassisNotes → Settings → Passkeys**. Local and production use separate browser profiles.
 
 Run `ClubCircuit.Carpet.ChassisNotes` for browser navigation and response mapping. Run `ClubCircuit.PIE.ChassisNotes` with `-CarpetTest -BoardFixture -RenderOffscreen` for the fixture import and Nor-Cal Hobbies CCW drive. Repeat in a fresh process with `-ChassisNotesReopen` to check the saved copy and original. Add `-ChassisNotesBrowser` to check the local page and passkey support. For interactive testing run with `-ChassisNotesLocal` in a visible editor, approve a local test passkey and verify the garage opens. This test uses a separate test profile and signs out after checking the available cars and setups.
@@ -311,6 +313,8 @@ Run `Tests/b74_tires.cpp` with C++17. Run `Tests/b74_tires.py` in PIE with `-Car
 ### Power & Electronics
 
 Select **Power** for a top view with the shell removed. Click **M** for the motor, **E** for the ESC, **S** for the servo and **B** for the battery. Drag **B** or a numbered ballast tile up to move it forward. The panel reports spur / pinion, final drive ratio, rollout per motor revolution, unloaded wheel RPM, static loads, ride height and camber. The center of mass is in millimetres forward, right and up from nominal ground at the axle midpoint.
+
+Under **Motor**, enter `13.5` or `13.5T` in **Winding** and press Enter, or use **− / +**. The board shows **13.5T** and updates the motor label immediately. With the stock manufacturer and no known model, the label reads **Team Powers 13.5T**. The HUD and run reports use the same label. Older setups and runs keep their recorded numeric winding even if a product name contains a different suffix.
 
 The NB4 Pro+ supplies its own EPA, dual rate and expo. In-game endpoints apply to keyboard and Xbox. The ProTek 160T starts at 7.4 V with the PTK-7819-BK outer hole. Servo response scales provisionally with the independent BEC voltage. Radio and ESC reference fields accept external setup references. Enter **?** for an unknown ESC setting. Bracketed values are simulation defaults.
 

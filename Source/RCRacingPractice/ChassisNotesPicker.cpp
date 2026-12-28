@@ -1,5 +1,6 @@
 #include "ChassisNotesPicker.h"
 
+#include "B74Board.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "SWebBrowserView.h"
 #include "Widgets/Input/SButton.h"
@@ -258,6 +259,8 @@ void SChassisNotesPicker::ShowReview(bool IsOriginal)
         AddRow(Column, Caption(FString::Printf(TEXT("Track  %s    ·    Surface  %s"),
             Source.Track.IsEmpty() ? TEXT("Unspecified") : *Source.Track,
             Source.Surface.IsEmpty() ? TEXT("Unspecified") : *Source.Surface)));
+    if (Review.CanApply())
+        AddRow(Column, Caption(TEXT("Motor  ") + B74Motor::Label(Review.Working.power.motor), 17, ChassisMint));
     if (!Source.Link.IsEmpty())
     {
         AddRow(Column, Caption(Source.Link, 14, ChassisMint));

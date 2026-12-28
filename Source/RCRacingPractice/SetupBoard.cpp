@@ -149,6 +149,7 @@ public:
             if (F.Key!=Name) continue;
             if (!F.Available(Candidate)) { Notice=TEXT("Not fitted"); return false; }
             if (!F.Assign(Value)) { Notice=TEXT("Invalid value for ")+Name; return false; }
+            if (F.Panel==EB74Panel::Motor && F.Label) B74Motor::CleanName(Candidate.power.motor);
             if (Pair && F.Corner>=0)
             {
                 const FString Other=FString(CornerNames[F.Corner^1])+Name.Mid(2);
@@ -416,12 +417,14 @@ public:
         });
         Section(1);
         Text([]{return TEXT("POWER & ELECTRONICS");},BoardMint,18);
+        Text([this]{return B74Motor::Label(Draft.power.motor);},BoardMint,17);
         const TCHAR* Panels[]={TEXT("Radio"),TEXT("Servo"),TEXT("ESC"),TEXT("Motor"),TEXT("Gearing"),TEXT("Battery"),TEXT("Ballast")};
         auto Components=Row();
         for (int I=0;I<7;++I)
         {
             if (I==4) Components=Row();
-            Button(Components,Panels[I],[this,I]{Panel=EB74Panel(I);},[this,I]{return int(Panel)==I;});
+            auto Tab=Button(Components,Panels[I],[this,I]{Panel=EB74Panel(I);},[this,I]{return int(Panel)==I;});
+            if (EB74Panel(I)==EB74Panel::Motor) Tab->SetTag(TEXT("BoardMotor"));
         }
         Text([this]{
             switch (Panel)
@@ -429,7 +432,7 @@ public:
             case EB74Panel::Radio:return TEXT("Local EPA only · Set Flysky EPA, D/R and expo on the transmitter.");
             case EB74Panel::Servo:return TEXT("PTK-7819-BK · Independent servo supply");
             case EB74Panel::ESC:return TEXT("? = unknown · Effective defaults in brackets. Enter ? to reset.");
-            case EB74Panel::Motor:return TEXT("Provisional curve at 17.5T, 30° and 7.4 V");
+            case EB74Panel::Motor:return TEXT("Base RPM and torque use the stock curve at 30° and 7.4 V.");
             case EB74Panel::Battery:return TEXT("95.8 × 46.5 × 19.8 mm · −4.10 to +0.88 mm\n? = unknown · Electrical values provisional");
             case EB74Panel::Ballast:return Draft.power.weights[Tile].mount==B74::Mount::Chassis?
                 TEXT("Left chassis pad · ±6 mm · 1–10 g\nSpace tiles at least 12 mm apart"):
@@ -1196,6 +1199,6 @@ FString ACarpetEditor::PowerValue(const FString& Name) const
 {
     if (!Board) return {};
     for (const auto& Field:B74Fields(Board->Draft))
-        if (Field.Stud && Field.Key==Name) return Field.Value();
+        if (Field.Key==Name && (Field.Stud || Field.Key==B74Motor::WindKey)) return Field.Value();
     return B74Snapshot(Board->Draft).FindRef(Name);
 }

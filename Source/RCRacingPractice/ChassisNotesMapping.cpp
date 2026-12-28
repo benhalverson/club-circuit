@@ -281,6 +281,7 @@ struct FMapper
     void Shocks(int Axle);
     void Tires(int Axle);
     void Drivetrain();
+    void Motor();
     void Electronics();
     void Finish();
 };
@@ -507,23 +508,70 @@ void FMapper::Drivetrain()
     Map(Section, {TEXT("slipperTurns"), TEXT("turnsFromLocked"), TEXT("slipperTurnsFromLocked")}, TEXT("Turns from locked"), EUnit::Turns);
 }
 
+void FMapper::Motor()
+{
+    // Dedicated settings take precedence over evidence in product labels.
+    // Resolve equal values numerically, independently of section and JSON order.
+    const auto* Field = Algo::FindBy(Board, FString(B74Motor::WindKey), &FB74Field::Key);
+    check(Field);
+    TArray<FEntry> Makes, Products, Names;
+    TArray<double> Explicit, Inferred;
+    for (const auto* Section : {TEXT("drivetrain"), TEXT("electronics")})
+    {
+        Makes.Append(Inputs.TakeAll(Section, {TEXT("motorMake"), TEXT("motorManufacturer")}));
+        Products.Append(Inputs.TakeAll(Section, {TEXT("motorModel")}));
+        for (const auto& Entry : Inputs.TakeAll(Section, {TEXT("motorTurns"), TEXT("motorWind"), TEXT("motorWinding")}))
+        {
+            double Value;
+            if (Measure(Entry.Text, EUnit::Turns, Value)) Explicit.AddUnique(Value);
+            else Review.Warnings.Add(TEXT("Invalid motor winding · check the source"));
+        }
+        for (const auto& Entry : Inputs.TakeAll(Section, {TEXT("motor")}))
+        {
+            double Value;
+            if (Measure(Entry.Text, EUnit::Turns, Value) &&
+                (!Entry.Text.IsNumeric() || (Value >= Field->Min && Value <= Field->Max))) Inferred.AddUnique(Value);
+            else Products.Add(Entry);
+        }
+    }
+
+    if (auto Manufacturer = Inputs.Unique(Makes))
+    {
+        B74Motor::SplitProduct(Manufacturer->Text, {}, &Inferred);
+        if (!Manufacturer->Text.IsEmpty()) Assign(*Manufacturer, TEXT("Manufacturer"), EUnit::Text);
+    }
+    const FString Make = UTF8_TO_TCHAR(Review.Working.power.motor.make.c_str());
+    for (auto& Entry : Products)
+    {
+        B74Motor::SplitProduct(Entry.Text, Make, &Inferred);
+        if (!Entry.Text.IsEmpty() && !Names.ContainsByPredicate([&](const FEntry& Other) { return Other.Text == Entry.Text; }))
+            Names.Add(Entry);
+    }
+    if (auto Name = Inputs.Unique(Names)) Assign(*Name, TEXT("Motor model"), EUnit::Text);
+
+    const auto& Candidates = Explicit.IsEmpty() ? Inferred : Explicit;
+    if (Candidates.IsEmpty()) return;
+    if (Candidates.Num() == 1 && Field->Assign(B74Motor::Winding(Candidates[0])))
+    {
+        Mapped.Add(Field->Key);
+        Review.Imported.Add(Field->Caption() + TEXT("  ") + Field->Value());
+        for (double Value : Inferred)
+            if (Value != Candidates[0])
+                Review.Warnings.Add(TEXT("Motor label says ") + B74Motor::Winding(Value) +
+                    TEXT(" · using explicit winding ") + Field->Value());
+    }
+    else
+    {
+        const FString Reason = Candidates.Num() > 1 ? TEXT("Conflicting winding ") : TEXT("Unsupported winding ");
+        for (double Value : Candidates)
+            Review.Warnings.Add(Reason + B74Motor::Winding(Value) + TEXT(" · using stock ") + Field->Value());
+    }
+}
+
 void FMapper::Electronics()
 {
     const FString Section = TEXT("electronics");
-    auto Names = Inputs.TakeAll(Section, {TEXT("motorModel")});
-    auto Winds = Inputs.TakeAll(Section, {TEXT("motorTurns"), TEXT("motorWind")});
-    for (const auto* MotorSection : {TEXT("drivetrain"), TEXT("electronics")})
-    {
-        for (const auto& Motor : Inputs.TakeAll(MotorSection, {TEXT("motor")}))
-        {
-            double Value;
-            auto& Destination = Measure(Motor.Text, EUnit::Turns, Value) ? Winds : Names;
-            Destination.Add(Motor);
-        }
-    }
-    if (auto MotorName = Inputs.Unique(Names)) Assign(*MotorName, TEXT("Motor model"), EUnit::Text);
-    if (auto Wind = Inputs.Unique(Winds)) Assign(*Wind, TEXT("Wind T"), EUnit::Turns);
-    Map(Section, {TEXT("motorMake"), TEXT("motorManufacturer")}, TEXT("Manufacturer"));
+    Motor();
     Map(Section, {TEXT("motorTiming"), TEXT("motorTimingDeg")}, TEXT("Mechanical °"), EUnit::Degrees);
     Map(Section, {TEXT("motorRpm")}, TEXT("Base RPM"), EUnit::RPM);
     Map(Section, {TEXT("esc"), TEXT("escModel")}, TEXT("ESC model"));
@@ -606,7 +654,8 @@ void FMapper::Finish()
         AddSettled(TEXT("toe ° (+ in)"), Settled.Toe(L), Settled.Toe(R));
     }
     for (const auto& F : Board)
-        if (F.Available(Review.Working) && !Mapped.Contains(F.Key)) Review.Stock.Add(F.Key + TEXT("  ") + F.Value());
+        if (F.Available(Review.Working) && !Mapped.Contains(F.Key))
+            Review.Stock.Add((F.Key == B74Motor::WindKey ? F.Caption() : F.Key) + TEXT("  ") + F.Value());
 }
 }
 

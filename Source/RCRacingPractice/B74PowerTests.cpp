@@ -5,6 +5,65 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FB74MotorTest,"ClubCircuit.Carpet.Motor",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FB74MotorTest::RunTest(const FString& Parameters)
+{
+    B74::Setup Setup;
+    auto Fields=B74Fields(Setup);
+    const auto* Wind=Fields.FindByPredicate([](const FB74Field& Field){return Field.Key==TEXT("Wind T");});
+    if (!TestTrue(TEXT("Board exposes the saved motor winding"),Wind!=nullptr)) return false;
+    TestTrue(TEXT("Bare input is displayed in T and serialized as a number"),
+        Wind->Assign(TEXT("13.5")) && Wind->Value()==TEXT("13.5T") && Wind->SerializedValue()==TEXT("13.5") &&
+        Setup.power.motor.wind==13.5);
+    const auto First=DescribeB74Setup(Setup,TEXT("B74.2"));
+    TestTrue(TEXT("The motor label omits an unknown model"),First.Contains(TEXT(" / Motor Team Powers 13.5T / ")));
+    Setup.power.motor.model="Actinium";
+    TestTrue(TEXT("A named product includes the current winding"),
+        DescribeB74Setup(Setup,TEXT("B74.2")).Contains(TEXT(" / Motor Team Powers Actinium 13.5T / ")));
+    TestTrue(TEXT("Pasted T suffix is accepted once"),
+        Wind->Assign(TEXT(" 21.5T ")) && Wind->Value()==TEXT("21.5T") && Setup.power.motor.wind==21.5);
+    const auto Next=DescribeB74Setup(Setup,TEXT("B74.2"));
+    TestTrue(TEXT("An edit replaces the suffix immediately and leaves the earlier run alone"),
+        Next.Contains(TEXT(" / Motor Team Powers Actinium 21.5T / ")) && !Next.Contains(TEXT("13.5T")) &&
+        First.Contains(TEXT("13.5T")));
+    for (const auto* Bad:{TEXT("13.5TT"),TEXT("13.5V"),TEXT("4.5T"),TEXT("36T"),TEXT("T"),TEXT("NaN")})
+        TestTrue(TEXT("Invalid edits keep the previous value"),!Wind->Assign(Bad) && Setup.power.motor.wind==21.5);
+    auto* Saved=UB74BoardSave::FromSetup(Setup,{});
+    if (!TestTrue(TEXT("Save the numeric winding without a display suffix"),
+        Saved && Saved->Power.FindRef(TEXT("Wind T"))==TEXT("21.5"))) return false;
+    Saved->Power.Add(TEXT("Motor model"),TEXT("Team Powers Actinium 13.5T"));
+    B74::Setup Restored;
+    TestTrue(TEXT("A legacy product label cannot overwrite the winding that was driven"),
+        Saved->Restore(Restored) && Restored.power.motor.model=="Actinium" &&
+        Restored.power.motor.wind==21.5 && B74Motor::Label(Restored.power.motor)==TEXT("Team Powers Actinium 21.5T"));
+    Saved->Power.Add(TEXT("Motor model"),TEXT("Team Powers 13.5T"));
+    Saved->Power.Add(TEXT("Wind T"),TEXT("17.5"));
+    TestTrue(TEXT("A legacy manufacturer-only label does not duplicate the brand"),
+        Saved->Restore(Restored) && B74Motor::Label(Restored.power.motor)==TEXT("Team Powers 17.5T"));
+    auto* Pass=NewObject<UB74Comparison>();
+    Pass->Previous.Metrics.Init(1.,B74::MetricCount);
+    Pass->Previous.State=B74::Complete;
+    Pass->Previous.Settings=B74Snapshot(Restored);
+    Pass->Previous.Settings.Add(TEXT("Motor model"),TEXT("Team Powers 13.5T"));
+    Pass->Previous.Settings.Add(TEXT("Wind T"),TEXT("17.50T"));
+    Pass->Current=Pass->Previous;
+    Restored.power.motor.wind=13.5;
+    Pass->Current.Settings=B74Snapshot(Restored);
+    Pass->LastCorner=Pass->Previous;
+    Pass->Corner=Pass->Current;
+    Pass->LastCorner.Drive.Init(1.,B74::DriveStats::Count);
+    Pass->Corner.Drive=Pass->LastCorner.Drive;
+    TestTrue(TEXT("Straight and corner reports use each recorded winding, even with stale label text"),
+        Pass->Report().Contains(TEXT("Winding | 17.5T | 13.5T |")) &&
+        Pass->Notes().Contains(TEXT("Team Powers 17.5T → Team Powers 13.5T")) &&
+        !Pass->Notes().Contains(TEXT("Multiple")) &&
+        Pass->DriveReport().Contains(TEXT("Team Powers 17.5T / Team Powers 13.5T")) &&
+        Pass->Previous.Settings.FindRef(TEXT("Motor model"))==TEXT("Team Powers 13.5T"));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FB74SaveTest,"ClubCircuit.Carpet.Powertrain",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

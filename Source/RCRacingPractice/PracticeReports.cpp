@@ -144,6 +144,7 @@ void SCarpetOverlay::ShowReports(FString First, FString Second)
     int32 Count = 0;
     double Peak = 0;
     TArray<FString> Keys;
+    TMap<const UPracticeRun*, TMap<FString,FString>> Display;
     TMap<const UPracticeRun*, double> Fastest;
     for (const auto* Run : Runs)
     {
@@ -159,7 +160,8 @@ void SCarpetOverlay::ShowReports(FString First, FString Second)
             Peak = FMath::Max(Peak, Lap.Duration);
             if (Lap.bValid && (Best == 0. || Lap.Duration < Best)) Best = Lap.Duration;
         }
-        for (const auto& Field : Run->SetupFields) Keys.AddUnique(Field.Key);
+        const auto& Fields = Display.Add(Run, B74DisplayFields(Run->SetupFields));
+        for (const auto& Field : Fields) Keys.AddUnique(Field.Key);
     }
     auto Row = [&](auto Cell) {
         auto Line = SNew(SHorizontalBox);
@@ -192,14 +194,14 @@ void SCarpetOverlay::ShowReports(FString First, FString Second)
     });
     TArray<TMap<FString,FString>> Compared;
     if (Runs.Num()==2)
-        for (const auto* Run:Runs) Compared.Add(B74ComparisonFields(Run->SetupFields));
+        for (const auto* Run:Runs) Compared.Add(B74ComparisonFields(Display.FindChecked(Run)));
     Keys.Sort();
     for (const auto& Key : Keys)
     {
         const bool Changed = Compared.Num()==2 && (!Compared[0].Contains(Key) || !Compared[1].Contains(Key) ||
             Compared[0].FindRef(Key)!=Compared[1].FindRef(Key));
         Row([&](const UPracticeRun& Run) {
-            const auto* Value = Run.SetupFields.Find(Key);
+            const auto* Value = Display.FindChecked(&Run).Find(Key);
             return ReportLabel(Key + TEXT("    ") + (Value ? **Value : TEXT("—")),
                 Changed ? ReportWarning : FLinearColor::White);
         });

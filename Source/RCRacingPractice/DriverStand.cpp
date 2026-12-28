@@ -137,8 +137,8 @@ void ADriverStand::ChangePawn(APawn* Pawn)
                 FString Center=Values.FindRef(TEXT("Center drive"));
                 if (Setup.drivetrain.CenterDiff()) Center+=TEXT(" ")+Diff(TEXT("Center"));
                 SetupLabel=FText::FromString(FString::Printf(
-                    TEXT("B74.2  /  NOR-CAL  /  4WD\n%s %.1fT %.1f°  |  %s\n%.0f / %.0f  |  %.3f:1  |  %s\nDiff F %s  /  R %s\nF %s\nR %s"),
-                    *FString(UTF8_TO_TCHAR(P.motor.make.c_str())).Left(24),P.motor.wind,P.motor.timing,
+                    TEXT("B74.2  /  NOR-CAL  /  4WD\n%s %.1f°  |  %s\n%.0f / %.0f  |  %.3f:1  |  %s\nDiff F %s  /  R %s\nF %s\nR %s"),
+                    *B74Motor::Label(P.motor,28),P.motor.timing,
                     *FString(UTF8_TO_TCHAR(P.esc.model.c_str())).Left(28),P.gear.pinion,P.gear.spur,P.gear.Ratio(),*Center,
                     *Diff(TEXT("Front")),*Diff(TEXT("Rear")),
                     *Values.FindRef(TEXT("Front tread")),*Values.FindRef(TEXT("Rear tread"))));

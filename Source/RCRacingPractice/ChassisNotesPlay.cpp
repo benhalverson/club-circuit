@@ -14,7 +14,9 @@
 #include "SWebBrowserView.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/SWindow.h"
+#include "Widgets/Text/STextBlock.h"
 
 class FChassisNotesPlay final : public IAutomationLatentCommand
 {
@@ -46,6 +48,7 @@ public:
                 if (!CheckSaved() || !Click(*Window, TEXT("ChassisNotesOriginal"))) return Fail(TEXT("Reopen source"));
                 auto Picker = FindPicker(*Window);
                 if (!Picker || Picker->Review.Working.power.gear.pinion != 26 || Picker->Review.Source.Snapshot != Body ||
+                    Picker->Review.Working.power.motor.wind != 13.5 || Tool->PowerValue(TEXT("Wind T")) != TEXT("13.5T") ||
                     Tool->PowerValue(TEXT("Pinion T")) != TEXT("24")) return Fail(TEXT("Independent source after restart"));
                 Picker->Done(nullptr);
                 if (!Tool->CloseBoard(false)) return Fail(TEXT("Close board on restart"));
@@ -60,6 +63,24 @@ public:
             else Step = EStep::Preview;
             return false;
         }
+        if (Step == EStep::Winding)
+        {
+            // Give Slate one frame to refresh the bound motor label after each edit.
+            const FString Expected = Frames == 1 ? TEXT("21.5T") : TEXT("13.5T");
+            if (!Shows(*Window, TEXT("Team Powers Actinium ") + Expected)) return Fail(TEXT("Board motor label did not refresh"));
+            if (!Shows(*Window, Expected, true)) return Fail(TEXT("Visible winding field did not refresh"));
+            if (Frames < 2)
+            {
+                if (!Tool->ChangePower(TEXT("Wind T"), Frames == 0 ? TEXT("21.5T") : TEXT("13.5")))
+                    return Fail(TEXT("Board winding edit"));
+                ++Frames;
+                return false;
+            }
+            if (!Tool->CloseBoard(true) || !CheckSaved()) return Fail(TEXT("Save & Drive lost the local edit or source"));
+            Frames = 0;
+            Step = EStep::Drive;
+            return false;
+        }
         if (Step == EStep::Drive)
         {
             auto* Pawn = UGameplayStatics::GetPlayerPawn(World, 0);
@@ -68,6 +89,8 @@ public:
             if (Frames == 20)
             {
                 Applied = Drive->AppliedSetupSnapshot();
+                if (Drive->AppliedSetup().power.motor.wind != 13.5 || Applied.FindRef(TEXT("Wind T")) != TEXT("13.5") ||
+                    !Shows(*Window, TEXT("Team Powers Actinium 13.5T"))) return Fail(TEXT("HUD and fitted motor must match review"));
                 if (Applied.FindRef(TEXT("ChassisNotes version")) != TEXT("7") ||
                     Applied.FindRef(TEXT("Pinion T")) != TEXT("24") || Applied.FindRef(TEXT("Front diff oil")) != TEXT("30K"))
                     return Fail(TEXT("Wrong setup in buggy"));
@@ -79,6 +102,7 @@ public:
             Tool->ReturnToEditor();
             const auto* Run = UPracticeRun::Read(Tool->LastRunSlot());
             if (!Run || !Run->LayoutName.Contains(TEXT("Nor-Cal")) || !Run->Setup.Contains(TEXT("Friday carpet")) ||
+                !Run->Setup.Contains(TEXT("Motor Team Powers Actinium 13.5T")) ||
                 !Run->SetupFields.OrderIndependentCompareEqual(Applied)) return Fail(TEXT("Recorded setup does not match buggy"));
             Test.AddInfo(FString::Printf(TEXT("CHASSISNOTES DRIVE PASSED · %s · S1 · %d saved settings and source fields"),
                 *Run->LayoutName, Applied.Num()));
@@ -113,17 +137,19 @@ public:
             return false;
         }
         if (++Frames < 12) return false;
+        if (!Shows(*Picker, TEXT("Motor  Team Powers Actinium 13.5T"))) return Fail(TEXT("Review motor label"));
         if (!Click(*Picker, TEXT("ChassisNotesApply")) || Tool->PowerValue(TEXT("Pinion T")) != TEXT("26") ||
+            Tool->PowerValue(TEXT("Wind T")) != TEXT("13.5T") ||
             Tool->PowerValue(TEXT("Offset mm")) != TEXT("0")) return Fail(TEXT("Apply did not start from stock"));
-        if (!Tool->ChangePower(TEXT("Pinion T"), TEXT("24")) || !Tool->CloseBoard(true) || !CheckSaved())
-            return Fail(TEXT("Save & Drive lost the local edit or source"));
+        if (!Tool->ChangePower(TEXT("Pinion T"), TEXT("24"))) return Fail(TEXT("Edit pinion on the power page"));
+        if (!Click(*Window, TEXT("BoardMotor"))) return Fail(TEXT("Select Motor on the power page"));
         Frames = 0;
-        Step = EStep::Drive;
+        Step = EStep::Winding;
         return false;
     }
 
 private:
-    enum class EStep { Start, Browser, Verify, Setups, Current, SignOut, Preview, Apply, Drive };
+    enum class EStep { Start, Browser, Verify, Setups, Current, SignOut, Preview, Apply, Winding, Drive };
     EStep Step = EStep::Start;
     FAutomationTestBase& Test;
     const double Started = FPlatformTime::Seconds();
@@ -138,7 +164,21 @@ private:
         FChassisNotesSource Source;
         const auto Saved = LoadB74Setup(nullptr, &Source);
         return Saved.power.gear.pinion == 24 && Saved.power.battery.offset == 0 &&
+            Saved.power.motor.wind == 13.5 && Saved.power.motor.model == "Actinium" &&
             Source.Version == 7 && Source.CurrentSetupVersion == 42 && Source.Snapshot == Body;
+    }
+
+    static bool Shows(SWidget& Root, const FString& Text, bool Editable = false)
+    {
+        if (!Root.GetVisibility().IsVisible()) return false;
+        if (Editable && Root.GetType() == TEXT("SEditableTextBox") &&
+            static_cast<SEditableTextBox&>(Root).GetText().ToString() == Text) return true;
+        if (!Editable && Root.GetType() == TEXT("STextBlock") &&
+            static_cast<STextBlock&>(Root).GetText().ToString().Contains(Text)) return true;
+        auto* Children = Root.GetChildren();
+        for (int I = 0; I < Children->Num(); ++I)
+            if (Shows(*Children->GetChildAt(I), Text, Editable)) return true;
+        return false;
     }
 
     static TSharedPtr<SWidget> Find(SWidget& Root, FName Type, FName Tag = NAME_None)
