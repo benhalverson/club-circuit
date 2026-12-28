@@ -181,6 +181,7 @@ bool UB74BoardSave::Restore(B74::Setup& Setup) const
                 Valid &= Field.Assign(Field.Group()==EB74Group::Geometry ?
                     StackValue(Version,Field.Key,*Value) : B74HardwareValue(Field.Key,*Value));
             }
+        B74Motor::CleanName(Candidate.power.motor);
         if (Valid && B74::Settle(Candidate,Reading))
         {
             Setup=Candidate;
@@ -244,7 +245,11 @@ FString DescribeB74Setup(const B74::Setup& Setup,const FString& Revision)
     }
     auto Copy=Setup;
     for (const auto& Field:B74Fields(Copy))
-        if (!Field.Stud) Identity+=TEXT(" / ")+Field.Key+TEXT(" ")+(Field.Available(Setup)?Field.Value():FString(TEXT("N/A")));
+    {
+        if (Field.Stud || (Field.Panel==EB74Panel::Motor && Field.Label)) continue;
+        if (Field.Key==B74Motor::WindKey) Identity+=TEXT(" / Motor ")+B74Motor::Label(Setup.power.motor);
+        else Identity+=TEXT(" / ")+Field.Key+TEXT(" ")+(Field.Available(Setup)?Field.Value():FString(TEXT("N/A")));
+    }
     return Identity;
 }
 

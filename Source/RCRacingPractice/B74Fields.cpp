@@ -10,14 +10,114 @@ bool FB74Field::Available(const B74::Setup& S) const
     return true;
 }
 
+static FString B74Number(double Value)
+{
+    // Shortest representation that round-trips to the same double.
+    char Buffer[64];
+    auto Result=std::to_chars(Buffer,Buffer+sizeof(Buffer)-1,Value,std::chars_format::general);
+    *Result.ptr='\0';
+    return UTF8_TO_TCHAR(Buffer);
+}
+
+bool B74Motor::ParseWinding(const FString& Text,double& Wind)
+{
+    FString Input=Text.TrimStartAndEnd();
+    if (Input.RemoveFromEnd(TEXT("T"))) Input.TrimEndInline();
+    return Input.IsNumeric() && LexTryParseString(Wind,*Input) && FMath::IsFinite(Wind);
+}
+
+FString B74Motor::Winding(double Wind)
+{
+    return B74Number(Wind)+TEXT("T");
+}
+
+void B74Motor::SplitProduct(FString& Product,const FString& Make,TArray<double>* Windings)
+{
+    Product=Product.TrimStartAndEnd();
+    if (Product.Len()>256) return; // Defer oversized labels to the board's validation.
+    // Read the same suffix on each side of a separator. Only commit a group
+    // at a word boundary so TP/13.5T and TP-13.5T remain intact part IDs.
+    FString Prefix=Product;
+    TArray<double> Pending;
+    bool InGroup=false;
+    while (!Prefix.IsEmpty())
+    {
+        Prefix.TrimEndInline();
+        if (Prefix.RemoveFromEnd(TEXT(")")))
+        {
+            if (InGroup) break;
+            InGroup=true;
+            Prefix.TrimEndInline();
+        }
+        if (!Prefix.RemoveFromEnd(TEXT("T")) && !Prefix.RemoveFromEnd(TEXT("turns")) && !Prefix.RemoveFromEnd(TEXT("turn"))) break;
+        Prefix.TrimEndInline();
+        int32 Start=Prefix.Len();
+        while (Start>0 && (FChar::IsDigit(Prefix[Start-1]) || Prefix[Start-1]=='.')) --Start;
+        double Value;
+        if (!ParseWinding(Prefix.Mid(Start),Value)) break;
+        Prefix=Prefix.Left(Start);
+        const bool WordBoundary=Prefix.IsEmpty() || FChar::IsWhitespace(Prefix[Prefix.Len()-1]);
+        Prefix.TrimEndInline();
+        // Parentheses may enclose a whole list and need no space after the model name.
+        const bool OpenParen=InGroup && Prefix.RemoveFromEnd(TEXT("("));
+        if (OpenParen) InGroup=false;
+        Pending.AddUnique(Value);
+        if (!InGroup && (WordBoundary || OpenParen))
+        {
+            Prefix.TrimEndInline();
+            Product=Prefix;
+            if (Windings) for (double Option:Pending) Windings->AddUnique(Option);
+            Pending.Reset();
+        }
+        else if (!WordBoundary && !Prefix.EndsWith(TEXT("/")) && !Prefix.EndsWith(TEXT(","))) break;
+        if (!Prefix.RemoveFromEnd(TEXT("/")) && !Prefix.RemoveFromEnd(TEXT(","))) Prefix.RemoveFromEnd(TEXT(" or"));
+    }
+    if (Product==Make) Product.Reset();
+    else if (!Make.IsEmpty() && Product.RemoveFromStart(Make+TEXT(" "))) Product=Product.TrimStartAndEnd();
+}
+
+void B74Motor::CleanName(B74::Motor& Motor,TArray<double>* Windings)
+{
+    // Live edits check embedded windings. Historical saves keep the number that was driven.
+    FString Make=UTF8_TO_TCHAR(Motor.make.c_str());
+    FString Model=UTF8_TO_TCHAR(Motor.model.c_str());
+    SplitProduct(Make,{},Windings);
+    SplitProduct(Model,Make,Windings);
+    Motor.make=TCHAR_TO_UTF8(*Make);
+    Motor.model=TCHAR_TO_UTF8(*Model);
+}
+
+FString B74Motor::Label(const B74::Motor& Motor,int32 MaxName)
+{
+    FString Make=FString(UTF8_TO_TCHAR(Motor.make.c_str())).TrimStartAndEnd();
+    FString Model=FString(UTF8_TO_TCHAR(Motor.model.c_str())).TrimStartAndEnd();
+    if (Make==TEXT("Unknown")) Make.Reset();
+    if (Model==TEXT("Unknown")) Model.Reset();
+    FString Name=(Make+TEXT(" ")+Model).TrimStartAndEnd();
+    if (Name.Len()>MaxName) Name=Name.Left(MaxName-1)+TEXT("…");
+    return Name.IsEmpty()?Winding(Motor.wind):Name+TEXT(" ")+Winding(Motor.wind);
+}
+
+// Project the three stored fields into one row on a copy. Never add a
+// derived setting to a saved run or compare it as a second change.
+TMap<FString,FString> B74DisplayFields(TMap<FString,FString> Fields)
+{
+    B74::Motor Motor;
+    if (!B74Motor::ParseWinding(Fields.FindRef(B74Motor::WindKey),Motor.wind)) return Fields;
+    Motor.make=TCHAR_TO_UTF8(*Fields.FindRef(TEXT("Manufacturer")));
+    Motor.model=TCHAR_TO_UTF8(*Fields.FindRef(TEXT("Motor model")));
+    B74Motor::CleanName(Motor);
+    Fields.Remove(TEXT("Manufacturer"));
+    Fields.Remove(TEXT("Motor model"));
+    Fields.Remove(B74Motor::WindKey);
+    Fields.Add(TEXT("Motor"),B74Motor::Label(Motor));
+    return Fields;
+}
+
 FString FB74Field::SerializedValue() const
 {
     if (!Number || (Fallback>=-1 && *Number==-1)) return Value();
-    // Shortest representation that round-trips to the same double.
-    char Buffer[64];
-    auto Result=std::to_chars(Buffer,Buffer+sizeof(Buffer)-1,*Number,std::chars_format::general);
-    *Result.ptr='\0';
-    return FString(UTF8_TO_TCHAR(Buffer))+(OilK?TEXT("K"):TEXT(""));
+    return B74Number(*Number)+(OilK?TEXT("K"):TEXT(""));
 }
 
 FString FB74Field::Value() const
@@ -37,6 +137,7 @@ FString FB74Field::Value() const
     if (Mount) return *Mount==B74::Mount::Chassis?TEXT("1"):TEXT("0");
     if (Label) return UTF8_TO_TCHAR(Label->c_str());
     if (Fallback>=-1 && *Number==-1) return TEXT("?");
+    if (Key==B74Motor::WindKey) return B74Motor::Winding(*Number);
     return FString::Printf(TEXT("%.15g%s"),*Number,OilK?TEXT("K"):TEXT(""));
 }
 
@@ -59,12 +160,21 @@ bool FB74Field::Assign(const FString& Text) const
         return true;
     }
     if (Fallback>=-1 && (Text.IsEmpty() || Text==TEXT("?"))) { *Number=-1; return true; }
-    FString Input=Text.TrimStartAndEnd();
-    if (OilK) Input.RemoveFromEnd(TEXT("K"),ESearchCase::IgnoreCase);
-    std::string Bytes=TCHAR_TO_UTF8(*Input);
-    char* End=nullptr;
-    double V=std::strtod(Bytes.c_str(),&End);
-    if (End==Bytes.c_str() || *End || !(V>=Min && V<=Max) || (Integer && V!=std::round(V))) return false;
+    double V;
+    if (Key==B74Motor::WindKey)
+    {
+        if (!B74Motor::ParseWinding(Text,V)) return false;
+    }
+    else
+    {
+        FString Input=Text.TrimStartAndEnd();
+        if (OilK) Input.RemoveFromEnd(TEXT("K"),ESearchCase::IgnoreCase);
+        std::string Bytes=TCHAR_TO_UTF8(*Input);
+        char* End=nullptr;
+        V=std::strtod(Bytes.c_str(),&End);
+        if (End==Bytes.c_str() || *End) return false;
+    }
+    if (!(V>=Min && V<=Max) || (Integer && V!=std::round(V))) return false;
     if (Integer && Step>1 && std::fmod(V-Min,Step)!=0) return false;
     if (Stud) *Stud=int(V);
     else if (Mount) *Mount=V==1?B74::Mount::Chassis:B74::Mount::Pack;
@@ -107,7 +217,8 @@ TArray<FB74Field> B74Fields(B74::Setup& S)
     Panel=EB74Panel::Motor;
     Label(TEXT("Manufacturer"),P.motor.make);
     Label(TEXT("Motor model"),P.motor.model);
-    Number(TEXT("Wind T"),P.motor.wind,5.5,35,.5);
+    Number(B74Motor::WindKey,P.motor.wind,5.5,35,.5);
+    Fields.Last().DisplayName=TEXT("Winding");
     Number(TEXT("Mechanical °"),P.motor.timing,0,60);
     Fields.Last().DisplayName=TEXT("Motor timing °");
     Number(TEXT("Base RPM"),P.motor.rpm,1000,60000,100);

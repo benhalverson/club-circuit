@@ -42,6 +42,16 @@ public:
 enum class EB74Group { Power=3, Tires=4, Shocks=5, Drive=6, Geometry=7 };
 bool B74Package(EB74Group Group,int Index,bool Save,B74::Setup& Setup);
 
+namespace B74Motor
+{
+    inline constexpr TCHAR WindKey[]=TEXT("Wind T"); // Stable key in board saves, run snapshots and optimizer data.
+    bool ParseWinding(const FString& Text,double& Wind);
+    void SplitProduct(FString& Product,const FString& Make,TArray<double>* Windings=nullptr);
+    void CleanName(B74::Motor& Motor,TArray<double>* Windings=nullptr);
+    FString Winding(double Wind);
+    FString Label(const B74::Motor& Motor,int32 MaxName=MAX_int32);
+}
+
 enum class EB74Panel { Radio, Servo, ESC, Motor, Gearing, Battery, Ballast, FrontTires, RearTires, FrontShock, RearShock, FrontDiff, RearDiff, CenterDrive, CenterDiff, Slipper, Geometry, FrontGeometry, RearGeometry };
 struct FB74Option
 {
@@ -87,6 +97,7 @@ TMap<FString,FString> B74TireFields(B74::Setup& Setup);
 FString B74HardwareValue(const FString& Key,const FString& Value);
 void RestoreStockPackages(TMap<FString,FString>& Snapshot);
 TMap<FString,FString> B74ComparisonFields(const TMap<FString,FString>& Recorded);
+TMap<FString,FString> B74DisplayFields(TMap<FString,FString> Fields);
 void RestoreFactoryTires(TMap<FString,FString>& Snapshot);
 TMap<FString,FString> B74Snapshot(const B74::Setup& Setup);
 FString DescribeB74Setup(const B74::Setup& Setup,const FString& Identity);

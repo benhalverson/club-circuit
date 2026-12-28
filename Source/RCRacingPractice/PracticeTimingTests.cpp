@@ -33,6 +33,7 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         !A->Laps[2].bValid && !A->Laps[3].bValid && A->Laps[4].bValid);
     TestTrue(TEXT("Save first"), UGameplayStatics::SaveGameToSlot(A, A->Slot(), 0));
     Setup.suspension.IslandGeometry();
+    Setup.power.motor.wind = 13.5;
     Setup.leftEPA = 70;
     Setup.tires[0].glued = true;
     Setup.tires[1].tread = B74::Tread::FuzzRear;
@@ -112,6 +113,9 @@ bool FPracticeReportTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Can select second report"), Captions().Contains(TEXT("1 lap")));
         UI->ShowReports(A->Slot(), B->Slot());
         const auto Text = Captions();
+        TestTrue(TEXT("Report labels come from the recorded motor, with no extra winding row"),
+            Text.Contains(TEXT("Motor    Team Powers 17.5T")) && Text.Contains(TEXT("Motor    Team Powers 13.5T")) &&
+            !Text.Contains(TEXT("Wind T    ")));
         TestTrue(TEXT("Both reports rendered"), Text.Contains(TEXT("11–240 s")) && Text.Contains(TEXT("5–60 s")) &&
             Text.Contains(TEXT("Invalid · Below minimum")) && Text.Contains(TEXT("Lap 5     11.000 s     Fastest")) &&
             Text.Contains(TEXT("Rear tread    Mezzo yellow U6891")) &&
