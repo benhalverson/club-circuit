@@ -53,6 +53,12 @@ struct FJumpStep
     UPROPERTY(BlueprintReadOnly, Category="Jump") float Brake = 0;
     UPROPERTY(BlueprintReadOnly, Category="Steering") float Steering = 0;
     UPROPERTY(BlueprintReadOnly, Category="Jump") FVector Impact = FVector::ZeroVector;
+#if WITH_EDITOR
+    double Yaw = 0, LeftDegrees = 0, RightDegrees = 0;
+    double FrontExtent = 0, BackExtent = 0, LeftExtent = 0, RightExtent = 0;
+    FVector2D WheelImpacts[4] = {};
+    float TriggerThrottle = 0, TriggerBrake = 0;
+#endif
 };
 
 struct FJumpRecorder;
@@ -103,6 +109,11 @@ public:
     UFUNCTION(BlueprintPure, Category="Steering") FVector2D GetRawSteering() const;
 
 private:
+#if WITH_EDITOR
+    friend struct FB74RaceTrials;
+    bool PrepareTrial(const B74::Setup& Setup);
+    TOptional<Flysky::Command> TrialInput;
+#endif
     UPROPERTY(Transient) TObjectPtr<UChaosVehicleMovementComponent> Movement;
     FDelegateHandle PhysicsCreated;
     TSharedPtr<FJumpRecorder, ESPMode::ThreadSafe> Recorder;

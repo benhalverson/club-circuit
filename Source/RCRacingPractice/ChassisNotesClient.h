@@ -1,10 +1,10 @@
 #pragma once
 
 #include "ChassisNotes.h"
+#include "ChassisNotesBridge.h"
 #include "UObject/StrongObjectPtr.h"
 
 class SWebBrowserView;
-class UChassisNotesBridge;
 
 namespace ChassisNotes
 {

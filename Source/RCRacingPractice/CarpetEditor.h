@@ -151,6 +151,7 @@ private:
     friend class FCarpetBarrierTest;
     friend class FCarpetJumpTest;
     friend class FJumpEditorTest;
+    friend struct FB74RaceTrials;
     FString LandingSummary,LastJump;
     TArray<double> LastLanding;
     TMap<FString,FString> LastHardware;

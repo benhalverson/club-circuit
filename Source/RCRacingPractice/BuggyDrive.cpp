@@ -18,6 +18,9 @@ struct FSteeringBridge
 {
     FCriticalSection Lock;
     FFlyskySample Radio;
+#if WITH_EDITOR
+    bool bTrial = false;
+#endif
     // Only the driver's trigger can request reverse. Chaos also applies
     // brake torque while idle, and a measured stop can command it separately.
     bool bBrakeHeld=false;
@@ -107,6 +110,22 @@ void ApplyMass(UChaosVehicleMovementComponent& Component,FSteeringBridge& Bridge
     });
 }
 }
+
+#if WITH_EDITOR
+bool UBuggyDrive::PrepareTrial(const B74::Setup& Setup)
+{
+    if (!Recorder || !Bridge || !Movement || TimedRun() || TrialInput) return false;
+    {
+        FScopeLock Guard(&Bridge->Lock);
+        Bridge->Settings = Setup;
+        Bridge->bTrial = true;
+    }
+    ApplyMass(*Movement, *Bridge);
+    TrialInput.Emplace();
+    bRadioDriveObserved = true; // Synthetic input cannot confirm a physical drive.
+    return true;
+}
+#endif
 
 void UBuggyDrive::AdoptControls(UBuggyDrive& Old)
 {
@@ -296,12 +315,32 @@ namespace
                 // Publish a complete substep atomically. The game thread
                 // may drain Pending between ApplyInput and ProcessSteering.
                 auto& Sample=InProgress;
+#if WITH_EDITOR
+                Sample.Yaw=VehicleState.VehicleWorldTransform.Rotator().Yaw;
+                Sample.LeftDegrees=Model.pose.Wheel(0).yaw;
+                Sample.RightDegrees=Model.pose.Wheel(1).yaw;
+                // Project the fitted tire cylinders onto the two horizontal axes
+                // of the heading frame, including body roll, pitch and wheel yaw.
+                const auto Heading=FRotator(0.,Sample.Yaw,0.).Vector();
+                const auto& Body=VehicleState.VehicleWorldTransform;
+                const auto Along=Body.InverseTransformVectorNoScale(Heading);
+                const auto Across=Body.InverseTransformVectorNoScale(FVector::CrossProduct(FVector::UpVector,Heading));
+#endif
                 Sample.Roll=VehicleState.VehicleWorldTransform.Rotator().Roll;
                 Sample.bSuspensionFitted=FitOK;
                 const auto Up=VehicleState.VehicleWorldTransform.InverseTransformVectorNoScale(FVector::UpVector);
                 for (int I=0;I<4;++I)
                 {
                     const auto& W=Model.pose.Wheel(I);
+#if WITH_EDITOR
+                    auto Extent=[&](FVector Axis) {
+                        return -.1*B74::WheelBottomMM(I,W,{-Axis.X,-Axis.Y,-Axis.Z},0.);
+                    };
+                    Sample.FrontExtent=FMath::Max(Sample.FrontExtent,Extent(Along));
+                    Sample.BackExtent=FMath::Max(Sample.BackExtent,Extent(-Along));
+                    Sample.LeftExtent=FMath::Max(Sample.LeftExtent,Extent(-Across));
+                    Sample.RightExtent=FMath::Max(Sample.RightExtent,Extent(Across));
+#endif
                     Sample.WheelBottomMM.Add(B74::WheelBottomMM(I,W,{Up.X,Up.Y,Up.Z},Sample.Position.Z*10.));
                     Sample.TravelMM.Add(W.travel.z);
                     Sample.LoadN.Add(.01*PVehicle->Wheels[I].GetWheelLoadForce());
@@ -346,11 +385,16 @@ namespace
             {
                 FScopeLock Guard(&Bridge->Lock);
                 RadioStep=Bridge->Radio;
+                bRadioEndpoints=RadioStep.bOverride;
+#if WITH_EDITOR
+                // The driver requests fractions of the saved endpoints. A real
+                // transmitter has already applied its own endpoint settings.
+                if (Bridge->bTrial) bRadioEndpoints=false;
+#endif
                 ReverseThrottle=Bridge->ReverseThrottle;
                 Source=RadioStep.bOverride?B74::ControllerSource::Flysky:Bridge->LocalSource;
                 Power=Bridge->Settings.power;
             }
-            bRadioEndpoints=RadioStep.bOverride;
             if (RadioStep.bOverride)
             {
                 Input.SteeringInput=RadioStep.Controls.Steering;
@@ -414,11 +458,20 @@ namespace
                 Step.Throttle = Input.ThrottleInput;
                 Step.Brake = Input.BrakeInput;
                 Step.Steering = Input.SteeringInput;
+#if WITH_EDITOR
+                Step.TriggerThrottle = RadioStep.Controls.Throttle;
+                Step.TriggerBrake = RadioStep.Controls.Brake;
+#endif
                 for (int32 I = 0; I < PVehicle->Wheels.Num(); ++I)
                 {
                     const auto& Wheel = PVehicle->Wheels[I];
                     Step.Omega.Add(Wheel.GetAngularVelocity());
                     if (!Wheel.InContact()) continue;
+#if WITH_EDITOR
+                    // Preserve the suspension trace before UpdateContactPatches
+                    // shifts the friction application point for the fitted hub.
+                    if (I<4) Step.WheelImpacts[I] = FVector2D(WheelState.TraceResult[I].ImpactPoint);
+#endif
                     if (!Step.Contacts) Step.Impact = WheelState.TraceResult[I].ImpactPoint;
                     Step.Contacts |= 1 << I;
                 }
@@ -647,7 +700,8 @@ void UBuggyDrive::BeginPlay()
     Movement = GetOwner()->FindComponentByClass<UChaosVehicleMovementComponent>();
     if (!ensure(Movement)) return;
 #if WITH_EDITOR
-    if (FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")))
+    if (FParse::Param(FCommandLine::Get(), TEXT("CarpetTest")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("B74Race")))
         Recorder = MakeShared<FJumpRecorder, ESPMode::ThreadSafe>();
 #endif
     Bridge=MakeShared<FSteeringBridge, ESPMode::ThreadSafe>();
@@ -688,6 +742,11 @@ void UBuggyDrive::TickComponent(float DeltaTime, ELevelTick TickType, FActorComp
         FMath::IsNearlyZero(LocalBrake) && !Movement->GetHandbrakeInput() &&
         FMath::Abs(Movement->GetSteeringInput())<.03f;
     auto Sample=Radio?Radio->Tick(Player,DeltaTime,LocalIdle,bHelp || bStandEditing || bMarshalHold):FFlyskySample{};
+#if WITH_EDITOR
+    // A trial sends normalized transmitter commands through the same steering,
+    // motor, ESC and airborne physics as the physical radio.
+    if (TrialInput) Sample={true, *TrialInput};
+#endif
     bControlsReleased=LocalIdle && Sample.Controls.Neutral();
     if (Sample.Action!=Flysky::Recovery::None) Requested=Sample.Action;
     if (bMarshalHold) Sample={true,{}};

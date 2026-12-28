@@ -23,6 +23,7 @@ public:
     UPROPERTY() double Right=100;
     UPROPERTY() bool Inner=false;
     UPROPERTY() TMap<FString,FString> Power;
+    static UB74BoardSave* FromSetup(const B74::Setup& Setup,const FChassisNotesSource& Source);
     void CapturePower(const B74::Setup& Setup);
     bool Restore(B74::Setup& Setup) const;
 };
