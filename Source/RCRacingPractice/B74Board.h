@@ -47,7 +47,7 @@ namespace B74Motor
     inline constexpr TCHAR WindKey[]=TEXT("Wind T"); // Stable key in board saves, run snapshots and optimizer data.
     bool ParseWinding(const FString& Text,double& Wind);
     void SplitProduct(FString& Product,const FString& Make,TArray<double>* Windings=nullptr);
-    void CleanName(B74::Motor& Motor);
+    void CleanName(B74::Motor& Motor,TArray<double>* Windings=nullptr);
     FString Winding(double Wind);
     FString Label(const B74::Motor& Motor,int32 MaxName=MAX_int32);
 }

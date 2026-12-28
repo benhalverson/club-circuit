@@ -69,6 +69,7 @@ public:
             const FString Expected = Frames == 1 ? TEXT("21.5T") : TEXT("13.5T");
             if (!Shows(*Window, TEXT("Team Powers Actinium ") + Expected)) return Fail(TEXT("Board motor label did not refresh"));
             if (!Shows(*Window, Expected, true)) return Fail(TEXT("Visible winding field did not refresh"));
+            if (!Frames && !Shows(*Window, TEXT("Edit Winding separately"))) return Fail(TEXT("Missing winding prompt"));
             if (Frames < 2)
             {
                 if (!Tool->ChangePower(TEXT("Wind T"), Frames == 0 ? TEXT("21.5T") : TEXT("13.5")))
@@ -129,6 +130,13 @@ public:
             Picker->Car = {TEXT("b7420000-0000-4000-8000-000000000001"), TEXT("Race buggy"), TEXT("B74.2")};
             Picker->Catalog.CurrentId = TEXT("b7420000-0000-4000-8000-000000000013");
             Picker->Catalog.CurrentSetupVersion = 42;
+            const auto Legacy = Body.Replace(TEXT("Actinium 13.5T"), TEXT("Actinium 13.5 turns"));
+            Picker->Review = ChassisNotes::Review(Picker->Car, Picker->Catalog.Current(), Legacy);
+            Picker->ShowReview(false);
+            auto Source = StaticCastSharedPtr<STextBlock>(Find(*Picker, TEXT("STextBlock"), TEXT("ChassisNotesSource")));
+            if (!Source || !Source->GetText().ToString().Contains(TEXT("Actinium 13.5T")) ||
+                Source->GetText().ToString().Contains(TEXT("13.5 turns")) || Picker->Review.Source.Snapshot != Legacy)
+                return Fail(TEXT("Show T in the source viewer while retaining the exact snapshot"));
             Picker->Review = ChassisNotes::Review(Picker->Car, Picker->Catalog.Current(), Body);
             Picker->ShowReview(false);
             if (Tool->PowerValue(TEXT("Pinion T")) != TEXT("29")) return Fail(TEXT("Preview changed the board"));
@@ -143,6 +151,9 @@ public:
             Tool->PowerValue(TEXT("Offset mm")) != TEXT("0")) return Fail(TEXT("Apply did not start from stock"));
         if (!Tool->ChangePower(TEXT("Pinion T"), TEXT("24"))) return Fail(TEXT("Edit pinion on the power page"));
         if (!Click(*Window, TEXT("BoardMotor"))) return Fail(TEXT("Select Motor on the power page"));
+        if (Tool->ChangePower(TEXT("Motor model"), TEXT("Team Powers Other 21.5T")) ||
+            Tool->PowerValue(TEXT("Motor model")) != TEXT("Actinium") || Tool->PowerValue(TEXT("Wind T")) != TEXT("13.5T"))
+            return Fail(TEXT("A pasted model with a conflicting winding must leave the draft unchanged"));
         Frames = 0;
         Step = EStep::Winding;
         return false;

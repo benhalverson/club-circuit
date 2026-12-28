@@ -281,7 +281,11 @@ void SChassisNotesPicker::ShowReview(bool IsOriginal)
     Group(StockOnly ? TEXT("Stock defaults") : TEXT("Stock defaults · missing or unsupported"), Review.Stock,
         FLinearColor::White, !StockOnly);
     if (StockOnly) return;
+    const bool Formatted = !Review.SourcePreview.IsEmpty();
+    auto Response = Caption(Formatted ? Review.SourcePreview : Source.Snapshot, 13);
+    Response->SetTag(TEXT("ChassisNotesSource"));
     AddRow(Column, SNew(SExpandableArea).InitiallyCollapsed(true)
-        .HeaderContent()[Caption(TEXT("Original response and source metadata"), 16)]
-        .BodyContent()[Caption(Source.Snapshot, 13)]);
+        .HeaderContent()[Caption(Formatted ? TEXT("Source response · winding shown in T") :
+            TEXT("Original response and source metadata"), 16)]
+        .BodyContent()[Response]);
 }

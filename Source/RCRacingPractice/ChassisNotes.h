@@ -46,7 +46,7 @@ struct FReview
     FChassisNotesSource Source;
     B74::Setup Working;
     TArray<FString> Imported, Warnings, Stock;
-    FString Notes, Problem;
+    FString Notes, Problem, SourcePreview;
     bool IsStockOnly() const { return !Source.IsSet() && !Stock.IsEmpty(); }
     bool CanApply() const { return Problem.IsEmpty() && (Source.IsSet() || IsStockOnly()); }
 };

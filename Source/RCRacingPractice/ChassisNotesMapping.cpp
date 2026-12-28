@@ -515,7 +515,7 @@ void FMapper::Motor()
     const auto* Field = Algo::FindBy(Board, FString(B74Motor::WindKey), &FB74Field::Key);
     check(Field);
     TArray<FEntry> Makes, Products, Names;
-    TArray<double> Explicit, Inferred;
+    TArray<double> Explicit, Standalone, Inferred;
     for (const auto* Section : {TEXT("drivetrain"), TEXT("electronics")})
     {
         Makes.Append(Inputs.TakeAll(Section, {TEXT("motorMake"), TEXT("motorManufacturer")}));
@@ -530,7 +530,7 @@ void FMapper::Motor()
         {
             double Value;
             if (Measure(Entry.Text, EUnit::Turns, Value) &&
-                (!Entry.Text.IsNumeric() || (Value >= Field->Min && Value <= Field->Max))) Inferred.AddUnique(Value);
+                (!Entry.Text.IsNumeric() || (Value >= Field->Min && Value <= Field->Max))) Standalone.AddUnique(Value);
             else Products.Add(Entry);
         }
     }
@@ -549,6 +549,9 @@ void FMapper::Motor()
     }
     if (auto Name = Inputs.Unique(Names)) Assign(*Name, TEXT("Motor model"), EUnit::Text);
 
+    // A bare motor value is a measurement, even when a separate model also carries a suffix.
+    if (Explicit.IsEmpty()) Explicit = MoveTemp(Standalone);
+    else for (double Value : Standalone) Inferred.AddUnique(Value);
     const auto& Candidates = Explicit.IsEmpty() ? Inferred : Explicit;
     if (Candidates.IsEmpty()) return;
     if (Candidates.Num() == 1 && Field->Assign(B74Motor::Winding(Candidates[0])))

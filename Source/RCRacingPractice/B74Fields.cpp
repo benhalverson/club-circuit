@@ -33,40 +33,51 @@ FString B74Motor::Winding(double Wind)
 
 void B74Motor::SplitProduct(FString& Product,const FString& Make,TArray<double>* Windings)
 {
-    // Only complete suffixes count. Collect every option on labels like
-    // "13.5T / 21.5T" without extracting digits from a part ID like TP-13.5T.
     Product=Product.TrimStartAndEnd();
     if (Product.Len()>256) return; // Defer oversized labels to the board's validation.
-    while (!Product.IsEmpty())
+    // Read the same suffix on each side of a separator. Only commit a group
+    // at a word boundary so TP/13.5T and TP-13.5T remain intact part IDs.
+    FString Prefix=Product;
+    TArray<double> Pending;
+    while (!Prefix.IsEmpty())
     {
-        FString Prefix=Product;
+        Prefix.TrimEndInline();
+        const bool Wrapped=Prefix.RemoveFromEnd(TEXT(")"));
+        if (Wrapped) Prefix.TrimEndInline();
         if (!Prefix.RemoveFromEnd(TEXT("T")) && !Prefix.RemoveFromEnd(TEXT("turns")) && !Prefix.RemoveFromEnd(TEXT("turn"))) break;
         Prefix.TrimEndInline();
         int32 Start=Prefix.Len();
-        while (Start>0 && !FChar::IsWhitespace(Prefix[Start-1]) && Prefix[Start-1]!='/') --Start;
-        if (Start>0 && Prefix[Start-1]=='/')
-        {
-            const FString Prior=Prefix.Left(Start-1).TrimStartAndEnd();
-            if (Prior.Len()<2 || !Prior.EndsWith(TEXT("T")) || !FChar::IsDigit(Prior[Prior.Len()-2])) break;
-        }
-        const FString Number=Prefix.Mid(Start);
+        while (Start>0 && (FChar::IsDigit(Prefix[Start-1]) || Prefix[Start-1]=='.')) --Start;
         double Value;
-        if (!Number.IsNumeric() || !LexTryParseString(Value,*Number) || !FMath::IsFinite(Value)) break;
-        if (Windings) Windings->AddUnique(Value);
-        Product=Prefix.Left(Start).TrimStartAndEnd();
-        if (Product.RemoveFromEnd(TEXT("/"))) Product.TrimEndInline();
+        if (!ParseWinding(Prefix.Mid(Start),Value)) break;
+        Prefix=Prefix.Left(Start);
+        if (Wrapped)
+        {
+            Prefix.TrimEndInline();
+            if (!Prefix.RemoveFromEnd(TEXT("("))) break;
+        }
+        Pending.AddUnique(Value);
+        if (Prefix.IsEmpty() || FChar::IsWhitespace(Prefix[Prefix.Len()-1]))
+        {
+            Prefix.TrimEndInline();
+            Product=Prefix;
+            if (Windings) for (double Option:Pending) Windings->AddUnique(Option);
+            Pending.Reset();
+        }
+        else if (!Prefix.EndsWith(TEXT("/")) && !Prefix.EndsWith(TEXT(","))) break;
+        if (!Prefix.RemoveFromEnd(TEXT("/")) && !Prefix.RemoveFromEnd(TEXT(","))) Prefix.RemoveFromEnd(TEXT(" or"));
     }
     if (Product==Make) Product.Reset();
     else if (!Make.IsEmpty() && Product.RemoveFromStart(Make+TEXT(" "))) Product=Product.TrimStartAndEnd();
 }
 
-void B74Motor::CleanName(B74::Motor& Motor)
+void B74Motor::CleanName(B74::Motor& Motor,TArray<double>* Windings)
 {
-    // A saved winding describes the car that was driven, even if an old label disagrees.
+    // Live edits check embedded windings. Historical saves keep the number that was driven.
     FString Make=UTF8_TO_TCHAR(Motor.make.c_str());
     FString Model=UTF8_TO_TCHAR(Motor.model.c_str());
-    SplitProduct(Make,{});
-    SplitProduct(Model,Make);
+    SplitProduct(Make,{},Windings);
+    SplitProduct(Model,Make,Windings);
     Motor.make=TCHAR_TO_UTF8(*Make);
     Motor.model=TCHAR_TO_UTF8(*Model);
 }

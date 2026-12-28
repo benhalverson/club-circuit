@@ -218,7 +218,10 @@ bool FChassisNotesMotorTest::RunTest(const FString& Parameters)
             FString(TEXT(R"({"setup":{"id":"s","carId":"buggy","version":1,"current":false,"name":"Test","sections":)")) +
             Sections + TEXT("}}"));
     };
-    const auto Combined = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T"}})"));
+    const auto ImportMotor = [&](const FString& Label) {
+        return Import(FString(TEXT("{\"electronics\":{\"motor\":\"")) + Label + TEXT("\"}}"));
+    };
+    const auto Combined = ImportMotor(TEXT("Team Powers 13.5T"));
     const auto& Power = Combined.Working.power;
     TestTrue(TEXT("A combined label supplies the winding without becoming the model"),
         Combined.CanApply() && Combined.Warnings.IsEmpty() && Power.motor.make == "Team Powers" &&
@@ -237,20 +240,40 @@ bool FChassisNotesMotorTest::RunTest(const FString& Parameters)
     const auto Agree = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T","motorWind":"13.50 T"}})"));
     TestTrue(TEXT("A matching explicit value and suffix agree"),
         Agree.CanApply() && Agree.Working.power.motor.wind == 13.5 && Agree.Warnings.IsEmpty());
-    const auto Part = Import(TEXT(R"({"electronics":{"motor":"TP-13.5T"}})"));
-    TestTrue(TEXT("A number inside a part ID is not a winding"),
-        Part.CanApply() && Part.Working.power.motor.model == "TP-13.5T" &&
-        Part.Working.power.motor.wind == B74::Motor{}.wind);
+    for (const FString Part : {TEXT("TP-13.5T"), TEXT("TP/13.5T"), TEXT("540")})
+    {
+        const auto Product = ImportMotor(Part);
+        TestTrue(TEXT("Keep the part ID ") + Part,
+            Product.CanApply() && Product.Working.power.motor.model == TCHAR_TO_UTF8(*Part) &&
+            Product.Working.power.motor.wind == B74::Motor{}.wind);
+    }
     const auto Named = Import(TEXT(R"({"electronics":{"motorMake":"Hobbywing","motorModel":"Hobbywing V10 G4 13.5 t"},
         "drivetrain":{"motor":"13.5T"}})"));
     TestTrue(TEXT("Keep the manufacturer, model digits and one matching winding"),
         Named.CanApply() && Named.Warnings.IsEmpty() && Named.Working.power.motor.model == "V10 G4" &&
         B74Motor::Label(Named.Working.power.motor) == TEXT("Hobbywing V10 G4 13.5T"));
-    const auto Legacy = Import(TEXT(R"({"electronics":{"motor":"Team Powers 21.5 turns"}})"));
+    const auto Separate = Import(TEXT(R"({"drivetrain":{"motor":"13.5T"},
+        "electronics":{"motorModel":"Team Powers Actinium 21.5T"}})"));
+    TestTrue(TEXT("A standalone winding takes precedence over a conflicting model suffix"),
+        Separate.CanApply() && FString::Join(Separate.Warnings, TEXT("\n")).Contains(TEXT("21.5T")) &&
+        B74Motor::Label(Separate.Working.power.motor) == TEXT("Team Powers Actinium 13.5T"));
+    for (const FString Label : {TEXT("Team Powers (13.5T)"), TEXT("Team Powers (13.5 turns)")})
+    {
+        const auto Grouped = ImportMotor(Label);
+        TestTrue(TEXT("Recognize the grouped winding in ") + Label,
+            Grouped.CanApply() && Grouped.Warnings.IsEmpty() && Grouped.Working.power.motor.wind == 13.5 &&
+            B74Motor::Label(Grouped.Working.power.motor) == TEXT("Team Powers 13.5T"));
+    }
+    const auto Legacy = ImportMotor(TEXT("Team Powers 21.5 turns"));
     const auto Rows = FString::Join(Legacy.Imported, TEXT("\n"));
     TestTrue(TEXT("Legacy units are normalized in review and retained verbatim in the source"),
         Legacy.CanApply() && Legacy.Working.power.motor.wind == 21.5 && Rows.Contains(TEXT("21.5T")) &&
         !Rows.Contains(TEXT("turn")) && Legacy.Source.Snapshot.Contains(TEXT("21.5 turns")));
+    const auto Measured = Import(TEXT(R"({"electronics":{"motorWinding":{"value":13.5,"unit":"turns"}},
+        "drivetrain":{"slipperTurns":"2 turns"}})"));
+    TestTrue(TEXT("Only the displayed motor unit changes, including a measured winding"),
+        Measured.Working.power.motor.wind == 13.5 && Measured.SourcePreview.Contains(TEXT("\"T\"")) &&
+        Measured.SourcePreview.Contains(TEXT("2 turns")) && Measured.Source.Snapshot.Contains(TEXT("\"turns\"")));
     const auto Duplicate = Import(TEXT(R"({"electronics":{"motorWind":"13.5T","motorTurns":13.5},
         "drivetrain":{"motor":"Team Powers 13.50T"}})"));
     TestTrue(TEXT("Equivalent sources do not silently fall back to stock"),
@@ -259,20 +282,17 @@ bool FChassisNotesMotorTest::RunTest(const FString& Parameters)
         "drivetrain":{"motor":"Team Powers 21.5T"}})"));
     TestTrue(TEXT("Conflicting labels require review and leave the stock winding"),
         !Ambiguous.Warnings.IsEmpty() && Ambiguous.Working.power.motor.wind == B74::Motor{}.wind);
-    const auto Options = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T / 21.5T"}})"));
-    TestTrue(TEXT("A label listing two choices cannot select the last one"),
-        !Options.Warnings.IsEmpty() && B74Motor::Label(Options.Working.power.motor) == TEXT("Team Powers 17.5T"));
-    const auto Compact = Import(TEXT(R"({"electronics":{"motor":"Team Powers 13.5T/21.5T"}})"));
-    TestTrue(TEXT("A slash between options is still ambiguous without spaces"),
-        !Compact.Warnings.IsEmpty() && B74Motor::Label(Compact.Working.power.motor) == TEXT("Team Powers 17.5T"));
-    const auto Invalid = Import(TEXT(R"({"electronics":{"motor":"Team Powers 41.5T"}})"));
+    for (const FString Options : {TEXT("13.5T / 21.5T"), TEXT("13.5T/21.5T"), TEXT("13.5 turns/21.5 turns"),
+        TEXT("13.5 T/21.5 T"), TEXT("13.5T, 21.5T"), TEXT("13.5T or 21.5T")})
+    {
+        const auto List = ImportMotor(TEXT("Team Powers ") + Options);
+        TestTrue(TEXT("Review ambiguous windings in ") + Options,
+            !List.Warnings.IsEmpty() && B74Motor::Label(List.Working.power.motor) == TEXT("Team Powers 17.5T"));
+    }
+    const auto Invalid = ImportMotor(TEXT("Team Powers 41.5T"));
     TestTrue(TEXT("An unsupported winding is flagged and the review shows the actual fallback"),
         Invalid.CanApply() && FString::Join(Invalid.Warnings, TEXT("\n")).Contains(TEXT("17.5T")) &&
         B74Motor::Label(Invalid.Working.power.motor) == TEXT("Team Powers 17.5T"));
-    const auto Number = Import(TEXT(R"({"electronics":{"motor":"540"}})"));
-    TestTrue(TEXT("A numeric part number is retained as a name"),
-        Number.CanApply() && Number.Working.power.motor.model == "540" &&
-        Number.Working.power.motor.wind == B74::Motor{}.wind);
     return true;
 }
 

@@ -149,7 +149,17 @@ public:
             if (F.Key!=Name) continue;
             if (!F.Available(Candidate)) { Notice=TEXT("Not fitted"); return false; }
             if (!F.Assign(Value)) { Notice=TEXT("Invalid value for ")+Name; return false; }
-            if (F.Panel==EB74Panel::Motor && F.Label) B74Motor::CleanName(Candidate.power.motor);
+            if (F.Panel==EB74Panel::Motor && F.Label)
+            {
+                TArray<double> Pasted;
+                auto& Motor=Candidate.power.motor;
+                B74Motor::CleanName(Motor,&Pasted);
+                if (Pasted.ContainsByPredicate([&](double Wind){return Wind!=Motor.wind;}))
+                {
+                    Notice=TEXT("Edit Winding separately · currently ")+B74Motor::Winding(Motor.wind);
+                    return false;
+                }
+            }
             if (Pair && F.Corner>=0)
             {
                 const FString Other=FString(CornerNames[F.Corner^1])+Name.Mid(2);

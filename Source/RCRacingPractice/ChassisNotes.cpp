@@ -1,6 +1,7 @@
 #include "ChassisNotes.h"
 
 #include "Dom/JsonObject.h"
+#include "Internationalization/Regex.h"
 #include "Misc/AsciiSet.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -147,6 +148,31 @@ static FString SourceLink(const FJsonObject& Item)
     return {};
 }
 
+// Format only the motor fields of the parsed response after mapping. Keep
+// the original JSON for saves and leave notes and slipper adjustments alone.
+static bool FormatMotorUnits(FJsonObject& Fields, bool InMotor = false)
+{
+    static const FRegexPattern Unit(TEXT(R"(([0-9])\s*turns?\b)"), ERegexPatternFlags::CaseInsensitive);
+    bool Changed = false;
+    for (auto& Pair : Fields.Values)
+    {
+        const FString Key(*Pair.Key);
+        if (!InMotor && !Key.StartsWith(TEXT("motor"))) continue;
+        if (Pair.Value->Type == EJson::Object)
+            Changed |= FormatMotorUnits(*Pair.Value->AsObject(), true);
+        else if (Pair.Value->Type == EJson::String)
+        {
+            const FString Text = Pair.Value->AsString();
+            const FString Display = Key == TEXT("unit") && (Text == TEXT("turn") || Text == TEXT("turns")) ?
+                TEXT("T") : FRegexMatcher(Unit, Text).ReplaceAll(TEXT("$1T"));
+            if (Display == Text) continue;
+            Pair.Value = MakeShared<FJsonValueString>(Display);
+            Changed = true;
+        }
+    }
+    return Changed;
+}
+
 FReview Review(const FCar& Car, const FSelection& Choice, const FString& Body)
 {
     FReview Result;
@@ -181,6 +207,16 @@ FReview Review(const FCar& Car, const FSelection& Choice, const FString& Body)
         if (!Compatible(Car, Sections->Get()))
             Result.Problem = TEXT("Cannot verify a compatible B74.2 4WD buggy. Check the car model and chassis.");
         else MapSections(**Item, Result);
+        if (Body.Contains(TEXT("turn")))
+        {
+            bool Changed = false;
+            for (const auto* Section : {TEXT("drivetrain"), TEXT("electronics")})
+            {
+                const TSharedPtr<FJsonObject>* Fields;
+                if ((*Sections)->TryGetObjectField(Section, Fields)) Changed |= FormatMotorUnits(**Fields);
+            }
+            if (Changed) FJsonSerializer::Serialize(Root.ToSharedRef(), TJsonWriterFactory<>::Create(&Result.SourcePreview));
+        }
     }
     return Result;
 }
