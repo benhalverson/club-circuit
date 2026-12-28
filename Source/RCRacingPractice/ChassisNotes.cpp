@@ -148,18 +148,22 @@ static FString SourceLink(const FJsonObject& Item)
     return {};
 }
 
-// Format only the motor fields of the parsed response after mapping. Keep
-// the original JSON for saves and leave notes and slipper adjustments alone.
-static bool FormatMotorUnits(FJsonObject& Fields, bool InMotor = false)
+// Only change the display copy of recognized motor values. Measurements
+// can contain unrelated notes alongside their value and unit.
+static bool FormatMotorUnits(FJsonObject& Fields, const FString& Parent = {})
 {
     static const FRegexPattern Unit(TEXT(R"(([0-9])\s*turns?\b)"), ERegexPatternFlags::CaseInsensitive);
+    static const TSet<FString> MotorKeys = {TEXT("motor"), TEXT("motorModel"), TEXT("motorMake"),
+        TEXT("motorManufacturer"), TEXT("motorWind"), TEXT("motorWinding"), TEXT("motorTurns")};
     bool Changed = false;
     for (auto& Pair : Fields.Values)
     {
         const FString Key(*Pair.Key);
-        if (!InMotor && !Key.StartsWith(TEXT("motor"))) continue;
-        if (Pair.Value->Type == EJson::Object)
-            Changed |= FormatMotorUnits(*Pair.Value->AsObject(), true);
+        const FString Field = Parent + Key;
+        const bool Measurement = !Parent.IsEmpty() && (Key == TEXT("value") || Key == TEXT("unit"));
+        if (!MotorKeys.Contains(Field) && !Measurement) continue;
+        if (!Measurement && Pair.Value->Type == EJson::Object)
+            Changed |= FormatMotorUnits(*Pair.Value->AsObject(), Field);
         else if (Pair.Value->Type == EJson::String)
         {
             const FString Text = Pair.Value->AsString();
@@ -204,12 +208,19 @@ FReview Review(const FCar& Car, const FSelection& Choice, const FString& Body)
         Source.Surface = Info.Surface;
         Source.Link = SourceLink(**Item);
         Source.Snapshot = Body;
+        // Format metadata before it is shown in warnings. Only sections supply settings.
+        bool Changed = false;
+        if (Body.Contains(TEXT("turn")))
+            for (const auto* Key : {TEXT("rawValues"), TEXT("unmappedValues")})
+            {
+                const TSharedPtr<FJsonObject>* Fields;
+                if ((*Item)->TryGetObjectField(Key, Fields)) Changed |= FormatMotorUnits(**Fields);
+            }
         if (!Compatible(Car, Sections->Get()))
             Result.Problem = TEXT("Cannot verify a compatible B74.2 4WD buggy. Check the car model and chassis.");
         else MapSections(**Item, Result);
         if (Body.Contains(TEXT("turn")))
         {
-            bool Changed = false;
             for (const auto* Section : {TEXT("drivetrain"), TEXT("electronics")})
             {
                 const TSharedPtr<FJsonObject>* Fields;

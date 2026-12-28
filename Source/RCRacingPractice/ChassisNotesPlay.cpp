@@ -151,7 +151,8 @@ public:
             Tool->PowerValue(TEXT("Offset mm")) != TEXT("0")) return Fail(TEXT("Apply did not start from stock"));
         if (!Tool->ChangePower(TEXT("Pinion T"), TEXT("24"))) return Fail(TEXT("Edit pinion on the power page"));
         if (!Click(*Window, TEXT("BoardMotor"))) return Fail(TEXT("Select Motor on the power page"));
-        if (Tool->ChangePower(TEXT("Motor model"), TEXT("Team Powers Other 21.5T")) ||
+        if (Tool->ChangePower(TEXT("Motor model"), TEXT("Team Powers Other(21.5T)")) ||
+            Tool->ChangePower(TEXT("Motor model"), TEXT("Team Powers (13.5T / 21.5T)")) ||
             Tool->PowerValue(TEXT("Motor model")) != TEXT("Actinium") || Tool->PowerValue(TEXT("Wind T")) != TEXT("13.5T"))
             return Fail(TEXT("A pasted model with a conflicting winding must leave the draft unchanged"));
         Frames = 0;

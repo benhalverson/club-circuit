@@ -39,11 +39,16 @@ void B74Motor::SplitProduct(FString& Product,const FString& Make,TArray<double>*
     // at a word boundary so TP/13.5T and TP-13.5T remain intact part IDs.
     FString Prefix=Product;
     TArray<double> Pending;
+    bool InGroup=false;
     while (!Prefix.IsEmpty())
     {
         Prefix.TrimEndInline();
-        const bool Wrapped=Prefix.RemoveFromEnd(TEXT(")"));
-        if (Wrapped) Prefix.TrimEndInline();
+        if (Prefix.RemoveFromEnd(TEXT(")")))
+        {
+            if (InGroup) break;
+            InGroup=true;
+            Prefix.TrimEndInline();
+        }
         if (!Prefix.RemoveFromEnd(TEXT("T")) && !Prefix.RemoveFromEnd(TEXT("turns")) && !Prefix.RemoveFromEnd(TEXT("turn"))) break;
         Prefix.TrimEndInline();
         int32 Start=Prefix.Len();
@@ -51,20 +56,20 @@ void B74Motor::SplitProduct(FString& Product,const FString& Make,TArray<double>*
         double Value;
         if (!ParseWinding(Prefix.Mid(Start),Value)) break;
         Prefix=Prefix.Left(Start);
-        if (Wrapped)
-        {
-            Prefix.TrimEndInline();
-            if (!Prefix.RemoveFromEnd(TEXT("("))) break;
-        }
+        const bool WordBoundary=Prefix.IsEmpty() || FChar::IsWhitespace(Prefix[Prefix.Len()-1]);
+        Prefix.TrimEndInline();
+        // Parentheses may enclose a whole list and need no space after the model name.
+        const bool OpenParen=InGroup && Prefix.RemoveFromEnd(TEXT("("));
+        if (OpenParen) InGroup=false;
         Pending.AddUnique(Value);
-        if (Prefix.IsEmpty() || FChar::IsWhitespace(Prefix[Prefix.Len()-1]))
+        if (!InGroup && (WordBoundary || OpenParen))
         {
             Prefix.TrimEndInline();
             Product=Prefix;
             if (Windings) for (double Option:Pending) Windings->AddUnique(Option);
             Pending.Reset();
         }
-        else if (!Prefix.EndsWith(TEXT("/")) && !Prefix.EndsWith(TEXT(","))) break;
+        else if (!WordBoundary && !Prefix.EndsWith(TEXT("/")) && !Prefix.EndsWith(TEXT(","))) break;
         if (!Prefix.RemoveFromEnd(TEXT("/")) && !Prefix.RemoveFromEnd(TEXT(","))) Prefix.RemoveFromEnd(TEXT(" or"));
     }
     if (Product==Make) Product.Reset();

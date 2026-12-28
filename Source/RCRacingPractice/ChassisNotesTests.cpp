@@ -213,10 +213,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FChassisNotesMotorTest, "ClubCircuit.Carpet.Cha
 bool FChassisNotesMotorTest::RunTest(const FString& Parameters)
 {
     using namespace ChassisNotes;
-    const auto Import = [](const FString& Sections) {
+    const auto Import = [](const FString& Sections, const FString& Metadata = {}) {
         return Review({TEXT("buggy"), TEXT("Indoor"), TEXT("B74.2")}, {FSelection::ERoute::Saved, TEXT("s"), 2},
             FString(TEXT(R"({"setup":{"id":"s","carId":"buggy","version":1,"current":false,"name":"Test","sections":)")) +
-            Sections + TEXT("}}"));
+            Sections + Metadata + TEXT("}}"));
     };
     const auto ImportMotor = [&](const FString& Label) {
         return Import(FString(TEXT("{\"electronics\":{\"motor\":\"")) + Label + TEXT("\"}}"));
@@ -264,16 +264,26 @@ bool FChassisNotesMotorTest::RunTest(const FString& Parameters)
             Grouped.CanApply() && Grouped.Warnings.IsEmpty() && Grouped.Working.power.motor.wind == 13.5 &&
             B74Motor::Label(Grouped.Working.power.motor) == TEXT("Team Powers 13.5T"));
     }
+    const auto Attached = ImportMotor(TEXT("Team Powers Actinium(13.5T)"));
+    TestTrue(TEXT("An opening parenthesis also separates a winding from the product name"),
+        Attached.Working.power.motor.wind == 13.5 && Attached.Working.power.motor.model == "Actinium" &&
+        Attached.Warnings.IsEmpty());
     const auto Legacy = ImportMotor(TEXT("Team Powers 21.5 turns"));
     const auto Rows = FString::Join(Legacy.Imported, TEXT("\n"));
     TestTrue(TEXT("Legacy units are normalized in review and retained verbatim in the source"),
         Legacy.CanApply() && Legacy.Working.power.motor.wind == 21.5 && Rows.Contains(TEXT("21.5T")) &&
         !Rows.Contains(TEXT("turn")) && Legacy.Source.Snapshot.Contains(TEXT("21.5 turns")));
-    const auto Measured = Import(TEXT(R"({"electronics":{"motorWinding":{"value":13.5,"unit":"turns"}},
+    const auto Measured = Import(TEXT(R"({"electronics":{"motorWinding":{"value":13.5,"unit":"turns","notes":"Back off by 3 turns"}},
         "drivetrain":{"slipperTurns":"2 turns"}})"));
     TestTrue(TEXT("Only the displayed motor unit changes, including a measured winding"),
         Measured.Working.power.motor.wind == 13.5 && Measured.SourcePreview.Contains(TEXT("\"T\"")) &&
-        Measured.SourcePreview.Contains(TEXT("2 turns")) && Measured.Source.Snapshot.Contains(TEXT("\"turns\"")));
+        Measured.SourcePreview.Contains(TEXT("2 turns")) && Measured.SourcePreview.Contains(TEXT("Back off by 3 turns")) &&
+        Measured.Source.Snapshot.Contains(TEXT("\"turns\"")));
+    const auto Metadata = Import(TEXT("{}"), TEXT(R"(,"rawValues":{"motor":"13.5 turns"},"unmappedValues":{"motor":"21.5 turns"})"));
+    TestTrue(TEXT("The viewer and warnings format raw motor values without fitting them"),
+        Metadata.Working.power.motor.wind == B74::Motor{}.wind && Metadata.SourcePreview.Contains(TEXT("13.5T")) &&
+        Metadata.SourcePreview.Contains(TEXT("21.5T")) && FString::Join(Metadata.Warnings, TEXT("\n")).Contains(TEXT("21.5T")) &&
+        Metadata.Source.Snapshot.Contains(TEXT("13.5 turns")) && Metadata.Source.Snapshot.Contains(TEXT("21.5 turns")));
     const auto Duplicate = Import(TEXT(R"({"electronics":{"motorWind":"13.5T","motorTurns":13.5},
         "drivetrain":{"motor":"Team Powers 13.50T"}})"));
     TestTrue(TEXT("Equivalent sources do not silently fall back to stock"),
@@ -283,7 +293,8 @@ bool FChassisNotesMotorTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Conflicting labels require review and leave the stock winding"),
         !Ambiguous.Warnings.IsEmpty() && Ambiguous.Working.power.motor.wind == B74::Motor{}.wind);
     for (const FString Options : {TEXT("13.5T / 21.5T"), TEXT("13.5T/21.5T"), TEXT("13.5 turns/21.5 turns"),
-        TEXT("13.5 T/21.5 T"), TEXT("13.5T, 21.5T"), TEXT("13.5T or 21.5T")})
+        TEXT("13.5 T/21.5 T"), TEXT("13.5T, 21.5T"), TEXT("13.5T or 21.5T"),
+        TEXT("(13.5 turns / 21.5 turns)"), TEXT("(13.5T,21.5T)")})
     {
         const auto List = ImportMotor(TEXT("Team Powers ") + Options);
         TestTrue(TEXT("Review ambiguous windings in ") + Options,
